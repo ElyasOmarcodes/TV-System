@@ -50,7 +50,7 @@ What is new in v0.3:
 | | |
 |---|---|
 | Web | https://elyasomarcodes.github.io/TV-System/ (after merge to `main` + Settings → Pages → Source: **GitHub Actions**) |
-| Android APK | Actions → latest run → artifact `tv-system-android`, or Releases → `latest` |
+| Android APK | Actions → latest run → artifact `tv-system-android`, or Releases → `latest`. Most phones: `tv-system-android-arm64.apk` (~33 MB); older phones: `arm32` |
 | Windows | Actions → latest run → artifact `tv-system-windows`, or Releases → `latest` (needs the WebView2 runtime for YouTube channels; built into Windows 10/11) |
 
 ## چلول / Run

@@ -87,12 +87,17 @@ jobs:
         shell: bash
         run: .github/scripts/restore.sh
       - run: flutter pub get
-      - run: flutter build apk --release
-      - run: cp build/app/outputs/flutter-apk/app-release.apk tv-system-android.apk
+      # One APK per CPU type: about 30-38 MB each instead of one 100 MB APK.
+      - run: flutter build apk --release --split-per-abi
+      - run: |
+          cd build/app/outputs/flutter-apk
+          cp app-arm64-v8a-release.apk "$GITHUB_WORKSPACE/tv-system-android-arm64.apk"
+          cp app-armeabi-v7a-release.apk "$GITHUB_WORKSPACE/tv-system-android-arm32.apk"
+          cp app-x86_64-release.apk "$GITHUB_WORKSPACE/tv-system-android-x86_64.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: tv-system-android
-          path: tv-system-android.apk
+          path: tv-system-android-*.apk
 
   windows:
     name: Windows app
@@ -138,8 +143,10 @@ jobs:
           make_latest: true
           body: |
             Automatic build of `main` (${{ github.sha }}).
-            - **Android:** tv-system-android.apk (allow "install unknown apps").
+            - **Android:** tv-system-android-arm64.apk for most phones;
+              tv-system-android-arm32.apk for older phones;
+              x86_64 for emulators. Allow "install unknown apps".
             - **Windows:** tv-system-windows.zip — unzip and run tv_system.exe.
           files: |
-            dist/tv-system-android.apk
+            dist/tv-system-android-*.apk
             dist/tv-system-windows.zip
