@@ -86,7 +86,7 @@ ThemeData buildAppTheme({required bool dark, required Color accent}) {
     scaffoldBackgroundColor: bg,
     fontFamily: 'Vazirmatn',
     fontFamilyFallback: const ['Manrope'],
-    splashFactory: InkSparkle.splashFactory,
+    splashFactory: InkRipple.splashFactory,
     appBarTheme: AppBarTheme(
       backgroundColor: bg,
       foregroundColor: ink,

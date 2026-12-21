@@ -1,53 +1,31 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:media_kit_video/media_kit_video.dart';
 
-import '../data/mock_data.dart';
+import '../app_state.dart';
+import '../data/channels.dart';
 import '../models.dart';
 import '../theme.dart';
-import '../widgets/common.dart';
+import '../widgets/ui.dart';
 
-/// Mock player. Phase 1 has no real streaming; controls only drive UI state.
+/// Full player for the current channel. Opening it starts [channel]
+/// unless it is already the one playing.
 class PlayerScreen extends StatefulWidget {
-  const PlayerScreen({
-    super.key,
-    required this.state,
-    required this.kind,
-    required this.id,
-  });
+  const PlayerScreen({super.key, required this.state, required this.channel});
 
   final AppState state;
-  final MediaKind kind;
-  final String id;
+  final Channel channel;
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  late String _id = widget.id;
-  String _quality = '720p';
-  double _volume = 0.7;
-  double _progress = 0.35;
-
   AppState get state => widget.state;
 
   @override
   void initState() {
     super.initState();
-    // Opening the player starts mock playback.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) state.play(widget.kind, _id);
-    });
-  }
-
-  void _openRelated(String id) {
-    setState(() => _id = id);
-    state.play(widget.kind, id);
-  }
-
-  void _stepStation(int delta) {
-    final index = stations.indexWhere((s) => s.id == _id);
-    final next = stations[(index + delta) % stations.length];
-    _openRelated(next.id);
+    if (!state.isCurrent(widget.channel)) state.play(widget.channel);
   }
 
   @override
@@ -55,40 +33,79 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return ListenableBuilder(
       listenable: state,
       builder: (context, _) {
-        final isTv = widget.kind == MediaKind.tv;
-        final title = isTv ? channelById(_id).name : stationById(_id).name;
+        final c = state.current ?? widget.channel;
+        final t = Theme.of(context).textTheme;
+        final related = (c.isTv ? tvChannels : radioStations)
+            .where((x) => x.id != c.id && x.region == c.region)
+            .take(8)
+            .toList();
         return Scaffold(
           appBar: AppBar(
-            leading: IconButton(
-              icon: const Icon(Icons.arrow_forward_rounded),
-              tooltip: 'شاته',
-              onPressed: () => Navigator.pop(context),
-            ),
-            title: Text(title),
-            actions: [FavoriteButton(state: state, id: _id)],
+            title: Text(c.isTv ? 'تلویزیون' : 'راډیو'),
+            actions: [FavoriteButton(state: state, channel: c)],
           ),
           body: LayoutBuilder(
-            builder: (context, constraints) {
-              final wide = constraints.maxWidth >= 900;
-              return ListView(
-                padding: EdgeInsets.fromLTRB(
-                  wide ? 28 : 18,
-                  8,
-                  wide ? 28 : 18,
-                  32,
-                ),
+            builder: (context, box) {
+              final wide = box.maxWidth >= 980;
+              final media = c.isTv ? _video(context, c) : _radioArt(context, c);
+              final info = _info(context, c);
+              final list = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (isTv) _tvPlayer(context) else _radioPlayer(context),
-                  const SizedBox(height: 20),
-                  if (isTv) _tvInfo(context) else _radioInfo(context),
-                  const SizedBox(height: 26),
-                  SectionHeader(
-                    title: isTv ? 'اړوند چینلونه' : 'نورې راډیوګانې',
+                  Text(
+                    c.region == Region.inside
+                        ? 'نور د هېواد دننه'
+                        : 'نور له بهر',
+                    style: t.titleLarge,
                   ),
-                  if (isTv)
-                    _relatedChannels(context)
-                  else
-                    _relatedStations(context),
+                  const SizedBox(height: 10),
+                  Panel(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < related.length; i++) ...[
+                          if (i > 0) const Divider(height: 1),
+                          ChannelRow(
+                            state: state,
+                            channel: related[i],
+                            onOpen: () => state.play(related[i]),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              );
+              final pad = box.maxWidth < 600 ? 14.0 : 24.0;
+              if (wide) {
+                return SingleChildScrollView(
+                  padding: EdgeInsets.all(pad),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: Column(
+                          children: [media, const SizedBox(height: 16), info],
+                        ),
+                      ),
+                      const SizedBox(width: 20),
+                      Expanded(flex: 2, child: list),
+                    ],
+                  ),
+                );
+              }
+              return ListView(
+                padding: EdgeInsets.all(pad),
+                children: [
+                  media,
+                  const SizedBox(height: 16),
+                  info,
+                  const SizedBox(height: 20),
+                  list,
                 ],
               );
             },
@@ -98,120 +115,103 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  Widget _tvPlayer(BuildContext context) {
-    final channel = channelById(_id);
-    final playing = state.isCurrent(_id) && state.isPlaying;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          AspectRatio(
-            aspectRatio: 16 / 9,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                PosterArt(
-                  letter: channel.letter,
-                  colorIndex: channel.colorIndex,
-                  bigLetterSize: 120,
-                ),
-                const PositionedDirectional(
-                  top: 14,
-                  start: 14,
-                  child: LiveBadge(),
-                ),
-                Center(
-                  child: PlayCircleButton(
-                    playing: playing,
-                    size: 72,
-                    onPressed: () => state.toggleItem(MediaKind.tv, _id),
-                  ),
-                ),
-                PositionedDirectional(
-                  end: 14,
-                  bottom: 12,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.rail.withValues(alpha: 0.75),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      _quality,
-                      style: const TextStyle(
-                        fontFamily: 'Manrope',
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+  Widget _overlay(BuildContext context, Channel c, {required bool onDark}) {
+    final color = onDark ? Colors.white : Theme.of(context).colorScheme.onSurface;
+    switch (state.status) {
+      case PlaybackStatus.loading:
+        return CircularProgressIndicator(color: color);
+      case PlaybackStatus.error:
+        return Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.portable_wifi_off_rounded, color: color, size: 36),
+              const SizedBox(height: 8),
+              Text(
+                'دا خپرونه اوس نه چلېږي',
+                style: TextStyle(color: color, fontWeight: FontWeight.w700),
+              ),
+              Text(
+                'کېدای شي خپرونه ودرېدلې وي یا ستاسو شبکه یې بنده کړې وي.',
+                style: TextStyle(color: color.withValues(alpha: 0.8), fontSize: 12),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 10),
+              FilledButton.tonal(
+                onPressed: () => state.play(c),
+                child: const Text('بیا هڅه'),
+              ),
+            ],
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+        );
+      default:
+        return const SizedBox.shrink();
+    }
+  }
+
+  Widget _video(BuildContext context, Channel c) {
+    final controller = state.videoController;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(26),
+      child: AspectRatio(
+        aspectRatio: 16 / 9,
+        child: ColoredBox(
+          color: Colors.black,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (controller != null)
+                Video(controller: controller, controls: NoVideoControls),
+              Center(child: _overlay(context, c, onDark: true)),
+              const PositionedDirectional(
+                top: 12,
+                start: 12,
+                child: LiveBadge(),
+              ),
+              if (controller != null)
+                PositionedDirectional(
+                  bottom: 8,
+                  end: 8,
+                  child: IconButton(
+                    tooltip: 'ټوله پرده',
+                    color: Colors.white,
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => _FullscreenVideo(controller: controller),
+                      ),
+                    ),
+                    icon: const Icon(Icons.fullscreen_rounded),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _radioArt(BuildContext context, Channel c) {
+    final dark = isDark(context);
+    return Container(
+      height: 280,
+      decoration: BoxDecoration(
+        color: AppColors.pastel(c.colorIndex, dark),
+        borderRadius: BorderRadius.circular(26),
+      ),
+      child: Stack(
+        children: [
+          const PositionedDirectional(top: 14, start: 14, child: LiveBadge()),
+          Center(
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Row(
-                  children: [
-                    Text(
-                      '18:24',
-                      style: numeralStyle(
-                        size: 12,
-                        weight: FontWeight.w700,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    Expanded(
-                      child: Slider(
-                        value: _progress,
-                        onChanged: (v) => setState(() => _progress = v),
-                      ),
-                    ),
-                    Text(
-                      '52:10',
-                      style: numeralStyle(
-                        size: 12,
-                        weight: FontWeight.w700,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-                Row(
-                  children: [
-                    Icon(
-                      _volume == 0
-                          ? Icons.volume_off_rounded
-                          : Icons.volume_up_rounded,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                    SizedBox(
-                      width: 130,
-                      child: Slider(
-                        value: _volume,
-                        onChanged: (v) => setState(() => _volume = v),
-                      ),
-                    ),
-                    const Spacer(),
-                    for (final q in ['1080p', '720p', '480p']) ...[
-                      ChoiceChip(
-                        label: Text(
-                          q,
-                          style: const TextStyle(fontFamily: 'Manrope'),
-                        ),
-                        selected: _quality == q,
-                        onSelected: (_) => setState(() => _quality = q),
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-                  ],
-                ),
+                ChannelLogo(c, size: 110),
+                const SizedBox(height: 18),
+                if (state.status == PlaybackStatus.playing)
+                  _Bars(color: AppColors.pastelInk(c.colorIndex, dark))
+                else
+                  _overlay(context, c, onDark: false),
               ],
             ),
           ),
@@ -220,217 +220,242 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  Widget _radioPlayer(BuildContext context) {
-    final station = stationById(_id);
-    final playing = state.isCurrent(_id) && state.isPlaying;
-    final dark = isDark(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
-        child: Column(
-          children: [
-            Container(
-              width: 190,
-              height: 190,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: AppColors.pastel(station.colorIndex, dark),
-                border: Border.all(
-                  color: Theme.of(context).colorScheme.outline,
+  Widget _info(BuildContext context, Channel c) {
+    final t = Theme.of(context).textTheme;
+    final accent = Theme.of(context).colorScheme.primary;
+    return Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(c.name, style: t.headlineSmall),
+                    Text(c.latinName, style: t.bodySmall),
+                  ],
                 ),
               ),
-              child: Text(
-                station.letter,
-                style: TextStyle(
-                  fontSize: 84,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.pastelInk(station.colorIndex, dark),
-                  fontFamily: 'Vazirmatn',
-                  height: 1,
-                ),
-              ),
-            ),
-            const SizedBox(height: 22),
-            Waveform(
-              playing: playing,
-              color: state.accent,
-              bars: 26,
-              height: 44,
-            ),
-            const SizedBox(height: 22),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                IconButton(
-                  iconSize: 34,
-                  tooltip: 'مخکینۍ راډیو',
-                  onPressed: () => _stepStation(1),
-                  icon: const Icon(Icons.skip_next_rounded),
-                ),
-                const SizedBox(width: 14),
-                PlayCircleButton(
-                  playing: playing,
-                  size: 74,
-                  onPressed: () => state.toggleItem(MediaKind.radio, _id),
-                ),
-                const SizedBox(width: 14),
-                IconButton(
-                  iconSize: 34,
-                  tooltip: 'راتلونکې راډیو',
-                  onPressed: () => _stepStation(-1),
-                  icon: const Icon(Icons.skip_previous_rounded),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _tvInfo(BuildContext context) {
-    final channel = channelById(_id);
-    final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Row(
-          children: [
-            LetterTile(
-              letter: channel.letter,
-              colorIndex: channel.colorIndex,
-              size: 58,
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(channel.name, style: theme.textTheme.titleLarge),
-                  const SizedBox(height: 2),
-                  Text(
-                    'اوس: ${channel.program} • وروسته: ${channel.nextProgram}',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ),
-            Column(
-              children: [
-                Text(
-                  channel.viewers,
-                  style: numeralStyle(
-                    size: 17,
-                    color: theme.colorScheme.onSurface,
+              Material(
+                color: accent,
+                shape: const CircleBorder(),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: state.togglePlayPause,
+                  child: SizedBox(
+                    width: 60,
+                    height: 60,
+                    child: Icon(
+                      state.isPlaying
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded,
+                      color: Colors.white,
+                      size: 34,
+                    ),
                   ),
                 ),
-                Text('کتونکي', style: theme.textTheme.labelSmall),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _radioInfo(BuildContext context) {
-    final station = stationById(_id);
-    final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Row(
-          children: [
-            LetterTile(
-              letter: station.letter,
-              colorIndex: station.colorIndex,
-              size: 58,
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(station.name, style: theme.textTheme.titleLarge),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${station.program} • ${station.category}',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ],
               ),
-            ),
-            Column(
-              children: [
-                Text(
-                  station.frequency,
-                  textDirection: TextDirection.ltr,
-                  style: numeralStyle(
-                    size: 15,
-                    color: theme.colorScheme.onSurface,
-                  ),
-                ),
-                Text(
-                  '${station.listeners} اورېدونکي',
-                  style: theme.textTheme.labelSmall,
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _relatedChannels(BuildContext context) {
-    final current = channelById(_id);
-    final related = channels
-        .where((c) => c.id != _id && c.category == current.category)
-        .followedBy(
-          channels.where((c) => c.id != _id && c.category != current.category),
-        )
-        .take(6)
-        .toList();
-    return SizedBox(
-      height: 196,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: related.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 14),
-        itemBuilder: (context, i) => SizedBox(
-          width: 170,
-          child: ChannelCard(
-            channel: related[i],
-            state: state,
-            onTap: () => _openRelated(related[i].id),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _relatedStations(BuildContext context) {
-    final others = stations.where((s) => s.id != _id).take(5).toList();
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        child: Column(
-          children: [
-            for (var i = 0; i < others.length; i++) ...[
-              StationRow(
-                station: others[i],
-                state: state,
-                onTap: () => _openRelated(others[i].id),
-              ),
-              if (i != others.length - 1)
-                Divider(
-                  height: 1,
-                  indent: 76,
-                  color: Theme.of(context).colorScheme.outline,
-                ),
             ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              Chip(label: Text(c.category.label)),
+              Chip(label: Text(c.region.label)),
+              if (c.frequency != null) Chip(label: Text(c.frequency!)),
+              for (final l in c.languages) Chip(label: Text(l)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const Icon(Icons.volume_down_rounded),
+              Expanded(
+                child: Slider(
+                  value: state.volume,
+                  max: 100,
+                  onChanged: state.setVolume,
+                ),
+              ),
+              const Icon(Icons.volume_up_rounded),
+            ],
+          ),
+          if (!c.verified)
+            Text(
+              'یادونه: دا سټریم زموږ په وروستۍ ازموینه کې ونه موندل شو.',
+              style: t.bodySmall,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FullscreenVideo extends StatelessWidget {
+  const _FullscreenVideo({required this.controller});
+
+  final VideoController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: Video(controller: controller, controls: NoVideoControls),
+          ),
+          SafeArea(
+            child: IconButton(
+              tooltip: 'بېرته',
+              color: Colors.white,
+              onPressed: () => Navigator.of(context).pop(),
+              icon: const Icon(Icons.fullscreen_exit_rounded, size: 30),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Simple animated equaliser bars while radio plays.
+class _Bars extends StatefulWidget {
+  const _Bars({required this.color});
+
+  final Color color;
+
+  @override
+  State<_Bars> createState() => _BarsState();
+}
+
+class _BarsState extends State<_Bars> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const phases = [0.0, 0.3, 0.7, 0.15, 0.5, 0.85, 0.4, 0.05, 0.6];
+    return SizedBox(
+      height: 36,
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (_, _) => Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            for (final p in phases)
+              Container(
+                width: 6,
+                margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                height: 8 + 28 * (((_c.value + p) % 1.0) - 0.5).abs() * 2,
+                decoration: BoxDecoration(
+                  color: widget.color,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact bar for the channel that is playing, shown on every tab.
+class MiniPlayer extends StatelessWidget {
+  const MiniPlayer({super.key, required this.state, required this.onOpen});
+
+  final AppState state;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = state.current;
+    if (c == null) return const SizedBox.shrink();
+    final t = Theme.of(context).textTheme;
+    final status = switch (state.status) {
+      PlaybackStatus.loading => 'نښلېږي…',
+      PlaybackStatus.error => 'نه چلېږي — بیا هڅه وکړئ',
+      PlaybackStatus.paused => 'ودرول شوی',
+      _ => c.isTv ? 'ژوندی تلویزیون' : 'ژوندۍ راډیو',
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Material(
+        color: AppColors.rail,
+        borderRadius: BorderRadius.circular(22),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(22),
+          onTap: onOpen,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+            child: Row(
+              children: [
+                ChannelLogo(c, size: 42),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        c.name,
+                        style: t.titleMedium?.copyWith(color: Colors.white),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        status,
+                        style: t.bodySmall?.copyWith(color: Colors.white70),
+                      ),
+                    ],
+                  ),
+                ),
+                if (state.status == PlaybackStatus.loading)
+                  const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.4,
+                        color: Colors.white,
+                      ),
+                    ),
+                  )
+                else
+                  IconButton(
+                    tooltip: state.isPlaying ? 'ودروئ' : 'پیل کړئ',
+                    color: Colors.white,
+                    onPressed: state.togglePlayPause,
+                    icon: Icon(
+                      state.status == PlaybackStatus.error
+                          ? Icons.refresh_rounded
+                          : state.isPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                    ),
+                  ),
+                IconButton(
+                  tooltip: 'بند یې کړئ',
+                  color: Colors.white70,
+                  onPressed: state.stop,
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

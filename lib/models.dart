@@ -1,160 +1,87 @@
-import 'package:material_ui/material_ui.dart';
+/// Core data types for TV channels and radio stations.
+library;
 
 enum MediaKind { tv, radio }
 
-/// Opens the full player for a channel/station id.
-typedef OpenPlayer = void Function(MediaKind kind, String id);
+/// Where a broadcaster works from: inside Afghanistan or abroad
+/// (diaspora and international services in Afghan languages).
+enum Region { inside, abroad }
 
+enum Category { news, general, entertainment, music, religious, education, movies }
+
+extension CategoryLabel on Category {
+  String get label => switch (this) {
+        Category.news => 'خبرونه',
+        Category.general => 'عمومي',
+        Category.entertainment => 'تفریح',
+        Category.music => 'موسیقي',
+        Category.religious => 'دیني',
+        Category.education => 'ښوونه',
+        Category.movies => 'فلمونه',
+      };
+}
+
+extension RegionLabel on Region {
+  String get label => switch (this) {
+        Region.inside => 'د هېواد دننه',
+        Region.abroad => 'له بهر',
+      };
+}
+
+/// One live TV channel or radio station.
 class Channel {
   const Channel({
     required this.id,
+    required this.kind,
     required this.name,
+    required this.latinName,
+    required this.region,
     required this.category,
-    required this.program,
-    required this.nextProgram,
-    required this.viewers,
-    required this.colorIndex,
+    required this.languages,
+    required this.streamUrl,
+    this.frequency,
+    this.verified = true,
+    this.colorIndex = 0,
   });
 
   final String id;
-  final String name;
-  final String category;
-  final String program;
-  final String nextProgram;
+  final MediaKind kind;
 
-  /// Mock viewer count label, e.g. "۱۲.۴ زره".
-  final String viewers;
-  final int colorIndex;
-
-  String get letter => name.characters.first;
-}
-
-class Station {
-  const Station({
-    required this.id,
-    required this.name,
-    required this.frequency,
-    required this.category,
-    required this.program,
-    required this.listeners,
-    required this.colorIndex,
-  });
-
-  final String id;
+  /// Name in Pashto/Dari script, shown in the UI.
   final String name;
 
-  /// Mock FM frequency label, e.g. "98.5 FM".
-  final String frequency;
-  final String category;
-  final String program;
-  final String listeners;
+  /// Latin name, used for search and as a subtitle.
+  final String latinName;
+  final Region region;
+  final Category category;
+
+  /// Broadcast languages, e.g. ['پښتو', 'دري'].
+  final List<String> languages;
+
+  /// Live stream: HLS (.m3u8) for TV, MP3/AAC/HLS for radio.
+  final String streamUrl;
+
+  /// FM frequency label when known, e.g. "93.5 FM".
+  final String? frequency;
+
+  /// False when the stream could not be reached during the last check
+  /// (it may still work from other networks or at other hours).
+  final bool verified;
   final int colorIndex;
 
-  String get letter => name.characters.first;
-}
+  bool get isTv => kind == MediaKind.tv;
 
-class GuideEntry {
-  const GuideEntry({
-    required this.time,
-    required this.channelName,
-    required this.program,
-    required this.live,
-  });
-
-  final String time;
-  final String channelName;
-  final String program;
-  final bool live;
-}
-
-class ContinueItem {
-  const ContinueItem({required this.channelId, required this.progress});
-
-  final String channelId;
-
-  /// 0..1 watched fraction (mock).
-  final double progress;
-}
-
-/// App-wide UI state for phase 1. Everything here is in-memory mock state;
-/// real playback/persistence arrive in later phases.
-class AppState extends ChangeNotifier {
-  final Set<String> _favorites = {'tv-tolo', 'radio-hindukush'};
-
-  String? playingId;
-  MediaKind? playingKind;
-  bool isPlaying = false;
-
-  bool darkMode = false;
-
-  /// Deep magenta accent (default). Changeable in Settings.
-  Color accent = const Color(0xFFA70D67);
-
-  String language = 'ps';
-
-  final List<String> recentSearches = ['طلوع', 'خبرونه', 'هندوکش غږ'];
-
-  bool isFavorite(String id) => _favorites.contains(id);
-
-  int get favoritesCount => _favorites.length;
-
-  void toggleFavorite(String id) {
-    if (!_favorites.remove(id)) {
-      _favorites.add(id);
-    }
-    notifyListeners();
+  String get letter {
+    final t = name.trim();
+    return t.isEmpty ? '?' : String.fromCharCode(t.runes.first);
   }
 
-  bool isCurrent(String id) => playingId == id;
-
-  /// Start (or resume) mock playback of [id].
-  void play(MediaKind kind, String id) {
-    playingKind = kind;
-    playingId = id;
-    isPlaying = true;
-    notifyListeners();
-  }
-
-  void togglePlayPause() {
-    if (playingId == null) return;
-    isPlaying = !isPlaying;
-    notifyListeners();
-  }
-
-  /// Play/pause toggle for a specific item: starts it if it is not current.
-  void toggleItem(MediaKind kind, String id) {
-    if (playingId == id) {
-      togglePlayPause();
-    } else {
-      play(kind, id);
-    }
-  }
-
-  void stop() {
-    playingId = null;
-    playingKind = null;
-    isPlaying = false;
-    notifyListeners();
-  }
-
-  void setDarkMode(bool value) {
-    darkMode = value;
-    notifyListeners();
-  }
-
-  void setAccent(Color color) {
-    accent = color;
-    notifyListeners();
-  }
-
-  void addRecentSearch(String query) {
-    final q = query.trim();
-    if (q.isEmpty) return;
-    recentSearches.remove(q);
-    recentSearches.insert(0, q);
-    if (recentSearches.length > 6) {
-      recentSearches.removeRange(6, recentSearches.length);
-    }
-    notifyListeners();
+  bool matches(String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return name.toLowerCase().contains(q) ||
+        latinName.toLowerCase().contains(q) ||
+        category.label.contains(q) ||
+        (frequency?.toLowerCase().contains(q) ?? false);
   }
 }

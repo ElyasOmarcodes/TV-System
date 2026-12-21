@@ -18,7 +18,8 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="Online TV and radio streaming system (UI sample)">
+  <meta name="description" content="Live Afghan TV channels and radio stations.">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
   <!--
     Uncomment the tag below to lay the app out underneath the parts of the
@@ -42,9 +43,22 @@
   <link rel="icon" type="image/png" href="favicon.png"/>
 
   <title>ټي وي سیستم — TV-System</title>
+  <meta name="claude:search" content="A Flutter web app for watching live Afghan TV channels and listening to Afghan radio stations, from inside the country and abroad. A Pashto right-to-left dashboard with a dark side rail, pastel cards, filters by region and category, favourites and search.">
+  <style>
+    html,body{margin:0;height:100%;background:#F7F7F8}
+    @media (prefers-color-scheme: dark){html,body{background:#14151F}}
+    #boot{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;font:16px/1.5 system-ui,sans-serif;color:#8A8FA3}
+    #boot .dot{width:64px;height:64px;border-radius:50%;background:#A70D67;display:grid;place-items:center}
+    #boot .dot::after{content:"";border-left:20px solid #fff;border-top:12px solid transparent;border-bottom:12px solid transparent;margin-left:6px}
+    #boot .bar{width:180px;height:5px;border-radius:5px;background:#ECEEF1;overflow:hidden}
+    #boot .bar i{display:block;height:100%;width:40%;background:#A70D67;border-radius:5px;animation:b 1.2s ease-in-out infinite}
+    @keyframes b{0%{transform:translateX(-110%)}100%{transform:translateX(260%)}}
+    @media (prefers-reduced-motion: reduce){#boot .bar i{animation:none;width:100%}}
+  </style>
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
+  <div id="boot" dir="rtl"><div class="dot"></div><div>ټي وي سیستم پرانیستل کېږي…</div><div class="bar"><i></i></div></div>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader

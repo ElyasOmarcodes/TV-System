@@ -2,30 +2,36 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:media_kit/media_kit.dart';
+
+import 'app_state.dart';
+import 'data/channels.dart';
 import 'models.dart';
-import 'screens/favorites_screen.dart';
+import 'screens/browse_screen.dart';
 import 'screens/home_screen.dart';
+import 'screens/library_screens.dart';
 import 'screens/player_screen.dart';
-import 'screens/radio_screen.dart';
-import 'screens/search_screen.dart';
-import 'screens/settings_screen.dart';
-import 'screens/tv_screen.dart';
 import 'theme.dart';
-import 'widgets/mini_player.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  MediaKit.ensureInitialized();
   runApp(const TvSystemApp());
 }
 
 class TvSystemApp extends StatefulWidget {
-  const TvSystemApp({super.key});
+  const TvSystemApp({super.key, this.enablePlayback = true});
+
+  /// False in widget tests (no native player there).
+  final bool enablePlayback;
 
   @override
   State<TvSystemApp> createState() => _TvSystemAppState();
 }
 
 class _TvSystemAppState extends State<TvSystemApp> {
-  final AppState _state = AppState();
+  late final AppState _state = AppState(enablePlayback: widget.enablePlayback)
+    ..load();
 
   @override
   void dispose() {
@@ -95,33 +101,37 @@ class _AppShellState extends State<AppShell> {
     if (tab != _tab) setState(() => _tab = tab);
   }
 
-  void _openPlayer(MediaKind kind, String id) {
+  void _openPlayer(Channel channel) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => PlayerScreen(state: state, kind: kind, id: id),
+        builder: (_) => PlayerScreen(state: state, channel: channel),
       ),
     );
   }
 
   void _openCurrentPlayer() {
-    final id = state.playingId;
-    final kind = state.playingKind;
-    if (id != null && kind != null) _openPlayer(kind, id);
+    final c = state.current;
+    if (c != null) _openPlayer(c);
   }
 
   @override
   Widget build(BuildContext context) {
     final screens = <Widget>[
-      HomeScreen(
+      HomeScreen(state: state, onOpen: _openPlayer, onGoTab: _goTab),
+      BrowseScreen(
         state: state,
-        onOpenPlayer: _openPlayer,
-        onOpenSearch: () => _goTab(4),
-        onGoTab: _goTab,
+        title: 'تلویزیونونه',
+        items: tvChannels,
+        onOpen: _openPlayer,
       ),
-      TvScreen(state: state, onOpenPlayer: _openPlayer),
-      RadioScreen(state: state, onOpenPlayer: _openPlayer),
-      FavoritesScreen(state: state, onOpenPlayer: _openPlayer),
-      SearchScreen(state: state, onOpenPlayer: _openPlayer),
+      BrowseScreen(
+        state: state,
+        title: 'راډیوګانې',
+        items: radioStations,
+        onOpen: _openPlayer,
+      ),
+      FavoritesScreen(state: state, onOpen: _openPlayer),
+      SearchScreen(state: state, onOpen: _openPlayer),
       SettingsScreen(state: state),
     ];
 

@@ -7,25 +7,30 @@ codebase becomes a **Web app**, an **Android app** and a **Windows app**.
 
 ## په براوزر کې وګورئ / Open the web version
 
-👉 **https://elyasomarcodes.github.io/TV-System/**
+https://elyasomarcodes.github.io/TV-System/ — once the CI workflow below is
+active and GitHub Pages is enabled (Settings → Pages → Source: GitHub Actions).
 
 ## حالت / Status
 
-**لومړی پړاو (v0.1.0): یوازې UI/UX — UI sample.**
+**دوهم پړاو (v0.2.0): رښتیني ژوندي تلویزیونونه او راډیوګانې.**
 
-- ټول معلومات نمونه‌یي (mock) دي؛ تر اوسه رښتینی خپرېدل (streaming) نشته.
-- د چینلونو او راډیوګانو نومونه یوازې د ډیزاین ښودلو لپاره دي؛ لوګو او
-  رښتیني سټریم لینکونه نشته.
-- All data is mock. Channel/station names are text samples only — no
-  logos, no real stream URLs yet.
+- ۲۰ افغاني تلویزیونونه او ۲۱ راډیوګانې، د هېواد دننه او له بهر
+  (`lib/data/channels.dart`). سرچینې: [iptv-org](https://github.com/iptv-org/iptv)
+  او [radio-browser.info](https://www.radio-browser.info).
+- رښتینی پلیر: [media_kit](https://pub.dev/packages/media_kit) (HLS ویډیو،
+  MP3/AAC راډیو) — په Windows، Android او Web.
+- خوښې، وروستي چینلونه، لټونونه، تیاره بڼه او د کتنې/اورېدنې وخت
+  په وسیله کې ساتل کېږي.
+- ډشبورډ د مرجع ډیزاین پر بنسټ: تیاره اړخیز ریل، سپین کارتونه، پاستیل رنګونه،
+  د نن ورځې حلقه او د اونۍ ګراف.
 
-### په دې پړاو کې څه شته / What's included
-
-- پښتو، RTL انټرفېس — کور، تلویزون، راډیو، خوښې، لټون او تنظیمات
-- په پراخه سکرین کې تیاره اړخیز ریل (rail) او بنټو ډشبورډ؛ په موبایل کې
-  ښکته ناوبریشن
-- تیاره حالت (dark mode) او د رنګ ټاکنه (اصلي رنګ: هندواڼه `#A70D67`)
-- نمونه‌یي پلیر او کوچنی پلیر (mini-player) — یوازې UI حالت بدلوي
+- 20 Afghan TV channels and 21 radio stations, inside the country and abroad.
+- Real playback with media_kit on Windows, Android and Web.
+- Stream links belong to the broadcasters and change often; re-check
+  `lib/data/channels.dart` regularly. Entries with `verified: false` did
+  not answer from our test network.
+- Web: a stream plays in the browser only if its server allows
+  cross-origin requests (CORS); most of the listed ones do.
 
 ## چلول / Run
 
@@ -56,8 +61,8 @@ release zip as a downloadable artifact from the workflow run.
 
 ## راتلونکي پړاوونه / Roadmap
 
-1. **UI/UX** (دا پړاو) — ډیزاین او نمونه‌یي معلومات
-2. رښتیني سټریمونه — real TV/radio streams (HLS + audio)
-3. د خوښو ساتنه — favorites persistence
+1. ✅ UI/UX — ډیزاین
+2. ✅ رښتیني سټریمونه او د چینلونو لېست — real streams and channel list
+3. ژوندی لیکل (live captions) په پښتو او دري — speech-to-text under the player
 4. د خپرونو مهالوېش — program guide (EPG)
 5. دري او English ژبې — Dari and English localization
