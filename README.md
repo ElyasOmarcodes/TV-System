@@ -12,25 +12,46 @@ active and GitHub Pages is enabled (Settings → Pages → Source: GitHub Action
 
 ## حالت / Status
 
-**دوهم پړاو (v0.2.0): رښتیني ژوندي تلویزیونونه او راډیوګانې.**
+**درېیم پړاو (v0.3.0): نور چینلونه، YouTube ژوندي خپرونې، ثبتول.**
 
-- ۲۰ افغاني تلویزیونونه او ۲۱ راډیوګانې، د هېواد دننه او له بهر
-  (`lib/data/channels.dart`). سرچینې: [iptv-org](https://github.com/iptv-org/iptv)
-  او [radio-browser.info](https://www.radio-browser.info).
-- رښتینی پلیر: [media_kit](https://pub.dev/packages/media_kit) (HLS ویډیو،
-  MP3/AAC راډیو) — په Windows، Android او Web.
-- خوښې، وروستي چینلونه، لټونونه، تیاره بڼه او د کتنې/اورېدنې وخت
-  په وسیله کې ساتل کېږي.
-- ډشبورډ د مرجع ډیزاین پر بنسټ: تیاره اړخیز ریل، سپین کارتونه، پاستیل رنګونه،
-  د نن ورځې حلقه او د اونۍ ګراف.
+- **۴۰ تلویزیونونه او ۲۷ راډیوګانې** (`lib/data/channels.dart`).
+  - ۲۱ تلویزیونونه مستقیم HLS سټریم لري.
+  - طلوع، طلوع نیوز، لمر، شمشاد، ۱TV، آریانا نیوز، خورشید، زن، کابل نیوز،
+    نور، آرزو، راه فردا، BBC پښتو، VOA پښتو/دري او نور د خپلو رسمي
+    **YouTube ژوندیو خپرونو** له لارې پلی کېږي (رسمي YouTube embed پلیر).
+  - نوې راډیوګانې: BBC دري، BBC افغان، ازادي پښتو/دري، مشال، بورجل،
+    صدای زندګي.
+- **ثبتول (Recording):** همدا اوس ثبت کړئ (۱۵ دقیقې تر ۳ ساعتونو) یا یوه
+  خپرونه مهالوېش کړئ. فایلونه په `Documents/TV-System Recordings` کې
+  (`.ts` ویډیو، `.mp3` راډیو) ساتل کېږي او په اپ کې بېرته کتل کېږي.
+  یوازې Windows او Android (براوزر اجازه نه ورکوي).
+- **د خوب وخت (sleep timer)**، د سرچینې بدلول (مستقیم ⇄ YouTube)، اتومات
+  بدیل که مستقیم سټریم کار ونه کړي.
+- **د سټریمونو ازموینه:** په تنظیماتو کې ټول سټریمونه چک کړئ؛ ژوندي/مړه
+  نښې او «یوازې ژوندي» فلټر.
+- **خپل چینل اضافه کړئ** یا یو M3U لېست (URL یا متن) واردوئ.
+- نوی کور: د مشهورو چینلونو کاروسېل، ۷ برخې (کور، تلویزیون، راډیو، خوښې،
+  لټون، ثبتونه، تنظیمات).
 
-- 20 Afghan TV channels and 21 radio stations, inside the country and abroad.
-- Real playback with media_kit on Windows, Android and Web.
-- Stream links belong to the broadcasters and change often; re-check
-  `lib/data/channels.dart` regularly. Entries with `verified: false` did
-  not answer from our test network.
-- Web: a stream plays in the browser only if its server allows
-  cross-origin requests (CORS); most of the listed ones do.
+What is new in v0.3:
+
+- 40 TV channels and 27 radio stations. Channels without a public stream
+  (Tolo, TOLOnews, Lemar, Shamshad, 1TV, BBC Pashto, VOA...) play their
+  official YouTube live stream through YouTube's embedded player
+  (iframe on web, WebView on Android, WebView2 on Windows).
+- Record now or schedule a recording (Windows/Android; mpv `stream-record`,
+  no re-encoding). Sleep timer. Automatic fallback to YouTube.
+- Stream health check, "live only" filter, custom channels and M3U import.
+- Some entries are marked `verified: false`: they did not answer from our
+  test network and may work elsewhere.
+
+## چېرته یې ازمویئ / Where to test
+
+| | |
+|---|---|
+| Web | https://elyasomarcodes.github.io/TV-System/ (after merge to `main` + Settings → Pages → Source: **GitHub Actions**) |
+| Android APK | Actions → latest run → artifact `tv-system-android`, or Releases → `latest` |
+| Windows | Actions → latest run → artifact `tv-system-windows`, or Releases → `latest` (needs the WebView2 runtime for YouTube channels; built into Windows 10/11) |
 
 ## چلول / Run
 
@@ -49,10 +70,10 @@ flutter build apk --release       # Android APK
 flutter build windows --release   # Windows (on Windows)
 ```
 
-GitHub Actions (`.github/workflows/build.yml`) runs on every push to
-`main`: it builds the web version and deploys it to GitHub Pages
-(https://elyasomarcodes.github.io/TV-System/), and builds the Windows
-release zip as a downloadable artifact from the workflow run.
+GitHub Actions (`.github/workflows/build.yml`) runs tests on every pull
+request and push, and builds Web, Android APK and Windows zip as
+downloadable artifacts. On `main` it also deploys the web version to
+GitHub Pages and updates the `latest` release with the APK and the zip.
 
 > Note: font files (`assets/fonts/*.ttf`) and binary scaffold pieces
 > (launcher icons, `gradle-wrapper.jar`, `app_icon.ico`) are not stored in
@@ -65,4 +86,5 @@ release zip as a downloadable artifact from the workflow run.
 2. ✅ رښتیني سټریمونه او د چینلونو لېست — real streams and channel list
 3. ژوندی لیکل (live captions) په پښتو او دري — speech-to-text under the player
 4. د خپرونو مهالوېش — program guide (EPG)
+   (✅ v0.3: ثبتول او د ثبت مهالوېش — recording and scheduled recording)
 5. دري او English ژبې — Dari and English localization

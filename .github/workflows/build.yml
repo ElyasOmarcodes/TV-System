@@ -3,102 +3,143 @@ name: Build & Deploy
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.50.3'
 
 jobs:
-  web:
-    name: Web (GitHub Pages)
+  test:
+    name: Analyze & test
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.50.3'
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-
-      # Binary files (fonts, launcher icons, gradle-wrapper.jar, .ico) are
-      # not stored in this repo; restore them before building.
-      - name: Restore fonts and binary scaffold pieces
-        shell: bash
+      - name: Restore fonts
         run: |
-          set -euo pipefail
-          mkdir -p assets/fonts android windows web
-          curl -fL -o assets/fonts/vazirmatn.ttf \
-            "https://github.com/google/fonts/raw/main/ofl/vazirmatn/Vazirmatn%5Bwght%5D.ttf"
-          curl -fL -o assets/fonts/manrope.ttf \
-            "https://github.com/google/fonts/raw/main/ofl/manrope/Manrope%5Bwght%5D.ttf"
-          tmp="$(mktemp -d)"
-          flutter create --platforms=android,windows,web \
-            --project-name tv_system --org com.bunyancode "$tmp/scaffold"
-          # Copy only files that are missing here; never overwrite our configs.
-          cp -rn "$tmp/scaffold/android/." android/ || true
-          cp -rn "$tmp/scaffold/windows/." windows/ || true
-          cp -rn "$tmp/scaffold/web/." web/ || true
-
+          mkdir -p assets/fonts
+          curl -fL -o assets/fonts/vazirmatn.ttf "https://github.com/google/fonts/raw/main/ofl/vazirmatn/Vazirmatn%5Bwght%5D.ttf"
+          curl -fL -o assets/fonts/manrope.ttf "https://github.com/google/fonts/raw/main/ofl/manrope/Manrope%5Bwght%5D.ttf"
       - run: flutter pub get
-      - run: flutter build web --release --base-href /TV-System/
+      - run: flutter analyze
+      - run: flutter test
 
-      - uses: actions/configure-pages@v5
+  web:
+    name: Web
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
         with:
-          enablement: true
-
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Restore fonts and scaffold pieces
+        shell: bash
+        run: .github/scripts/restore.sh
+      - run: flutter pub get
+      - run: flutter build web --release --base-href /${{ github.event.repository.name }}/ --no-web-resources-cdn --pwa-strategy=none
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/web
 
+  deploy-pages:
+    name: Deploy to GitHub Pages
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: web
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
 
+  android:
+    name: Android APK
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Restore fonts and scaffold pieces
+        shell: bash
+        run: .github/scripts/restore.sh
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - run: cp build/app/outputs/flutter-apk/app-release.apk tv-system-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tv-system-android
+          path: tv-system-android.apk
+
   windows:
     name: Windows app
+    needs: test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.50.3'
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-
-      - name: Restore fonts and binary scaffold pieces
+      - name: Restore fonts and scaffold pieces
         shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p assets/fonts android windows web
-          curl -fL -o assets/fonts/vazirmatn.ttf \
-            "https://github.com/google/fonts/raw/main/ofl/vazirmatn/Vazirmatn%5Bwght%5D.ttf"
-          curl -fL -o assets/fonts/manrope.ttf \
-            "https://github.com/google/fonts/raw/main/ofl/manrope/Manrope%5Bwght%5D.ttf"
-          tmp="$(mktemp -d)"
-          flutter create --platforms=android,windows,web \
-            --project-name tv_system --org com.bunyancode "$tmp/scaffold"
-          cp -rn "$tmp/scaffold/android/." android/ || true
-          cp -rn "$tmp/scaffold/windows/." windows/ || true
-          cp -rn "$tmp/scaffold/web/." web/ || true
-
+        run: .github/scripts/restore.sh
       - run: flutter pub get
       - run: flutter build windows --release
-
       - name: Zip Windows release
         shell: pwsh
         run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath tv-system-windows.zip
-
       - uses: actions/upload-artifact@v4
         with:
           name: tv-system-windows
           path: tv-system-windows.zip
+
+  release:
+    name: Publish "latest" downloads
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: TV-System (latest build)
+          prerelease: true
+          make_latest: true
+          body: |
+            Automatic build of `main` (${{ github.sha }}).
+            - **Android:** tv-system-android.apk (allow "install unknown apps").
+            - **Windows:** tv-system-windows.zip — unzip and run tv_system.exe.
+          files: |
+            dist/tv-system-android.apk
+            dist/tv-system-windows.zip

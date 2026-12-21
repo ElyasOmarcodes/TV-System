@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
-import '../data/channels.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/ui.dart';
@@ -24,10 +23,21 @@ class HomeScreen extends StatelessWidget {
   final ValueChanged<int> onGoTab;
 
   static const _featuredIds = [
-    'tv-rta',
+    'tv-tolonews',
     'tv-afintl',
     'radio-bbc-pashto',
-    'radio-azadi',
+    'radio-azadi-pashto',
+  ];
+
+  static const _heroIds = [
+    'tv-afintl',
+    'tv-rta',
+    'tv-tolonews',
+    'tv-shamshad',
+    'tv-amu',
+    'tv-ariana-news',
+    'tv-1tv',
+    'tv-lemar',
   ];
 
   @override
@@ -79,7 +89,13 @@ class HomeScreen extends StatelessWidget {
             padding: EdgeInsets.fromLTRB(w < 600 ? 14 : 24, 20, w < 600 ? 14 : 24, 110),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: [_header(context), const SizedBox(height: 18), body],
+              children: [
+                _header(context),
+                const SizedBox(height: 18),
+                _hero(context, w),
+                const SizedBox(height: 18),
+                body,
+              ],
             ),
           );
         },
@@ -112,11 +128,32 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
+  /// Big horizontally scrolling banner of headline channels.
+  Widget _hero(BuildContext context, double width) {
+    final items = [for (final id in _heroIds) ?state.byId(id)];
+    final cardW = width < 600 ? width * 0.78 : 300.0;
+    return SizedBox(
+      height: 168,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: items.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 14),
+        itemBuilder: (context, i) => _HeroCard(
+          state: state,
+          channel: items[i],
+          width: cardW,
+          index: i,
+          onOpen: () => onOpen(items[i]),
+        ),
+      ),
+    );
+  }
+
   /// "Intake counters" equivalent: quick live picks.
   Widget _livePanel(BuildContext context) {
     final picks = [
-      for (final id in ['tv-rta', 'tv-afintl', 'radio-bbc-pashto'])
-        ?channelById(id),
+      for (final id in ['tv-rta', 'radio-bbc-pashto', 'radio-azadi-pashto'])
+        ?state.byId(id),
     ];
     final t = Theme.of(context).textTheme;
     return Panel(
@@ -381,7 +418,7 @@ class HomeScreen extends StatelessWidget {
   /// "Today's achievement" equivalent: highlight cards with a button.
   Widget _featuredPanel(BuildContext context, double width) {
     final t = Theme.of(context).textTheme;
-    final items = [for (final id in _featuredIds) ?channelById(id)];
+    final items = [for (final id in _featuredIds) ?state.byId(id)];
     final cols = width >= 1180 ? 4 : (width >= 560 ? 4 : 2);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -451,6 +488,7 @@ class HomeScreen extends StatelessWidget {
 
   /// "Workouts" equivalent: pastel summary cards.
   Widget _groupsPanel(BuildContext context) {
+    final tvChannels = state.tv, radioStations = state.radio;
     final tvIn = tvChannels.where((c) => c.region == Region.inside).length;
     final rIn = radioStations.where((c) => c.region == Region.inside).length;
     return Panel(
@@ -505,6 +543,125 @@ class HomeScreen extends StatelessWidget {
               ),
               Text(count, style: numeralStyle(size: 28, color: ink)),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HeroCard extends StatelessWidget {
+  const _HeroCard({
+    required this.state,
+    required this.channel,
+    required this.width,
+    required this.index,
+    required this.onOpen,
+  });
+
+  final AppState state;
+  final Channel channel;
+  final double width;
+  final int index;
+  final VoidCallback onOpen;
+
+  static const _grads = [
+    [Color(0xFFA70D67), Color(0xFF5B0A3C)],
+    [Color(0xFF1D1F30), Color(0xFF3A3F66)],
+    [Color(0xFF0B6E63), Color(0xFF0A3F3A)],
+    [Color(0xFF2C4A8A), Color(0xFF172848)],
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final g = _grads[index % _grads.length];
+    final playing = state.isCurrent(channel);
+    return SizedBox(
+      width: width,
+      child: Material(
+        borderRadius: BorderRadius.circular(26),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onOpen,
+          child: Ink(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+                colors: g,
+              ),
+            ),
+            child: Stack(
+              children: [
+                PositionedDirectional(
+                  end: -30,
+                  bottom: -40,
+                  child: Container(
+                    width: 150,
+                    height: 150,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.white.withValues(alpha: 0.07),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          ChannelLogo(channel, size: 46),
+                          const Spacer(),
+                          SourceBadge(channel: channel),
+                          const SizedBox(width: 6),
+                          const LiveBadge(small: true),
+                        ],
+                      ),
+                      const Spacer(),
+                      Text(
+                        channel.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${channel.category.label} · ${channel.region.label}',
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.75),
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ),
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: const BoxDecoration(
+                              color: Colors.white,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              playing && state.isPlaying
+                                  ? Icons.graphic_eq_rounded
+                                  : Icons.play_arrow_rounded,
+                              color: g[0],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

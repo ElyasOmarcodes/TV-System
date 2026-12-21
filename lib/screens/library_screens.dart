@@ -1,9 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
-import '../data/channels.dart';
 import '../models.dart';
-import '../theme.dart';
 import '../widgets/ui.dart';
 import 'home_screen.dart';
 
@@ -108,7 +106,7 @@ class _SearchScreenState extends State<SearchScreen> {
         builder: (context, box) {
           final results = _query.trim().isEmpty
               ? <Channel>[]
-              : allChannels.where((c) => c.matches(_query)).toList();
+              : state.all.where((c) => c.matches(_query)).toList();
           return ListView(
             padding: _pagePadding(box),
             children: [
@@ -187,109 +185,3 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 }
 
-class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key, required this.state});
-
-  final AppState state;
-
-  static const _accents = [
-    Color(0xFFA70D67),
-    Color(0xFF0B6E63),
-    Color(0xFF2C4A8A),
-    Color(0xFF94502A),
-    Color(0xFF57418F),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    return ListenableBuilder(
-      listenable: state,
-      builder: (context, _) => LayoutBuilder(
-        builder: (context, box) => ListView(
-          padding: _pagePadding(box),
-          children: [
-            Text('تنظیمات', style: t.headlineSmall),
-            const SizedBox(height: 16),
-            Panel(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('تیاره بڼه'),
-                    value: state.darkMode,
-                    onChanged: state.setDarkMode,
-                  ),
-                  const Divider(),
-                  const SizedBox(height: 8),
-                  Text('اصلي رنګ', style: t.titleMedium),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 12,
-                    children: [
-                      for (final c in _accents)
-                        InkWell(
-                          customBorder: const CircleBorder(),
-                          onTap: () => state.setAccent(c),
-                          child: Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: c,
-                              shape: BoxShape.circle,
-                              border: state.accent.toARGB32() == c.toARGB32()
-                                  ? Border.all(
-                                      color: t.bodyMedium!.color!,
-                                      width: 3,
-                                    )
-                                  : null,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            Panel(
-              color: AppColors.pastel(1, isDark(context)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('د چینلونو سرچینې', style: t.titleMedium),
-                  const SizedBox(height: 6),
-                  Text(
-                    'د تلویزیونونو لینکونه د iptv-org له عامه لېست او د '
-                    'راډیوګانو لینکونه د radio-browser.info له لارښود څخه '
-                    'اخیستل شوي دي. دا لینکونه د خپرونکو دي او کېدای شي '
-                    'بدل شي یا ودرېږي. هغه چینلونه چې نښه یې لري، په وروستۍ '
-                    'ازموینه کې ونه موندل شول.',
-                    style: t.bodyMedium,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            Panel(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('د پروګرام په اړه', style: t.titleMedium),
-                  const SizedBox(height: 6),
-                  Text(
-                    'ټي وي سیستم 0.2 — د افغاني تلویزیونونو او راډیوګانو ژوندۍ '
-                    'کتنه او اورېدنه. راتلونکی پړاو: د خبرو ژوندی لیکل '
-                    '(live captions) په پښتو او دري.',
-                    style: t.bodyMedium,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -8,11 +10,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'data/channels.dart';
 import 'models.dart';
+import 'platform/files.dart' as files;
 
 enum PlaybackStatus { idle, loading, playing, paused, error }
 
-/// App-wide state: playback (one shared player), favorites, recents,
-/// settings and per-day watch/listen time. Saved on the device.
+/// What shows the current channel: the app's own player (direct stream)
+/// or YouTube's embedded player (YouTube live channels).
+enum PlaybackMode { native, youtube }
+
+/// App-wide state: catalogue (built-in + user channels), playback with
+/// YouTube fallback, recordings, stream health, favorites, settings and
+/// watch/listen time. Saved on the device.
 class AppState extends ChangeNotifier {
   AppState({this.enablePlayback = true});
 
@@ -25,10 +33,29 @@ class AppState extends ChangeNotifier {
   SharedPreferences? _prefs;
   Timer? _ticker;
   Timer? _timeout;
+  Timer? _scheduler;
+  Timer? _sleep;
+
+  // ---- catalogue ----
+  final List<Channel> customChannels = [];
+
+  List<Channel> get tv =>
+      [...tvChannels, ...customChannels.where((c) => c.isTv)];
+  List<Channel> get radio =>
+      [...radioStations, ...customChannels.where((c) => !c.isTv)];
+  List<Channel> get all => [...tv, ...radio];
+
+  Channel? byId(String id) {
+    for (final c in all) {
+      if (c.id == id) return c;
+    }
+    return null;
+  }
 
   // ---- playback ----
   Channel? current;
   PlaybackStatus status = PlaybackStatus.idle;
+  PlaybackMode mode = PlaybackMode.native;
   String? errorText;
   double volume = 100;
 
@@ -45,10 +72,34 @@ class AppState extends ChangeNotifier {
   bool darkMode = false;
   Color accent = const Color(0xFFA70D67);
 
+  /// Prefer YouTube for channels that have both sources.
+  bool preferYoutube = false;
+
   /// 'yyyy-mm-dd' -> [tv seconds, radio seconds].
   final Map<String, List<int>> usage = {};
 
+  // ---- stream health ----
+  final Map<String, StreamHealth> health = {};
+  bool checking = false;
+  int checked = 0;
+
+  StreamHealth healthOf(Channel c) => c.hasDirect
+      ? (health[c.id] ?? StreamHealth.unknown)
+      : StreamHealth.unknown;
+
+  // ---- sleep timer ----
+  DateTime? sleepAt;
+
+  // ---- recordings ----
+  final List<Recording> recordings = [];
+  final Map<String, Player> _recorders = {};
+  bool get canRecord => files.canRecord && enablePlayback;
+
   Future<void> load() async {
+    _scheduler = Timer.periodic(
+      const Duration(seconds: 10),
+      (_) => _runSchedule(),
+    );
     try {
       _prefs = await SharedPreferences.getInstance();
     } catch (_) {
@@ -59,18 +110,39 @@ class AppState extends ChangeNotifier {
     recent.addAll(p.getStringList('recent') ?? const []);
     recentSearches.addAll(p.getStringList('searches') ?? const []);
     darkMode = p.getBool('dark') ?? false;
+    preferYoutube = p.getBool('preferYoutube') ?? false;
     final a = p.getInt('accent');
     if (a != null) accent = Color(a);
-    final raw = p.getString('usage');
-    if (raw != null) {
-      try {
-        (jsonDecode(raw) as Map<String, dynamic>).forEach((k, v) {
-          final l = (v as List).cast<int>();
-          usage[k] = [l[0], l[1]];
-        });
-      } catch (_) {}
-    }
+    _decode(p.getString('usage'), (Map<String, dynamic> m) {
+      m.forEach((k, v) {
+        final l = (v as List).cast<int>();
+        usage[k] = [l[0], l[1]];
+      });
+    });
+    _decode(p.getString('custom'), (List<dynamic> l) {
+      customChannels.addAll(
+        l.map((e) => Channel.fromJson(e as Map<String, dynamic>)),
+      );
+    });
+    _decode(p.getString('recordings'), (List<dynamic> l) {
+      for (final e in l) {
+        final r = Recording.fromJson(e as Map<String, dynamic>);
+        // A recording cut short by closing the app is kept as finished.
+        if (r.status == RecordingStatus.recording) {
+          r.status =
+              r.path == null ? RecordingStatus.failed : RecordingStatus.done;
+        }
+        recordings.add(r);
+      }
+    });
     notifyListeners();
+  }
+
+  void _decode<T>(String? raw, void Function(T) use) {
+    if (raw == null) return;
+    try {
+      use(jsonDecode(raw) as T);
+    } catch (_) {}
   }
 
   void _save() {
@@ -80,8 +152,17 @@ class AppState extends ChangeNotifier {
     p.setStringList('recent', recent);
     p.setStringList('searches', recentSearches);
     p.setBool('dark', darkMode);
+    p.setBool('preferYoutube', preferYoutube);
     p.setInt('accent', accent.toARGB32());
     p.setString('usage', jsonEncode(usage));
+    p.setString(
+      'custom',
+      jsonEncode([for (final c in customChannels) c.toJson()]),
+    );
+    p.setString(
+      'recordings',
+      jsonEncode([for (final r in recordings) r.toJson()]),
+    );
   }
 
   Player _ensurePlayer() {
@@ -92,17 +173,23 @@ class AppState extends ChangeNotifier {
     _video = VideoController(player);
     _subs.addAll([
       player.stream.playing.listen((playing) {
-        if (current == null) return;
+        if (current == null || mode != PlaybackMode.native) return;
         if (playing) {
           status = PlaybackStatus.playing;
           errorText = null;
+          _timeout?.cancel();
+          if (current!.hasDirect) health[current!.id] = StreamHealth.online;
         } else if (status == PlaybackStatus.playing) {
           status = PlaybackStatus.paused;
         }
         notifyListeners();
       }),
       player.stream.buffering.listen((buffering) {
-        if (current == null || status == PlaybackStatus.error) return;
+        if (current == null ||
+            mode != PlaybackMode.native ||
+            status == PlaybackStatus.error) {
+          return;
+        }
         if (buffering && status != PlaybackStatus.paused) {
           status = PlaybackStatus.loading;
         } else if (!buffering && player.state.playing) {
@@ -111,16 +198,41 @@ class AppState extends ChangeNotifier {
         notifyListeners();
       }),
       player.stream.error.listen((message) {
-        if (current == null) return;
-        status = PlaybackStatus.error;
-        errorText = message;
-        notifyListeners();
+        if (current == null || mode != PlaybackMode.native) return;
+        _directFailed(message);
       }),
     ]);
     return player;
   }
 
-  Future<void> play(Channel channel) async {
+  /// The direct stream failed: fall back to YouTube when the channel has
+  /// it, otherwise show the error.
+  void _directFailed(String message) {
+    final c = current;
+    if (c == null) return;
+    _timeout?.cancel();
+    if (c.hasDirect) health[c.id] = StreamHealth.offline;
+    if (c.hasYoutube) {
+      _startYoutube(c);
+      return;
+    }
+    status = PlaybackStatus.error;
+    errorText = message;
+    notifyListeners();
+  }
+
+  void _startYoutube(Channel c) {
+    _timeout?.cancel();
+    _player?.stop();
+    mode = PlaybackMode.youtube;
+    // YouTube's player has its own controls and offline screen; we treat
+    // it as playing for the UI and time tracking.
+    status = PlaybackStatus.playing;
+    errorText = null;
+    notifyListeners();
+  }
+
+  Future<void> play(Channel channel, {bool forceDirect = false}) async {
     current = channel;
     status = PlaybackStatus.loading;
     errorText = null;
@@ -131,11 +243,17 @@ class AppState extends ChangeNotifier {
     _save();
     _startTicker();
     _timeout?.cancel();
+
+    final useYoutube = channel.hasYoutube &&
+        (!channel.hasDirect || (preferYoutube && !forceDirect));
+    if (useYoutube) {
+      _startYoutube(channel);
+      return;
+    }
+    mode = PlaybackMode.native;
     _timeout = Timer(const Duration(seconds: 25), () {
       if (current?.id == channel.id && status == PlaybackStatus.loading) {
-        status = PlaybackStatus.error;
-        errorText = 'timeout';
-        notifyListeners();
+        _directFailed('timeout');
       }
     });
     notifyListeners();
@@ -148,17 +266,28 @@ class AppState extends ChangeNotifier {
     try {
       final player = _ensurePlayer();
       await player.setVolume(volume);
-      await player.open(Media(channel.streamUrl));
+      await player.open(Media(channel.streamUrl!));
     } catch (e) {
-      status = PlaybackStatus.error;
-      errorText = '$e';
-      notifyListeners();
+      _directFailed('$e');
+    }
+  }
+
+  /// Switch the current channel between its direct stream and YouTube.
+  void switchSource() {
+    final c = current;
+    if (c == null || !c.hasDirect || !c.hasYoutube) return;
+    if (mode == PlaybackMode.youtube) {
+      play(c, forceDirect: true);
+    } else {
+      _startYoutube(c);
     }
   }
 
   Future<void> togglePlayPause() async {
-    if (current == null) return;
-    if (status == PlaybackStatus.error) return play(current!);
+    final c = current;
+    if (c == null) return;
+    if (status == PlaybackStatus.error) return play(c);
+    if (mode == PlaybackMode.youtube) return; // YouTube has its own controls
     if (!enablePlayback) {
       status = isPlaying ? PlaybackStatus.paused : PlaybackStatus.playing;
       notifyListeners();
@@ -169,19 +298,22 @@ class AppState extends ChangeNotifier {
 
   /// Play/pause for a list item: starts it when it is not current.
   void toggle(Channel channel) {
-    if (current?.id == channel.id) {
-      togglePlayPause();
-    } else {
+    if (current?.id != channel.id) {
       play(channel);
+    } else if (mode == PlaybackMode.native) {
+      togglePlayPause();
     }
   }
 
   Future<void> stop() async {
     current = null;
     status = PlaybackStatus.idle;
+    mode = PlaybackMode.native;
     errorText = null;
     _ticker?.cancel();
     _timeout?.cancel();
+    _sleep?.cancel();
+    sleepAt = null;
     notifyListeners();
     await _player?.stop();
   }
@@ -193,6 +325,20 @@ class AppState extends ChangeNotifier {
   }
 
   bool isCurrent(Channel c) => current?.id == c.id;
+
+  // ---- sleep timer ----
+  void setSleep(Duration d) {
+    _sleep?.cancel();
+    sleepAt = DateTime.now().add(d);
+    _sleep = Timer(d, stop);
+    notifyListeners();
+  }
+
+  void cancelSleep() {
+    _sleep?.cancel();
+    sleepAt = null;
+    notifyListeners();
+  }
 
   // ---- usage tracking ----
   static String dayKey(DateTime d) =>
@@ -208,34 +354,289 @@ class AppState extends ChangeNotifier {
       day[c.isTv ? 0 : 1]++;
       if (++unsaved >= 30) {
         unsaved = 0;
-        _pruneUsage();
+        final cutoff =
+            dayKey(DateTime.now().subtract(const Duration(days: 30)));
+        usage.removeWhere((k, _) => k.compareTo(cutoff) < 0);
         _save();
       }
-      if ((day[0] + day[1]) % 60 == 0) {
-        notifyListeners(); // refresh dashboard once a minute
-      }
+      if ((day[0] + day[1]) % 60 == 0) notifyListeners();
     });
   }
 
-  void _pruneUsage() {
-    final cutoff = DateTime.now().subtract(const Duration(days: 30));
-    usage.removeWhere((k, _) => k.compareTo(dayKey(cutoff)) < 0);
-  }
-
-  /// Seconds watched (tv) and listened (radio) on [day].
   (int tv, int radio) usageOn(DateTime day) {
     final u = usage[dayKey(day)];
     return u == null ? (0, 0) : (u[0], u[1]);
   }
 
-  // ---- favorites / searches ----
+  // ---- stream health check ----
+  /// Requests the first bytes of every direct stream (6 at a time).
+  Future<void> checkStreams() async {
+    if (checking) return;
+    checking = true;
+    checked = 0;
+    final targets = all.where((c) => c.hasDirect).toList();
+    for (final c in targets) {
+      health[c.id] = StreamHealth.checking;
+    }
+    notifyListeners();
+    var next = 0;
+    Future<void> worker() async {
+      while (next < targets.length) {
+        final c = targets[next++];
+        health[c.id] = await probe(c.streamUrl!);
+        checked++;
+        notifyListeners();
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < 6; i++) worker()]);
+    checking = false;
+    notifyListeners();
+  }
+
+  int get directCount => all.where((c) => c.hasDirect).length;
+
+  /// Online when the server answers 2xx and sends data within 10 s.
+  /// On the web a server that forbids cross-origin reads cannot be
+  /// probed, so it stays unknown (it may still play).
+  static Future<StreamHealth> probe(String url) async {
+    final abort = Completer<void>();
+    final client = http.Client();
+    try {
+      final req = http.AbortableRequest(
+        'GET',
+        Uri.parse(url),
+        abortTrigger: abort.future,
+      )..headers['Range'] = 'bytes=0-2047';
+      final res = await client.send(req).timeout(const Duration(seconds: 10));
+      if (res.statusCode >= 400) return StreamHealth.offline;
+      final first =
+          await res.stream.first.timeout(const Duration(seconds: 10));
+      return first.isNotEmpty ? StreamHealth.online : StreamHealth.offline;
+    } on TimeoutException {
+      return StreamHealth.offline;
+    } catch (_) {
+      return kIsWeb ? StreamHealth.unknown : StreamHealth.offline;
+    } finally {
+      if (!abort.isCompleted) abort.complete();
+      client.close();
+    }
+  }
+
+  // ---- recordings ----
+  int _seq = 0;
+
+  String _newId() => '${DateTime.now().microsecondsSinceEpoch}-${_seq++}';
+
+  /// Record [c] from now for [d] in the background; playback stays free.
+  Future<Recording?> recordNow(Channel c, Duration d) async {
+    if (!canRecord || !c.recordable) return null;
+    final r = Recording(
+      id: _newId(),
+      channelId: c.id,
+      channelName: c.name,
+      start: DateTime.now(),
+      duration: d,
+    );
+    recordings.insert(0, r);
+    await _startRecording(r);
+    return r;
+  }
+
+  void schedule(Channel c, DateTime start, Duration d) {
+    recordings.add(
+      Recording(
+        id: _newId(),
+        channelId: c.id,
+        channelName: c.name,
+        start: start,
+        duration: d,
+      ),
+    );
+    recordings.sort((a, b) => b.start.compareTo(a.start));
+    _save();
+    notifyListeners();
+  }
+
+  bool isRecording(Channel c) => recordings.any(
+        (r) => r.channelId == c.id && r.status == RecordingStatus.recording,
+      );
+
+  int get activeRecordings =>
+      recordings.where((r) => r.status == RecordingStatus.recording).length;
+
+  void _runSchedule() {
+    final now = DateTime.now();
+    for (final r in [...recordings]) {
+      if (r.status != RecordingStatus.scheduled) continue;
+      if (!now.isBefore(r.end)) {
+        r.status = RecordingStatus.failed; // the app was closed in the slot
+        _save();
+        notifyListeners();
+      } else if (!now.isBefore(r.start)) {
+        _startRecording(r);
+      }
+    }
+  }
+
+  Future<void> _startRecording(Recording r) async {
+    final c = byId(r.channelId);
+    final dir = await files.recordingsDir();
+    if (c == null || !c.recordable || dir == null || !canRecord) {
+      r.status = RecordingStatus.failed;
+      _save();
+      notifyListeners();
+      return;
+    }
+    final url = c.streamUrl!;
+    final ext = c.isTv || url.contains('.m3u8') ? 'ts' : 'mp3';
+    final t = DateTime.now();
+    final stamp = '${dayKey(t)}_${t.hour.toString().padLeft(2, '0')}-'
+        '${t.minute.toString().padLeft(2, '0')}';
+    final safe = c.latinName.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '-');
+    final sep = dir.contains('\\') ? '\\' : '/';
+    r.path = '$dir$sep${safe}_$stamp.$ext';
+    r.status = RecordingStatus.recording;
+    _save();
+    notifyListeners();
+    try {
+      // A muted second player with no video output: mpv's stream-record
+      // writes the received stream to the file while it plays.
+      final rec = Player(
+        configuration: const PlayerConfiguration(vo: 'null', muted: true),
+      );
+      _recorders[r.id] = rec;
+      await _setMpv(rec, 'stream-record', r.path!);
+      await rec.open(Media(url));
+      final left = r.end.difference(DateTime.now());
+      Timer(left.isNegative ? Duration.zero : left, () => stopRecording(r));
+    } catch (_) {
+      r.status = RecordingStatus.failed;
+      await _recorders.remove(r.id)?.dispose();
+      _save();
+      notifyListeners();
+    }
+  }
+
+  /// Sets an mpv property (native platforms only; the web build's player
+  /// stub has no such method, so it is called dynamically).
+  static Future<void> _setMpv(Player p, String name, String value) async {
+    if (kIsWeb) return;
+    final dynamic native = p.platform;
+    await native.setProperty(name, value);
+  }
+
+  Future<void> stopRecording(Recording r) async {
+    final rec = _recorders.remove(r.id);
+    if (rec != null) {
+      await _setMpv(rec, 'stream-record', '');
+      await rec.dispose();
+    }
+    if (r.status == RecordingStatus.recording) {
+      final size = r.path == null ? 0 : await files.fileSize(r.path!);
+      r.status = size > 0 ? RecordingStatus.done : RecordingStatus.failed;
+      r.duration = DateTime.now().difference(r.start);
+    }
+    _save();
+    notifyListeners();
+  }
+
+  Future<void> removeRecording(Recording r) async {
+    if (r.status == RecordingStatus.recording) await stopRecording(r);
+    recordings.remove(r);
+    if (r.path != null) await files.deleteFile(r.path!);
+    _save();
+    notifyListeners();
+  }
+
+  /// Plays a finished recording in the main player.
+  Future<void> playRecording(Recording r) async {
+    final path = r.path;
+    if (path == null || !enablePlayback) return;
+    final c = byId(r.channelId);
+    current = Channel(
+      id: 'rec-${r.id}',
+      kind: c?.kind ?? MediaKind.tv,
+      name: '${r.channelName} — ثبت',
+      latinName: c?.latinName ?? '',
+      region: c?.region ?? Region.inside,
+      category: c?.category ?? Category.general,
+      languages: c?.languages ?? const [],
+      streamUrl: path,
+      logoUrl: c?.logoUrl,
+      colorIndex: c?.colorIndex ?? 0,
+    );
+    mode = PlaybackMode.native;
+    status = PlaybackStatus.loading;
+    notifyListeners();
+    await _ensurePlayer().open(Media(path));
+  }
+
+  // ---- custom channels ----
+  void addCustom(Channel c) {
+    customChannels.add(c);
+    _save();
+    notifyListeners();
+  }
+
+  void removeCustom(Channel c) {
+    customChannels.removeWhere((x) => x.id == c.id);
+    _favorites.remove(c.id);
+    _save();
+    notifyListeners();
+  }
+
+  String newCustomId() => 'custom-${_newId()}';
+
+  /// Parses an M3U/M3U8 playlist (#EXTINF lines) into user channels.
+  /// Returns how many were added.
+  int importM3u(String text, MediaKind kind) {
+    var name = '';
+    var logo = '';
+    var added = 0;
+    final known = {for (final c in all) c.streamUrl};
+    for (final raw in const LineSplitter().convert(text)) {
+      final line = raw.trim();
+      if (line.startsWith('#EXTINF')) {
+        final comma = line.lastIndexOf(',');
+        name = comma >= 0 ? line.substring(comma + 1).trim() : '';
+        logo = RegExp(r'tvg-logo="([^"]*)"').firstMatch(line)?.group(1) ?? '';
+      } else if (line.startsWith('http') && !known.contains(line)) {
+        known.add(line);
+        customChannels.add(
+          Channel(
+            id: newCustomId(),
+            kind: kind,
+            name: name.isEmpty ? 'چینل ${customChannels.length + 1}' : name,
+            latinName: name,
+            region: Region.abroad,
+            category: Category.general,
+            languages: const [],
+            streamUrl: line,
+            logoUrl: logo.startsWith('http') ? logo : null,
+            colorIndex: customChannels.length % 6,
+            custom: true,
+          ),
+        );
+        added++;
+        name = '';
+        logo = '';
+      }
+    }
+    if (added > 0) {
+      _save();
+      notifyListeners();
+    }
+    return added;
+  }
+
+  // ---- favorites / searches / settings ----
   bool isFavorite(Channel c) => _favorites.contains(c.id);
 
   List<Channel> get favorites =>
-      allChannels.where((c) => _favorites.contains(c.id)).toList();
+      all.where((c) => _favorites.contains(c.id)).toList();
 
-  List<Channel> get recentChannels =>
-      [for (final id in recent) ?channelById(id)];
+  List<Channel> get recentChannels => [for (final id in recent) ?byId(id)];
 
   void toggleFavorite(Channel c) {
     if (!_favorites.remove(c.id)) _favorites.add(c.id);
@@ -268,6 +669,12 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setPreferYoutube(bool v) {
+    preferYoutube = v;
+    _save();
+    notifyListeners();
+  }
+
   void setAccent(Color c) {
     accent = c;
     _save();
@@ -278,8 +685,13 @@ class AppState extends ChangeNotifier {
   void dispose() {
     _ticker?.cancel();
     _timeout?.cancel();
+    _scheduler?.cancel();
+    _sleep?.cancel();
     for (final s in _subs) {
       s.cancel();
+    }
+    for (final r in _recorders.values) {
+      r.dispose();
     }
     _player?.dispose();
     super.dispose();

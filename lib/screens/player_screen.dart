@@ -2,9 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../app_state.dart';
-import '../data/channels.dart';
 import '../models.dart';
+import '../platform/youtube_view.dart';
 import '../theme.dart';
+import '../widgets/record_sheets.dart';
 import '../widgets/ui.dart';
 
 /// Full player for the current channel. Opening it starts [channel]
@@ -35,7 +36,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       builder: (context, _) {
         final c = state.current ?? widget.channel;
         final t = Theme.of(context).textTheme;
-        final related = (c.isTv ? tvChannels : radioStations)
+        final related = (c.isTv ? state.tv : state.radio)
             .where((x) => x.id != c.id && x.region == c.region)
             .take(8)
             .toList();
@@ -47,7 +48,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
           body: LayoutBuilder(
             builder: (context, box) {
               final wide = box.maxWidth >= 980;
-              final media = c.isTv ? _video(context, c) : _radioArt(context, c);
+              final media = state.mode == PlaybackMode.youtube
+                  ? _youtube(context, c)
+                  : c.isTv
+                      ? _video(context, c)
+                      : _radioArt(context, c);
               final info = _info(context, c);
               final list = Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -148,6 +153,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
       default:
         return const SizedBox.shrink();
     }
+  }
+
+  Widget _youtube(BuildContext context, Channel c) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(26),
+      child: AspectRatio(
+        aspectRatio: 16 / 9,
+        child: ColoredBox(
+          color: Colors.black,
+          child: YoutubeLiveView(
+            key: ValueKey(c.youtubeChannelId),
+            channelId: c.youtubeChannelId!,
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _video(BuildContext context, Channel c) {
@@ -270,6 +291,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
               for (final l in c.languages) Chip(label: Text(l)),
             ],
           ),
+          const SizedBox(height: 12),
+          _actions(context, c),
+          if (state.mode == PlaybackMode.native) ...[
           const SizedBox(height: 8),
           Row(
             children: [
@@ -284,6 +308,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
               const Icon(Icons.volume_up_rounded),
             ],
           ),
+          ],
+          if (state.mode == PlaybackMode.youtube)
+            Text(
+              'دا چینل د YouTube د رسمي پلیر له لارې ښودل کېږي. که چینل اوس '
+              'ژوندی نه وي، YouTube «offline» ښيي.',
+              style: t.bodySmall,
+            ),
           if (!c.verified)
             Text(
               'یادونه: دا سټریم زموږ په وروستۍ ازموینه کې ونه موندل شو.',
@@ -291,6 +322,66 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
         ],
       ),
+    );
+  }
+}
+
+extension on _PlayerScreenState {
+  Widget _actions(BuildContext context, Channel c) {
+    final sleep = state.sleepAt;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        if (c.recordable && !c.id.startsWith('rec-'))
+          state.isRecording(c)
+              ? FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFFD64545),
+                  ),
+                  onPressed: () {
+                    for (final r in [...state.recordings]) {
+                      if (r.channelId == c.id &&
+                          r.status == RecordingStatus.recording) {
+                        state.stopRecording(r);
+                      }
+                    }
+                  },
+                  icon: const Icon(Icons.stop_rounded),
+                  label: const Text('ثبت ودروئ'),
+                )
+              : OutlinedButton.icon(
+                  onPressed: () => showRecordSheet(context, state, c),
+                  icon: const Icon(
+                    Icons.fiber_manual_record_rounded,
+                    color: Color(0xFFD64545),
+                  ),
+                  label: const Text('ثبت'),
+                ),
+        if (c.recordable && !c.id.startsWith('rec-'))
+          OutlinedButton.icon(
+            onPressed: () => showScheduleSheet(context, state, c),
+            icon: const Icon(Icons.schedule_rounded),
+            label: const Text('مهالوېش'),
+          ),
+        OutlinedButton.icon(
+          onPressed: () => showSleepSheet(context, state),
+          icon: const Icon(Icons.bedtime_rounded),
+          label: Text(
+            sleep == null
+                ? 'د خوب وخت'
+                : '${sleep.difference(DateTime.now()).inMinutes + 1} دقیقې',
+          ),
+        ),
+        if (c.hasDirect && c.hasYoutube)
+          OutlinedButton.icon(
+            onPressed: state.switchSource,
+            icon: const Icon(Icons.swap_horiz_rounded),
+            label: Text(
+              state.mode == PlaybackMode.youtube ? 'مستقیم سټریم' : 'YouTube',
+            ),
+          ),
+      ],
     );
   }
 }

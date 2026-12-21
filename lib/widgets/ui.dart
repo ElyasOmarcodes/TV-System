@@ -106,8 +106,8 @@ class LiveBadge extends StatelessWidget {
   }
 }
 
-/// Pastel rounded tile with the channel's first letter (no logos are
-/// bundled: broadcaster logos are their owners' trademarks).
+/// Channel logo on a pastel rounded tile; the first letter of the name
+/// is shown when there is no logo or it fails to load.
 class ChannelLogo extends StatelessWidget {
   const ChannelLogo(this.channel, {super.key, this.size = 52});
 
@@ -117,14 +117,7 @@ class ChannelLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = isDark(context);
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: AppColors.pastel(channel.colorIndex, dark),
-        borderRadius: BorderRadius.circular(size * 0.32),
-      ),
+    final letter = Center(
       child: Text(
         channel.letter,
         style: TextStyle(
@@ -132,6 +125,94 @@ class ChannelLogo extends StatelessWidget {
           fontWeight: FontWeight.w800,
           color: AppColors.pastelInk(channel.colorIndex, dark),
           height: 1.1,
+        ),
+      ),
+    );
+    final url = channel.logoUrl;
+    return Container(
+      width: size,
+      height: size,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: url == null
+            ? AppColors.pastel(channel.colorIndex, dark)
+            : Colors.white,
+        borderRadius: BorderRadius.circular(size * 0.32),
+        border: url == null
+            ? null
+            : Border.all(color: Theme.of(context).colorScheme.outline),
+      ),
+      child: url == null
+          ? letter
+          : Padding(
+              padding: EdgeInsets.all(size * 0.08),
+              child: Image.network(
+                url,
+                fit: BoxFit.contain,
+                cacheWidth: (size * 3).round(),
+                webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
+                errorBuilder: (_, _, _) => letter,
+              ),
+            ),
+    );
+  }
+}
+
+/// Small coloured dot: green online, red offline, grey unknown.
+class HealthDot extends StatelessWidget {
+  const HealthDot({super.key, required this.health, this.size = 9});
+
+  final StreamHealth health;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final (color, tip) = switch (health) {
+      StreamHealth.online => (const Color(0xFF1E9E6A), 'ژوندی دی'),
+      StreamHealth.offline => (const Color(0xFFD64545), 'اوس نه چلېږي'),
+      StreamHealth.checking => (const Color(0xFFE0A526), 'ازمویل کېږي'),
+      StreamHealth.unknown => (
+          Theme.of(context).colorScheme.outline,
+          'نه دی ازمویل شوی'
+        ),
+    };
+    return Tooltip(
+      message: tip,
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      ),
+    );
+  }
+}
+
+class SourceBadge extends StatelessWidget {
+  const SourceBadge({super.key, required this.channel});
+
+  final Channel channel;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!channel.hasYoutube) return const SizedBox.shrink();
+    return Tooltip(
+      message: channel.youtubeOnly
+          ? 'د YouTube له لارې ژوندی'
+          : 'مستقیم سټریم، او YouTube د بدیل په توګه',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: const Color(0xFFE62117),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: const Text(
+          'YouTube',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 9.5,
+            fontWeight: FontWeight.w800,
+            fontFamily: 'Manrope',
+          ),
         ),
       ),
     );
@@ -234,15 +315,14 @@ class ChannelCard extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final dark = isDark(context);
     final current = state.isCurrent(channel);
+    final scheme = Theme.of(context).colorScheme;
     return Material(
-      color: Theme.of(context).colorScheme.surface,
+      color: scheme.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(24),
         side: BorderSide(
-          color: current
-              ? Theme.of(context).colorScheme.primary
-              : Theme.of(context).colorScheme.outline,
-          width: current ? 1.6 : 1,
+          color: current ? scheme.primary : scheme.outline,
+          width: current ? 1.8 : 1,
         ),
       ),
       clipBehavior: Clip.antiAlias,
@@ -252,38 +332,43 @@ class ChannelCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: Container(
-                color: AppColors.pastel(channel.colorIndex, dark),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      AppColors.pastel(channel.colorIndex, dark),
+                      AppColors.pastel(channel.colorIndex + 1, dark),
+                    ],
+                  ),
+                ),
                 child: Stack(
                   children: [
-                    Center(
-                      child: Text(
-                        channel.letter,
-                        style: TextStyle(
-                          fontSize: 54,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.pastelInk(channel.colorIndex, dark)
-                              .withValues(alpha: 0.75),
-                        ),
-                      ),
-                    ),
+                    Center(child: ChannelLogo(channel, size: 74)),
                     const PositionedDirectional(
                       top: 10,
                       start: 10,
                       child: LiveBadge(small: true),
                     ),
-                    if (!channel.verified)
-                      PositionedDirectional(
-                        top: 8,
-                        end: 8,
-                        child: Tooltip(
-                          message: 'دا سټریم په وروستۍ ازموینه کې ونه موندل شو',
-                          child: Icon(
-                            Icons.signal_wifi_statusbar_connected_no_internet_4_rounded,
-                            size: 18,
-                            color: AppColors.pastelInk(channel.colorIndex, dark),
-                          ),
-                        ),
+                    PositionedDirectional(
+                      top: 10,
+                      end: 10,
+                      child: Row(
+                        children: [
+                          SourceBadge(channel: channel),
+                          if (channel.hasDirect) ...[
+                            const SizedBox(width: 6),
+                            HealthDot(health: state.healthOf(channel)),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (state.isRecording(channel))
+                      const PositionedDirectional(
+                        bottom: 8,
+                        start: 10,
+                        child: RecDot(),
                       ),
                   ],
                 ),
@@ -299,12 +384,14 @@ class ChannelCard extends StatelessWidget {
                       children: [
                         Text(
                           channel.name,
-                          style: t.titleMedium,
+                          style: t.titleMedium?.copyWith(
+                            color: current ? scheme.primary : null,
+                          ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                         Text(
-                          channel.category.label,
+                          '${channel.category.label} · ${channel.region.label}',
                           style: t.bodySmall,
                           maxLines: 1,
                         ),
@@ -316,6 +403,49 @@ class ChannelCard extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Pulsing red "recording" marker.
+class RecDot extends StatefulWidget {
+  const RecDot({super.key});
+
+  @override
+  State<RecDot> createState() => _RecDotState();
+}
+
+class _RecDotState extends State<RecDot> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: Tween(begin: 0.45, end: 1.0).animate(_c),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: const Color(0xFFD64545),
+          borderRadius: BorderRadius.circular(99),
+        ),
+        child: const Text(
+          '● ثبت',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+          ),
         ),
       ),
     );
@@ -373,6 +503,16 @@ class ChannelRow extends StatelessWidget {
                           size: 15,
                           color: t.bodySmall?.color,
                         ),
+                      ],
+                      const SizedBox(width: 6),
+                      SourceBadge(channel: channel),
+                      if (channel.hasDirect) ...[
+                        const SizedBox(width: 6),
+                        HealthDot(health: state.healthOf(channel), size: 8),
+                      ],
+                      if (state.isRecording(channel)) ...[
+                        const SizedBox(width: 6),
+                        const RecDot(),
                       ],
                     ],
                   ),

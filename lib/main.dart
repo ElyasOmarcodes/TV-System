@@ -5,12 +5,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'app_state.dart';
-import 'data/channels.dart';
 import 'models.dart';
 import 'screens/browse_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/library_screens.dart';
 import 'screens/player_screen.dart';
+import 'screens/recordings_screen.dart';
+import 'screens/settings_screen.dart';
 import 'theme.dart';
 
 void main() {
@@ -77,6 +78,11 @@ const _destinations = <_Destination>[
   _Destination(Icons.radio_outlined, Icons.radio_rounded, 'راډیو'),
   _Destination(Icons.favorite_border_rounded, Icons.favorite_rounded, 'خوښې'),
   _Destination(Icons.search_rounded, Icons.search_rounded, 'لټون'),
+  _Destination(
+    Icons.fiber_manual_record_outlined,
+    Icons.fiber_manual_record_rounded,
+    'ثبتونه',
+  ),
   _Destination(Icons.settings_outlined, Icons.settings_rounded, 'تنظیمات'),
 ];
 
@@ -91,6 +97,8 @@ class AppShell extends StatefulWidget {
   @override
   State<AppShell> createState() => _AppShellState();
 }
+
+const _phoneTabs = [0, 1, 2, 3, 5, 6];
 
 class _AppShellState extends State<AppShell> {
   int _tab = 0;
@@ -121,17 +129,18 @@ class _AppShellState extends State<AppShell> {
       BrowseScreen(
         state: state,
         title: 'تلویزیونونه',
-        items: tvChannels,
+        items: () => state.tv,
         onOpen: _openPlayer,
       ),
       BrowseScreen(
         state: state,
         title: 'راډیوګانې',
-        items: radioStations,
+        items: () => state.radio,
         onOpen: _openPlayer,
       ),
       FavoritesScreen(state: state, onOpen: _openPlayer),
       SearchScreen(state: state, onOpen: _openPlayer),
+      RecordingsScreen(state: state, onOpenPlayer: _openCurrentPlayer),
       SettingsScreen(state: state),
     ];
 
@@ -183,13 +192,18 @@ class _AppShellState extends State<AppShell> {
                         ),
                       ),
                     ),
+                    // Phones: search lives in the home header, so the bar
+                    // keeps six items.
                     child: NavigationBar(
-                      selectedIndex: _tab,
-                      onDestinationSelected: _goTab,
+                      selectedIndex: !_phoneTabs.contains(_tab)
+                          ? 0
+                          : _phoneTabs.indexOf(_tab),
+                      onDestinationSelected: (i) => _goTab(_phoneTabs[i]),
                       labelBehavior:
                           NavigationDestinationLabelBehavior.alwaysShow,
                       destinations: [
-                        for (final d in _destinations)
+                        for (final i in _phoneTabs)
+                          if (_destinations[i] case final d)
                           NavigationDestination(
                             icon: Icon(d.icon),
                             selectedIcon: Icon(d.selectedIcon),
