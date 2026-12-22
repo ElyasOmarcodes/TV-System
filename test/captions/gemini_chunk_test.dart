@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:tv_system/captions/dsp/analyzer.dart';
 import 'package:tv_system/captions/engines/engine.dart';
 import 'package:tv_system/captions/engines/gemini_chunk.dart';
+import 'package:tv_system/captions/engines/model_router.dart';
 import 'package:tv_system/captions/types.dart';
 
 import 'signals.dart';
@@ -49,7 +50,7 @@ void main() {
     fakeAsync((async) {
       final bodies = <Map<String, dynamic>>[];
       final client = MockClient((req) async {
-        expect(req.url.path, '/v1beta/models/gemini-3.5-flash-lite:generateContent');
+        expect(req.url.path, '/v1beta/models/gemini-3-flash-preview:generateContent');
         expect(req.headers['x-goog-api-key'], 'KEY');
         bodies.add(jsonDecode(req.body) as Map<String, dynamic>);
         return http.Response(answer(' «د کابل خبرونه» '), 200,
@@ -69,8 +70,8 @@ void main() {
       final inline = (parts.first as Map)['inlineData'] as Map;
       expect(inline['mimeType'], 'audio/wav');
       expect(utf8.decode(base64Decode(inline['data'] as String).sublist(0, 4)), 'RIFF');
-      expect((parts[1] as Map)['text'], contains('mostly speaks Pashto, but write the language actually spoken'));
-      expect(jsonEncode(bodies.first['systemInstruction']), contains('Never'));
+      expect((parts.last as Map)['text'], contains('usually speaks Pashto; write the language actually spoken'));
+      expect(jsonEncode(bodies.first['systemInstruction']), contains('Never complete'));
       // Gemini 3 thinks for seconds unless told not to.
       expect((bodies.first['generationConfig'] as Map)['thinkingConfig'], {'thinkingLevel': 'minimal'});
       final finals = events.whereType<FinalText>().toList();
@@ -79,7 +80,7 @@ void main() {
       expect(finals.first.latency, isNotNull);
       // Clips after the first carry the previous caption as context.
       if (bodies.length > 1) {
-        expect((((bodies[1]['contents'] as List).first['parts'] as List)[1] as Map)['text'],
+        expect((((bodies[1]['contents'] as List).first['parts'] as List).last as Map)['text'],
             contains('د کابل خبرونه'));
       }
     });
@@ -105,24 +106,59 @@ void main() {
     });
   });
 
-  test('quota errors slow it down and make clips longer', () {
+  test('a resting model hands the clip to the next one', () {
     fakeAsync((async) {
-      var calls = 0;
+      final asked = <String>[];
       final client = MockClient((req) async {
-        calls++;
+        final model = req.url.pathSegments.last.split(':').first;
+        asked.add(model);
+        if (model == 'best') {
+          return http.Response(
+              '{"error":{"code":429,"message":"You exceeded your current quota. Quota exceeded for metric: '
+              'generate_content_free_tier_requests, limit: 20","status":"RESOURCE_EXHAUSTED","details":['
+              '{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}',
+              429);
+        }
+        return http.Response(answer('د $model متن'), 200, headers: {'content-type': 'application/json; charset=utf-8'});
+      });
+      final router = ModelRouter(apiKey: 'KEY', clock: () => now, models: const [
+        ModelInfo('best', ModelUse.clip, 1),
+        ModelInfo('second', ModelUse.clip, 2),
+      ]);
+      final e = GeminiChunkEngine(GeminiChunkConfig(apiKey: 'KEY', router: router), client: client, clock: () => now);
+      e.events.listen(events.add);
+      e.start();
+      feed(e, async, speechLike(8));
+      async.elapse(const Duration(seconds: 1));
+      expect(asked.first, 'best');
+      expect(asked.skip(1), everyElement('second')); // the day's quota is used up: not asked again
+      expect(events.whereType<FinalText>().map((f) => f.text), everyElement('د second متن'));
+      expect(router.status(ModelUse.clip).first.reason, RestReason.perDay);
+    });
+  });
+
+  test('waiting clips go together in one request', () {
+    fakeAsync((async) {
+      final bodies = <Map<String, dynamic>>[];
+      final client = MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        bodies.add(body);
+        final clips = ((body['contents'] as List).first['parts'] as List).where((p) => (p as Map).containsKey('inlineData')).length;
+        // Slow answers, so clips queue up.
+        await Future<void>.delayed(const Duration(seconds: 12));
         return http.Response(
-            '{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}',
-            429);
+            clips == 1 ? answer('یو') : answer(jsonEncode([for (var i = 0; i < clips; i++) 'برخه $i'])), 200,
+            headers: {'content-type': 'application/json; charset=utf-8'});
       });
       final e = GeminiChunkEngine(const GeminiChunkConfig(apiKey: 'KEY'), client: client, clock: () => now);
       e.events.listen(events.add);
       e.start();
-      feed(e, async, speechLike(20));
-      final status = events.whereType<EngineStatus>().where((s) => s.state == EngineState.reconnecting);
-      expect(status, isNotEmpty);
-      expect(status.first.message, contains('quota'));
-      // Without the back-off there would be one request per ~3.5 s clip.
-      expect(calls, lessThan(5));
+      feed(e, async, speechLike(30));
+      async.elapse(const Duration(seconds: 40));
+      final batched = bodies.where((b) => (b['generationConfig'] as Map)['responseMimeType'] == 'application/json');
+      expect(batched, isNotEmpty);
+      expect(bodies.length, lessThan(8)); // ~8 clips of speech in fewer requests
+      expect(events.whereType<FinalText>().map((f) => f.text), contains('برخه 1'));
     });
   });
 
@@ -146,74 +182,19 @@ void main() {
     });
   });
 
-  test('music is not sent', () {
+  test('with "skip songs", music is not sent', () {
     fakeAsync((async) {
       var calls = 0;
       final client = MockClient((req) async {
         calls++;
         return http.Response(answer('la la'), 200);
       });
-      final e = GeminiChunkEngine(const GeminiChunkConfig(apiKey: 'KEY'), client: client, clock: () => now);
+      final e = GeminiChunkEngine(const GeminiChunkConfig(apiKey: 'KEY', transcribeMusic: false),
+          client: client, clock: () => now);
       e.start();
       feed(e, async, musicLike(20));
       expect(calls, 0);
     });
-  });
-
-  test('older models get no thinking setting', () {
-    expect(const GeminiChunkConfig(apiKey: 'K', model: 'gemini-2.5-flash-lite').thinksByDefault, isFalse);
-    expect(const GeminiChunkConfig(apiKey: 'K').thinksByDefault, isTrue);
-  });
-
-  test('a quota error waits as long as Google asks, for every channel on the model', () {
-    fakeAsync((async) {
-      var calls = 0;
-      final client = MockClient((req) async {
-        calls++;
-        return http.Response(
-            jsonEncode({
-              'error': {
-                'code': 429,
-                'message': 'You exceeded your current quota.',
-                'status': 'RESOURCE_EXHAUSTED',
-                'details': [
-                  {'@type': 'type.googleapis.com/google.rpc.QuotaFailure'},
-                  {'@type': 'type.googleapis.com/google.rpc.RetryInfo', 'retryDelay': '36s'},
-                ],
-              },
-            }),
-            429);
-      });
-      final pacer = RequestPacer(15, clock: () => now);
-      final e = GeminiChunkEngine(const GeminiChunkConfig(apiKey: 'KEY'), client: client, clock: () => now, pacer: pacer);
-      e.events.listen(events.add);
-      e.start();
-      feed(e, async, speechLike(8));
-      expect(calls, 1);
-      expect(pacer.wait(), greaterThan(const Duration(seconds: 25))); // shared: other channels wait too
-      feed(e, async, speechLike(20));
-      expect(calls, 1); // nothing for 36 s
-      feed(e, async, speechLike(15));
-      expect(calls, greaterThan(1));
-    });
-  });
-
-  test('retryDelayOf reads RetryInfo', () {
-    expect(
-        retryDelayOf('{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"36.5s"}]}}'),
-        const Duration(milliseconds: 36500));
-    expect(retryDelayOf('{"error":{"message":"x"}}'), isNull);
-    expect(retryDelayOf('not json'), isNull);
-  });
-
-  test('the pacer keeps to the requests a minute, shared by channels', () {
-    var t = DateTime(2026, 12, 22, 9);
-    final p = RequestPacer(3, clock: () => t);
-    expect([p.tryTake(), p.tryTake(), p.tryTake(), p.tryTake()], [true, true, true, false]);
-    expect(p.wait(), const Duration(minutes: 1));
-    t = t.add(const Duration(seconds: 61));
-    expect(p.tryTake(), isTrue);
-    expect(identical(RequestPacer.of('m', 15), RequestPacer.of('m', 15)), isTrue);
   });
 
   test('cleanModelText', () {

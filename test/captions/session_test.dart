@@ -159,15 +159,28 @@ void main() {
         engineFor(const CaptionTarget(id: 'd', name: 'd', urls: [], langs: ['ps']),
             const EngineSettings(apiKey: 'k', mode: EngineMode.clips)),
         EngineMode.clips);
-    // Afghan channels switch between Pashto and Dari: let the model detect.
-    expect(liveLanguageCodes(['fa']), isEmpty);
-    expect(liveLanguageCodes(['ps']), isEmpty);
-    expect(liveLanguageCodes(['fa', 'ps']), isEmpty);
+    // Afghan channels switch between Pashto and Dari: both are hinted
+    // (without a hint the model took Pashto for Urdu); never English.
+    expect(liveLanguageCodes(['fa']), ['ps-AF', 'fa-AF']);
+    expect(liveLanguageCodes(['ps']), ['ps-AF', 'fa-AF']);
+    expect(liveLanguageCodes(['ps', 'en']), ['ps-AF', 'fa-AF']);
     expect(liveLanguageCodes(['en']), ['en-US']);
+    expect(liveLanguageCodes(['en', 'ar']), isEmpty);
     final live = buildEngine(const CaptionTarget(id: 'r', name: 'RTA', urls: [], langs: ['ps']),
-        const EngineSettings(apiKey: 'k', transcribeMusic: true)) as GeminiLiveEngine;
+        const EngineSettings(apiKey: 'k')) as GeminiLiveEngine;
     expect(live.config.vocabulary, isEmpty);
     expect(live.config.manualTurns, isTrue);
     expect(live.config.transcribeMusic, isTrue);
+    expect(live.config.afghan, isTrue);
+    expect(live.config.setup.toString(), contains('ps-AF'));
+    final quiet = buildEngine(const CaptionTarget(id: 'r', name: 'RTA', urls: [], langs: ['ps']),
+        const EngineSettings(apiKey: 'k', skipSongs: true)) as GeminiLiveEngine;
+    expect(quiet.config.transcribeMusic, isFalse);
+    // Lines are checked in the accurate mode only.
+    void ignore(int id, String? t, String? m) {}
+    const t = CaptionTarget(id: 'r', name: 'RTA', urls: [], langs: ['ps']);
+    expect(buildRefiner(t, const EngineSettings(apiKey: 'k'), ignore), isNotNull);
+    expect(buildRefiner(t, const EngineSettings(apiKey: 'k', mode: EngineMode.live), ignore), isNull);
+    expect(buildRefiner(t, const EngineSettings(apiKey: 'k', mode: EngineMode.clips), ignore), isNull);
   });
 }

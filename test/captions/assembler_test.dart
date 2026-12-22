@@ -115,11 +115,11 @@ void main() {
     expect(normalizeForCompare('كتاب'), normalizeForCompare('کتاب'));
   });
 
-  test('a long final becomes several lines, cut after a sentence', () {
+  test('a very long final becomes several lines, cut after a sentence', () {
     const long = 'د نبي کریم روش او طریقه په کور کې هغه مطالعه کړه که چیرته دغه مطالعه عامه شي. '
         'او پلار هم مطالعه کړي، زامن هم مطالعه کړي، لورګانې هم مطالعه کړي او په کورنۍ کې '
         'د دې مطالعې دود عام شي. یو یې مطالعه کړي، یو یې زده کړي، یو یې ووایي په کورنۍ کې '
-        'هغه بیا د نورو ته ښودلی شي';
+        'هغه بیا د نورو ته ښودلی شي، او بیا د کلي نورو کورونو ته هم دا دود ورسیږي او ټولنه پرې ښه شي';
     a.addFinal(long);
     a.flush();
     expect(a.lines.length, greaterThan(2));
@@ -155,5 +155,101 @@ void main() {
     a.addFinal('\u200cترین اصل دی');
     expect(a.open, 'د ژوند د سوکالۍ دا یو بنیادی\u200cترین اصل دی');
     expect(a.addFinal('، '), isFalse);
+  });
+
+  test('a checked line shows its streaming text until the check, then the checked text', () {
+    final closed = <CaptionLine>[];
+    a
+      ..refine = true
+      ..onClosed = closed.add;
+    a.addFinal('رب ذوالجلال وای که خبره پټوئی', segment: 0);
+    a.addFinal('که ښکاره کوی الله تعالی ته دواړه یو شان دی.', segment: 1);
+    expect(closed, hasLength(1));
+    final line = closed.single;
+    expect(line.segments, [0, 1]);
+    expect(a.lines.single.state, TextState.checking);
+    expect(written, isEmpty); // the file waits for the check
+    expect(a.revise(line.id, 'رب ذوالجلال وايي که خبره پټوئ که ښکاره کوئ الله تعالی ته دواړه یو شان دي.', model: 'm'), isTrue);
+    expect(a.lines.single.state, TextState.verified);
+    expect(a.lines.single.text, startsWith('رب ذوالجلال وايي'));
+    expect(a.lines.single.liveText, startsWith('رب ذوالجلال وای که'));
+    expect(written.single.text, startsWith('رب ذوالجلال وايي'));
+    expect(a.revise(line.id, 'again'), isFalse); // only once
+  });
+
+  test('the transcript is written in spoken order, whichever check ends first', () {
+    final closed = <CaptionLine>[];
+    a
+      ..refine = true
+      ..onClosed = closed.add;
+    a.addFinal('لومړۍ جمله دلته پای ته رسېږي.', segment: 0);
+    a.addFinal('دویمه جمله هم دلته پای ته رسېږي.', segment: 1);
+    a.addFinal('درېیمه جمله هم پای ته ورسېده.', segment: 2);
+    expect(closed, hasLength(3));
+    a.keep(closed[2].id);
+    a.revise(closed[1].id, 'دویمه جمله هم دلته پای ته رسیږي.');
+    expect(written, isEmpty);
+    a.revise(closed[0].id, 'لومړۍ جمله دلته پای ته رسیږي.');
+    expect(written.map((l) => l.text), ['لومړۍ جمله دلته پای ته رسیږي.', 'دویمه جمله هم دلته پای ته رسیږي.', 'درېیمه جمله هم پای ته ورسېده.']);
+    expect(written.last.state, TextState.kept);
+  });
+
+  test('text without its audio is not checked; a line is made of whole pieces', () {
+    final closed = <CaptionLine>[];
+    a
+      ..refine = true
+      ..onClosed = closed.add;
+    a.addFinal('یوه ټوټه چې غږ یې نشته', segment: null);
+    a.flush();
+    expect(closed, isEmpty);
+    expect(a.lines.single.state, TextState.live);
+    // A piece that does not fit starts a new line instead of being cut.
+    a.addFinal('د هېواد په شمال کې نن سهار باران وشو او ډېری لارې د خلکو پر مخ بندې شوې', segment: 5);
+    a.addFinal('د کابل ښاروالۍ ویلي چې کارکوونکي یې د لارو د پرانیستلو لپاره کار کوي', segment: 6);
+    expect(closed.single.segments, [5]);
+    expect(a.open, startsWith('د کابل ښاروالۍ'));
+  });
+
+  test('a check that hears nothing in a short line removes it', () {
+    final closed = <CaptionLine>[];
+    a
+      ..refine = true
+      ..onClosed = closed.add;
+    a.addFinal('ها', segment: 0);
+    a.flush();
+    a.revise(closed.single.id, '');
+    expect(a.lines, isEmpty);
+  });
+
+  test('an unheard mark waits for the check: filled in from the audio, or gone', () {
+    final closed = <CaptionLine>[];
+    a
+      ..refine = true
+      ..onClosed = closed.add;
+    // Without audio nothing could fill it in.
+    expect(a.addFinal('…'), isFalse);
+    expect(a.addFinal('…', segment: 1), isTrue);
+    a.flush();
+    expect(a.lines.single.text, '…');
+    expect(a.lines.single.state, TextState.checking);
+    a.revise(closed.last.id, 'په کابل کې نن باران ورېږي');
+    expect(a.lines.single.text, 'په کابل کې نن باران ورېږي');
+    expect(a.lines.single.state, TextState.verified);
+    // Not filled in: the mark goes away with its line.
+    a.addFinal('…', segment: 2);
+    a.flush();
+    a.keep(closed.last.id);
+    expect(a.lines, hasLength(1));
+    expect(written.map((l) => l.text), ['په کابل کې نن باران ورېږي']);
+  });
+
+  test('a line that is not checked shows no unheard mark; code and markup are never text', () {
+    a.addFinal('د ښار خبرونه اورئ', segment: 3);
+    a.addFinal('…', segment: 4);
+    a.flush();
+    expect(a.lines.single.text, 'د ښار خبرونه اورئ');
+    expect(a.addFinal('*`Step 1: `dp` = min cost to reach `(i, j)`*'), isFalse);
+    a.setInterim('`dp` = min cost');
+    expect(a.interim, isEmpty);
   });
 }

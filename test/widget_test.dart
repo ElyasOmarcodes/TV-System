@@ -14,6 +14,7 @@ import 'package:tv_system/app/scope.dart';
 import 'package:tv_system/app/settings.dart';
 import 'package:tv_system/captions/hub.dart';
 import 'package:tv_system/main.dart';
+import 'package:tv_system/ui/channels_page.dart';
 
 final _json = File('assets/catalog.json').readAsStringSync();
 
@@ -139,7 +140,7 @@ void main() {
     await tester.tap(find.text('د افغانستان ملي راډیو').last);
     await tester.pump();
     expect(s.player.current.value?.id, 'radio-rta');
-    await tester.tap(find.text('ژوندی متن (CC)'));
+    await tester.tap(find.byKey(const Key('cc-button')));
     await tester.pump();
     expect(s.tab.value, 2);
     expect(s.hub.sessions, isEmpty);
@@ -158,9 +159,48 @@ void main() {
     await tester.tap(find.byType(ListTile).evaluate().isEmpty
         ? find.text(s.catalog.channels.first.name).first
         : find.byType(ListTile).first);
-    await tester.pumpAndSettle();
-    expect(find.text('ژوندی متن (CC)'), findsOneWidget);
+    // (A connecting spinner turns forever: pump, do not settle. The
+    // pushed page is offstage for its first frame.)
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(find.byType(PlayerPage), findsOneWidget);
+    expect(find.byKey(const Key('cc-button')), findsOneWidget);
     await s.player.stop();
     await tester.pump(const Duration(seconds: 5));
   });
+
+  for (final size in const [Size(1600, 950), Size(1100, 720), Size(800, 600), Size(390, 780)]) {
+    testWidgets('every page lays out at ${size.width.round()}×${size.height.round()}', (tester) async {
+      final s = await services();
+      s.settings.apiKey.value = 'test-key';
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(TvSystemApp(services: s));
+      await tester.pump();
+      // A playing TV channel and a radio, in light and dark.
+      for (final id in ['tv-tolo', 'radio-rta']) {
+        await s.player.play(s.catalog.byId(id)!);
+        for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+          s.settings.themeMode.value = mode;
+          for (final tab in [0, 1, 2]) {
+            s.tab.value = tab;
+            await tester.pump(const Duration(milliseconds: 500));
+          }
+        }
+      }
+      s.tab.value = 0;
+      s.theatre.value = true;
+      await tester.pump(const Duration(milliseconds: 500));
+      // The settings page shows the key's ranked models.
+      s.tab.value = 2;
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('gemini-transcribe-live-1'), findsOneWidget);
+      expect(find.text('gemini-3-flash-preview'), findsOneWidget);
+      // While lines are checked, a speech-to-text-only model is not in use.
+      expect(find.text('یوازې د کلپونو لپاره'), findsWidgets);
+      await s.player.stop();
+      await tester.pump(const Duration(seconds: 5));
+    });
+  }
 }

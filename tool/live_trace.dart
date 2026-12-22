@@ -21,7 +21,12 @@ Future<void> main(List<String> args) async {
   final pause = Duration(milliseconds: args.length > 2 ? int.parse(args[2]) : 400);
   final mode = args.length > 3 ? args[3] : 'VERBATIM';
   final pcm = Int16List.sublistView(bytes, 0, bytes.length ~/ 2 * 2);
-  final config = GeminiLiveConfig(apiKey: key);
+  final env = Platform.environment;
+  final config = GeminiLiveConfig(
+    apiKey: key,
+    model: env['MODEL'] ?? 'gemini-transcribe-live-1',
+    languageCodes: [for (final l in (env['LANGS'] ?? '').split(',')) if (l.isNotEmpty) l],
+  );
   final setup = config.setup;
   ((setup['setup'] as Map)['inputAudioTranscription'] as Map)['mode'] = mode;
   // RIC='{"automaticActivityDetection":{...}}' tries the server's own pause detection settings.
@@ -69,7 +74,7 @@ Future<void> main(List<String> args) async {
       if (inter is Map) {
         interims++;
         final s = '${inter['text']}';
-        if (interims % 10 == 1) stdout.writeln('${t()} interim #$interims (${s.length} chars) …${s.length > 60 ? s.substring(s.length - 60) : s}');
+        if (interims % 10 == 1 || env['ALL'] == '1') stdout.writeln('${t()} interim #$interims (${s.length} chars) …${s.length > 60 ? s.substring(s.length - 60) : s}');
       }
       final other = c.keys.where((k) => k != 'inputTranscription' && k != 'interimInputTranscription').toList();
       if (other.isNotEmpty) stdout.writeln('${t()} serverContent ${other.join(',')}');
@@ -107,7 +112,7 @@ Future<void> main(List<String> args) async {
       if (manual && waitDone) {
         socket.send(jsonEncode({'realtimeInput': {'activityEnd': <String, Object?>{}}}));
         holding = true;
-        holdTimer = Timer(const Duration(milliseconds: 2500), () => resume('timeout'));
+        holdTimer = Timer(Duration(milliseconds: int.tryParse(env['HOLD_MS'] ?? '') ?? 2500), () => resume('timeout'));
       } else if (manual) {
         socket.send(jsonEncode({'realtimeInput': {'activityEnd': <String, Object?>{}}}));
         socket.send(jsonEncode({'realtimeInput': {'activityStart': <String, Object?>{}}}));

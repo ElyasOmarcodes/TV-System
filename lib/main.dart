@@ -29,7 +29,11 @@ Future<void> main() async {
   final services = AppServices(
     settings: settings,
     catalog: catalog,
-    player: PlayerController(),
+    player: PlayerController(
+      quality: () => settings.quality.value,
+      lastGood: settings.goodSource,
+      onGood: settings.setGoodSource,
+    ),
     hub: CaptionHub(settings: () => settings.engine, transcriptDir: transcripts),
     transcriptDir: transcripts,
   );

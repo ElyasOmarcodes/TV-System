@@ -180,9 +180,9 @@ void main() {
     });
   });
 
-  test('music opens no turn unless asked', () {
+  test('songs open turns by default; with "skip songs" only clear music opens none', () {
     fakeAsync((async) {
-      final e = engine();
+      final e = engine(config: const GeminiLiveConfig(apiKey: 'KEY', transcribeMusic: false));
       e.start();
       final s = open(e, async);
       feed(e, async, const Duration(seconds: 20), scene: AudioScene.music);
@@ -191,7 +191,8 @@ void main() {
       feed(e, async, const Duration(seconds: 1));
       expect(s.kinds, contains('activityStart')); // someone talks
 
-      final m = engine(config: const GeminiLiveConfig(apiKey: 'KEY', transcribeMusic: true));
+      // Speech over a music bed (news with a jingle) is sent even then.
+      final m = engine();
       m.start();
       final s2 = open(m, async);
       feed(m, async, const Duration(seconds: 1), scene: AudioScene.music);
@@ -199,14 +200,162 @@ void main() {
     });
   });
 
-  test('music in the middle of a turn ends it', () {
+  test('with "skip songs", music in the middle of a turn ends it', () {
     fakeAsync((async) {
-      final e = engine();
+      final e = engine(config: const GeminiLiveConfig(apiKey: 'KEY', transcribeMusic: false));
       e.start();
       final s = open(e, async);
       feed(e, async, const Duration(seconds: 1));
       feed(e, async, const Duration(milliseconds: 100), scene: AudioScene.music);
       expect(s.kinds.last, 'activityEnd');
+    });
+  });
+
+  test('a turn without its final keeps the interim text the viewer read, with its audio', () {
+    fakeAsync((async) {
+      final e = engine();
+      e.start();
+      final s = open(e, async);
+      feed(e, async, const Duration(seconds: 4));
+      s.server({
+        'serverContent': {
+          'interimInputTranscription': {'text': 'ښځې ته وایي چې چا ته دا خبره ونه کړي'},
+        },
+      });
+      async.flushMicrotasks();
+      feed(e, async, const Duration(milliseconds: 1200), voiced: false); // the turn ends; no final comes
+      feed(e, async, const Duration(seconds: 3), voiced: false);
+      final finals = events.whereType<FinalText>().toList();
+      expect(finals.map((f) => f.text), ['ښځې ته وایي چې چا ته دا خبره ونه کړي']);
+      expect(finals.single.audio!.length, greaterThanOrEqualTo(4 * 16000));
+      expect(e.keptInterims, 1);
+      // Its final arriving late is not shown twice.
+      s.server({
+        'serverContent': {
+          'inputTranscription': {'text': 'ښځې ته وایي چې چا ته دا خبره ونکړي.'},
+        },
+      });
+      async.flushMicrotasks();
+      expect(events.whereType<FinalText>(), hasLength(1));
+    });
+  });
+
+  for (final refined in [true, false]) {
+    test('a late final that repeats the kept interim adds ${refined ? 'nothing (the check hears the turn)' : 'only its new words'}', () {
+      fakeAsync((async) {
+        final e = engine(config: GeminiLiveConfig(apiKey: 'KEY', refined: refined));
+        e.start();
+        final s = open(e, async);
+        feed(e, async, const Duration(seconds: 5));
+        s.server({
+          'serverContent': {
+            'interimInputTranscription': {'text': 'داشته باشند که الحمدلله به سر این تلاش‌ها امروز ما'},
+          },
+        });
+        async.flushMicrotasks();
+        feed(e, async, const Duration(milliseconds: 1200), voiced: false);
+        feed(e, async, const Duration(seconds: 3), voiced: false); // no final: the interim is kept
+        s.server({
+          'serverContent': {
+            'inputTranscription': {
+              'text': 'داشته باشند که الحمدلله به اثر این تلاش‌ها امروز ما شاهد پیشرفت بسیار خوبی صنعت هستیم',
+            },
+          },
+        });
+        async.flushMicrotasks();
+        expect(events.whereType<FinalText>().map((f) => f.text), [
+          'داشته باشند که الحمدلله به سر این تلاش‌ها امروز ما',
+          if (!refined) 'شاهد پیشرفت بسیار خوبی صنعت هستیم',
+        ]);
+      });
+    });
+  }
+
+  test('each final carries its turn audio; Urdu letters are fixed on Afghan channels', () {
+    fakeAsync((async) {
+      final e = engine(config: const GeminiLiveConfig(apiKey: 'KEY', afghan: true, languageCodes: ['ps-AF', 'fa-AF']));
+      e.start();
+      final s = open(e, async);
+      expect((s.setup!['inputAudioTranscription'] as Map)['languageCodes'], ['ps-AF', 'fa-AF']);
+      feed(e, async, const Duration(seconds: 3));
+      feed(e, async, const Duration(milliseconds: 1200), voiced: false);
+      s.server({
+        'serverContent': {
+          'inputTranscription': {'text': 'پہ کابل کے باران ورېږي'},
+        },
+      });
+      async.flushMicrotasks();
+      final f = events.whereType<FinalText>().single;
+      expect(f.text, 'په کابل کې باران ورېږي');
+      expect(f.audio!.length, greaterThanOrEqualTo(3 * 16000));
+      expect(f.model, 'gemini-transcribe-live-1');
+    });
+  });
+
+  test('a new turn that repeats the end of the last text shows only the new words', () {
+    fakeAsync((async) {
+      final e = engine();
+      e.start();
+      final s = open(e, async);
+      feed(e, async, const Duration(seconds: 3));
+      feed(e, async, const Duration(milliseconds: 1200), voiced: false);
+      s.server({
+        'serverContent': {
+          'inputTranscription': {'text': 'خامخا به یې کوي'},
+        },
+      });
+      async.flushMicrotasks();
+      feed(e, async, const Duration(seconds: 3));
+      feed(e, async, const Duration(milliseconds: 1200), voiced: false);
+      s.server({
+        'serverContent': {
+          'inputTranscription': {'text': 'خامخا به یې کوي که نه دا تجربه وکړي'},
+        },
+      });
+      async.flushMicrotasks();
+      expect(events.whereType<FinalText>().map((f) => f.text), ['خامخا به یې کوي', 'که نه دا تجربه وکړي']);
+    });
+  });
+
+  test('invented text is never shown: the turn keeps its audio for the check; twice, a new session hears it again', () {
+    fakeAsync((async) {
+      final e = engine(config: const GeminiLiveConfig(apiKey: 'KEY', afghan: true, latinOk: false));
+      e.start();
+      final s = open(e, async);
+      feed(e, async, const Duration(seconds: 3));
+      s.server({
+        'serverContent': {
+          'interimInputTranscription': {'text': '*`Step 1: `dp` ='},
+        },
+      });
+      async.flushMicrotasks();
+      expect(events.whereType<InterimText>().where((i) => i.text.contains('Step')), isEmpty);
+      feed(e, async, const Duration(milliseconds: 1200), voiced: false);
+      s.server({
+        'serverContent': {
+          'inputTranscription': {'text': '*`Step 1: `dp` = min cost to reach `(i, j)`*'},
+        },
+      });
+      async.flushMicrotasks();
+      final f = events.whereType<FinalText>().single;
+      expect(f.text, '…');
+      expect(f.audio!.length, greaterThanOrEqualTo(3 * 16000));
+      expect(e.junkTexts, 1);
+      // A second invention within a minute: a fresh session takes over and
+      // gets the turn's audio again (nothing is shown for it meanwhile).
+      feed(e, async, const Duration(seconds: 3));
+      feed(e, async, const Duration(milliseconds: 1200), voiced: false);
+      s.server({
+        'serverContent': {
+          'inputTranscription': {'text': 'Thank you for watching our channel'},
+        },
+      });
+      async.flushMicrotasks();
+      expect(events.whereType<FinalText>(), hasLength(1));
+      expect(sockets, hasLength(2));
+      final s2 = sockets.last..server({'setupComplete': {}});
+      async.flushMicrotasks();
+      expect(s2.audioCount, greaterThanOrEqualTo(30));
     });
   });
 

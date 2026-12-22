@@ -6,6 +6,7 @@ import 'assembler.dart';
 import 'capture/capture.dart';
 import 'dsp/analyzer.dart';
 import 'engines/engine.dart';
+import 'engines/refiner.dart';
 import 'observable.dart';
 import 'policy.dart';
 import 'transcript.dart';
@@ -15,7 +16,9 @@ import 'types.dart';
 ///
 ///   stream URL → capture (headless libmpv, own isolate) → jitter buffer
 ///   → analyser (speech / music / phone, voice activity) → engine
-///   (Gemini Live or clips) → assembler → UI and transcript file.
+///   (Gemini Live or clips) → assembler → UI and transcript file;
+///   each finished line with its audio → correction pass ([Refiner]) →
+///   the line's checked text.
 ///
 /// The channel you are listening to is released at real-time speed, in
 /// step with the player, so text appears with the words. Channels you only
@@ -24,12 +27,15 @@ class CaptionSession with Observable {
   CaptionSession({
     required this.target,
     required CaptionEngine Function() engine,
+    Refiner? Function(RefineResult onResult)? refiner,
+    this.checkWhenNotHeard = true,
     bool audible = false,
     this.lead = Duration.zero,
     CaptureFactory? capture,
     String? transcriptDir,
     DateTime Function()? clock,
   })  : _engineFactory = engine,
+        _refinerFactory = refiner,
         // ignore: prefer_initializing_formals
         _audible = audible,
         _capture = capture ?? captureAudio,
@@ -40,6 +46,15 @@ class CaptionSession with Observable {
 
   final CaptionTarget target;
   final CaptionEngine Function() _engineFactory;
+  final Refiner? Function(RefineResult onResult)? _refinerFactory;
+
+  /// Lines of a channel nobody is listening to are checked too.
+  final bool checkWhenNotHeard;
+  Refiner? _refiner;
+
+  /// The audio of engine pieces not yet in a closed line, by piece id.
+  final _pieces = <int, Int16List>{};
+  int _pieceId = 0;
   final CaptureFactory _capture;
   final DateTime Function() _now;
 
@@ -59,6 +74,10 @@ class CaptionSession with Observable {
 
   /// Short status or error text for the UI (Pashto).
   String? message;
+
+  /// Level and scene, a few times a second: a separate notifier, so the
+  /// text does not rebuild for the level meter.
+  final meter = SessionMeter();
 
   /// Loudness of the last block, dBFS.
   double level = -90;
@@ -88,9 +107,16 @@ class CaptionSession with Observable {
   set audible(bool v) {
     if (v == _audible) return;
     _audible = v;
+    _refiner?.watched = v;
     _due = _now();
     notifySoon();
   }
+
+  /// Lines waiting for their checked text.
+  int get checking => captions.checking;
+
+  /// Lines replaced by the correction pass, and kept as they were.
+  int get checked => _refiner?.replaced ?? 0;
 
   /// The player is paused or buffering: hold the audio so text stays in
   /// step with what is heard.
@@ -111,6 +137,12 @@ class CaptionSession with Observable {
     final engine = _engineFactory();
     _engine = engine;
     engineLabel = engine.label;
+    final refiner = _refinerFactory?.call(_onChecked);
+    _refiner = refiner;
+    refiner?.watched = _audible;
+    captions
+      ..refine = refiner != null
+      ..onClosed = _onLineClosed;
     _engineSub = engine.events.listen(_onEngine);
     await engine.start();
     _startCapture();
@@ -160,9 +192,17 @@ class CaptionSession with Observable {
       case InterimText(:final text):
         captions.setInterim(text);
         notifySoon();
-      case FinalText(:final text, :final lang, :final latency, :final phone):
-        captions.addFinal(text,
-            lang: lang, latency: latency, phone: phone || scene == AudioScene.phone);
+      case FinalText(:final text, :final lang, :final latency, :final phone, :final audio):
+        int? piece;
+        if (audio != null && _refiner != null) {
+          piece = _pieceId++;
+          _pieces[piece] = audio;
+          // Pieces that never made it into a line (dropped as repeats).
+          if (_pieces.length > 40) _pieces.remove(_pieces.keys.first);
+        }
+        final added = captions.addFinal(text,
+            lang: lang, latency: latency, phone: phone || scene == AudioScene.phone, segment: piece);
+        if (!added && piece != null) _pieces.remove(piece);
         notifySoon();
       case EnginePending(:final count):
         captions.setPending(count);
@@ -184,6 +224,35 @@ class CaptionSession with Observable {
       case EngineDebug(:final text):
         _log(text);
     }
+  }
+
+  /// A line is closed: its audio goes to the correction pass.
+  void _onLineClosed(CaptionLine line) {
+    final refiner = _refiner;
+    final parts = [for (final id in line.segments) _pieces.remove(id)];
+    if (refiner == null || parts.any((p) => p == null) || (!_audible && !checkWhenNotHeard)) {
+      captions.keep(line.id);
+      return;
+    }
+    final n = parts.fold<int>(0, (s, p) => s + p!.length);
+    final pcm = Int16List(n);
+    var o = 0;
+    for (final p in parts) {
+      pcm.setRange(o, o + p!.length, p);
+      o += p.length;
+    }
+    final i = captions.lines.indexWhere((l) => l.id == line.id);
+    final before = i > 0 && captions.lines[i - 1].kind == LineKind.speech ? captions.lines[i - 1].text : '';
+    refiner.add(RefineJob(lineId: line.id, pcm: pcm, liveText: line.text, before: before, phone: line.phone, queuedAt: _now()));
+  }
+
+  void _onChecked(int lineId, String? text, String? model) {
+    if (text == null) {
+      captions.keep(lineId);
+    } else {
+      captions.revise(lineId, text, model: model);
+    }
+    notifySoon();
   }
 
   void _tick() {
@@ -209,8 +278,10 @@ class CaptionSession with Observable {
         _due = due;
       }
     }
+    final rev = captions.revision;
     captions.tick();
-    if (++_levelTicks % 4 == 0) notifySoon(); // level meter at 5 Hz
+    if (captions.revision != rev) notifySoon(); // a pause closed the line
+    if (++_levelTicks % 4 == 0) meter.notifySoon(); // level meter at 5 Hz
   }
 
   void _release(CaptionEngine engine, DateTime now) {
@@ -221,7 +292,9 @@ class CaptionSession with Observable {
     level = info.db;
     if (info.scene != scene) {
       scene = info.scene;
+      final rev = captions.revision;
       captions.setScene(scene);
+      if (captions.revision != rev) notifySoon(); // a music or phone marker
     }
     engine.add(block);
   }
@@ -255,9 +328,16 @@ class CaptionSession with Observable {
     _engineSub = null;
     await engine?.stop();
     captions.flush();
+    _refiner?.stop();
+    _refiner = null;
+    captions.keepAll();
+    _pieces.clear();
     await _writer.close();
     _queue.clear();
     _due = null;
     _set(SessionState.stopped, null);
   }
 }
+
+/// Notifies when the level or the scene of a session changes.
+class SessionMeter with Observable {}

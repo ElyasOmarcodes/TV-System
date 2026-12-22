@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../types.dart';
 
 /// Something that turns audio blocks into caption text.
@@ -39,11 +41,18 @@ class InterimText extends EngineEvent {
 
 /// A finished piece of caption text.
 class FinalText extends EngineEvent {
-  const FinalText(this.text, {this.lang, this.latency, this.phone = false});
+  const FinalText(this.text, {this.lang, this.latency, this.phone = false, this.audio, this.model});
   final String text;
   final String? lang;
   final Duration? latency;
   final bool phone;
+
+  /// The speech this text was heard in (16 kHz mono), so the correction
+  /// pass can transcribe it again with a stronger model.
+  final Int16List? audio;
+
+  /// The model that wrote the text.
+  final String? model;
 }
 
 /// Connection state, for the UI and for error messages.

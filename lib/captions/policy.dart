@@ -1,20 +1,33 @@
+import 'dart:async';
+
 import 'engines/engine.dart';
 import 'engines/gemini_chunk.dart';
 import 'engines/gemini_live.dart';
+import 'engines/model_router.dart';
+import 'engines/refiner.dart';
 
-/// Which engine captions a channel.
+/// How a channel is captioned.
 enum EngineMode {
-  /// Streaming for every channel (the clips engine stays a choice).
+  /// Accurate (default): words appear as they are spoken (Gemini Live),
+  /// and every finished line is checked again with the strongest model
+  /// that is free, from its audio.
   auto,
 
-  /// Gemini Transcribe Live: text while words are spoken, each piece final
-  /// half a second after a pause; detects the language itself (Pashto,
-  /// Dari, Urdu, English were tested on real channels).
+  /// Live text only: fastest, uses the fewest requests.
   live,
 
-  /// Clips to a general Gemini model: 2-8 s per clip; the free tier allows
-  /// 15 requests a minute per model, shared by all channels.
+  /// Clips only: each 2-6 s of speech goes to the strongest free model;
+  /// text comes 2-8 s late, but every line is from the strong model.
   clips,
+}
+
+/// Which channels get their lines checked (in [EngineMode.auto]).
+enum CheckScope {
+  /// Every channel being captioned; the one being heard goes first.
+  all,
+
+  /// Only the channel being heard (saves requests for long monitoring).
+  heard,
 }
 
 /// What the engine needs to know about a channel.
@@ -37,6 +50,14 @@ class CaptionTarget {
   final List<String> langs;
   final bool isRadio;
 
+  /// A Pashto or Dari channel (or one with no languages listed: the app's
+  /// catalogue is Afghan).
+  bool get afghan => langs.isEmpty || langs.contains('ps') || langs.contains('fa');
+
+  /// English is spoken here (or nothing is known), so Latin words are
+  /// normal; on a Pashto or Dari only channel mostly-Latin text is junk.
+  bool get latinOk => !afghan || langs.contains('en');
+
   CaptionTarget copyWithUrls(List<String> urls) =>
       CaptionTarget(id: id, name: name, urls: urls, langs: langs, isRadio: isRadio);
 }
@@ -45,28 +66,27 @@ class EngineSettings {
   const EngineSettings({
     required this.apiKey,
     this.mode = EngineMode.auto,
-    this.liveModel = 'gemini-transcribe-live-1',
-    this.clipModel = 'gemini-3.5-flash-lite',
-    this.transcribeMusic = false,
+    this.check = CheckScope.all,
+    this.skipSongs = false,
   });
 
   final String apiKey;
   final EngineMode mode;
-  final String liveModel;
-  final String clipModel;
-  final bool transcribeMusic;
+  final CheckScope check;
+
+  /// Songs and music are not sent (speech over music still is).
+  final bool skipSongs;
 }
 
 /// The engine kind [s] picks for [t].
-EngineMode engineFor(CaptionTarget t, EngineSettings s) {
-  if (s.mode != EngineMode.auto) return s.mode;
-  // Tested on Pashto radio and TV: the streaming model writes Pashto well,
-  // within a second, and its free tier has no requests-per-minute limit.
-  return EngineMode.live;
-}
+EngineMode engineFor(CaptionTarget t, EngineSettings s) => s.mode == EngineMode.clips ? EngineMode.clips : EngineMode.live;
+
+/// The model router of the key in [s] (one per key, shared by channels).
+ModelRouter routerFor(EngineSettings s) => ModelRouter.forKey(s.apiKey);
 
 CaptionEngine buildEngine(CaptionTarget t, EngineSettings s) {
-  final vocab = [t.name, ...afghanVocabulary];
+  final router = routerFor(s);
+  unawaited(router.discover());
   if (engineFor(t, s) == EngineMode.live) {
     // No customVocabulary: in tests a list of 55 short terms (340
     // characters) made the server send interim text but never a final,
@@ -74,30 +94,51 @@ CaptionEngine buildEngine(CaptionTarget t, EngineSettings s) {
     // names well without one.
     return GeminiLiveEngine(GeminiLiveConfig(
       apiKey: s.apiKey,
-      model: s.liveModel,
+      router: router,
       languageCodes: liveLanguageCodes(t.langs),
-      transcribeMusic: s.transcribeMusic,
+      afghan: t.afghan,
+      latinOk: t.latinOk,
+      refined: s.mode == EngineMode.auto && s.check == CheckScope.all,
+      transcribeMusic: !s.skipSongs,
     ));
   }
   return GeminiChunkEngine(GeminiChunkConfig(
     apiKey: s.apiKey,
-    model: s.clipModel,
+    router: router,
     channelName: t.name,
     languages: t.langs.map(languageName).toList(),
-    vocabulary: vocab,
-    transcribeMusic: s.transcribeMusic,
+    afghan: t.afghan,
+    latinOk: t.latinOk,
+    transcribeMusic: !s.skipSongs,
   ));
 }
 
-/// A language is fixed only for a foreign single-language channel. Pashto
-/// and Dari are left to the model's detection: Afghan channels switch
-/// between them (RTA, listed as Pashto, was on air in Dari during the
-/// tests), and a wrong fixed language turns speech into made-up text.
+/// The correction pass for [t], or null when lines are not checked.
+Refiner? buildRefiner(CaptionTarget t, EngineSettings s, RefineResult onResult, {bool heard = false}) {
+  if (s.mode != EngineMode.auto || s.apiKey.isEmpty) return null;
+  return Refiner(
+    router: routerFor(s),
+    onResult: onResult,
+    channel: t.name,
+    languages: t.langs.map(languageName).toList(),
+    afghan: t.afghan,
+    latinOk: t.latinOk,
+    watched: heard,
+  );
+}
+
+/// The language hint for Gemini Live. Pashto and Dari go together:
+/// Afghan channels switch between them, and in December 2026 the model
+/// without a hint took Pashto for Urdu or Hindi and sent no final text
+/// (or a few words of it), while with "ps-AF, fa-AF" every turn came back
+/// whole within a second. English must not be added: with it the model
+/// sent nothing at all.
 List<String> liveLanguageCodes(List<String> langs) {
+  if (langs.isEmpty || langs.contains('ps') || langs.contains('fa')) return const ['ps-AF', 'fa-AF'];
   if (langs.length != 1) return const [];
   return switch (langs.first) {
     'en' => const ['en-US'],
-    'ar' => const ['ar-EG'],
+    'ar' => const ['ar-SA'],
     'ur' => const ['ur-PK'],
     'uz' => const ['uz-UZ'],
     _ => const [],

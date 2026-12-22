@@ -31,6 +31,9 @@ class AppServices {
   /// Bumped to switch the shell's tab (0 channels, 1 live text, 2 settings).
   final tab = ValueNotifier<int>(0);
 
+  /// Desktop: the channel list folded away, the player and text larger.
+  final theatre = ValueNotifier<bool>(false);
+
   void _syncCaptions() {
     final c = player.current.value;
     hub.setAudible(c?.id);

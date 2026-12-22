@@ -80,6 +80,21 @@ class AudioBlock {
 /// Kinds of caption lines.
 enum LineKind { speech, music, phone, info }
 
+/// Where a speech line's text stands.
+enum TextState {
+  /// The streaming model's text; not going to be checked.
+  live,
+
+  /// The streaming model's text, being checked by a stronger model.
+  checking,
+
+  /// Checked: the text is the stronger model's.
+  verified,
+
+  /// Checking failed or every model was resting: the streaming text stays.
+  kept,
+}
+
 /// One caption line: a finished sentence or segment, or a marker such as
 /// "music" or "caller on the phone".
 class CaptionLine {
@@ -91,10 +106,38 @@ class CaptionLine {
     this.lang,
     this.latency,
     this.phone = false,
+    this.state = TextState.live,
+    this.segments = const [],
+    this.model,
+    this.liveText,
   });
 
   final int id;
   final String text;
+  final TextState state;
+
+  /// The engine's pieces of text (finals) this line is made of.
+  final List<int> segments;
+
+  /// The model that checked the text ([TextState.verified]).
+  final String? model;
+
+  /// The streaming text before it was checked (when it differed).
+  final String? liveText;
+
+  CaptionLine copyWith({String? text, TextState? state, String? model, String? liveText}) => CaptionLine(
+        id: id,
+        text: text ?? this.text,
+        at: at,
+        kind: kind,
+        lang: lang,
+        latency: latency,
+        phone: phone,
+        state: state ?? this.state,
+        segments: segments,
+        model: model ?? this.model,
+        liveText: liveText ?? this.liveText,
+      );
 
   /// Wall-clock time the line was finished.
   final DateTime at;

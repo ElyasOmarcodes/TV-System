@@ -1,3 +1,4 @@
+import 'text_fix.dart';
 import 'types.dart';
 
 /// Turns engine output into readable caption lines.
@@ -9,15 +10,26 @@ import 'types.dart';
 ///   line and replaced on every update;
 /// - text models invent on music or noise ("thanks for watching"),
 ///   exact repeats, word loops and context echoes are dropped;
-/// - markers: "♪ music" when music starts, "📞 phone" when a caller is on.
+/// - markers: "♪ music" when music starts, "📞 phone" when a caller is on;
+/// - with [refine], a closed speech line is handed to [onClosed] and shows
+///   its streaming text until [revise] gives the checked text (or [keep]
+///   says there is none); lines are made of whole engine finals so each
+///   line's audio is known.
 class CaptionAssembler {
-  CaptionAssembler({this.maxLines = 300, this.onLine, DateTime Function()? clock})
+  CaptionAssembler({this.maxLines = 300, this.onLine, this.onClosed, this.refine = false, DateTime Function()? clock})
       : _now = clock ?? DateTime.now;
 
   final int maxLines;
 
-  /// Called with every closed line (for the transcript file).
+  /// Called with every finished line (for the transcript file): at once,
+  /// or once its text is checked.
   final void Function(CaptionLine line)? onLine;
+
+  /// Called with every closed speech line when [refine] is on.
+  void Function(CaptionLine line)? onClosed;
+
+  /// Closed speech lines wait for [revise] or [keep].
+  bool refine;
   final DateTime Function() _now;
 
   final List<CaptionLine> lines = [];
@@ -37,6 +49,16 @@ class CaptionAssembler {
   int _id = 0;
   final List<String> _recent = [];
   final List<int> _latenciesMs = [];
+  final List<int> _openSegments = [];
+  bool _openNoAudio = false;
+  final Map<int, CaptionLine> _checking = {};
+
+  /// Finished lines wait here until every earlier line is finished, so the
+  /// transcript file is written in order.
+  final List<CaptionLine> _toWrite = [];
+
+  /// Lines being checked.
+  int get checking => _checking.length;
 
   AudioScene get scene => _scene;
 
@@ -60,18 +82,26 @@ class CaptionAssembler {
     revision++;
   }
 
-  /// Adds finished text. Returns false when it was dropped as junk.
-  bool addFinal(String text, {String? lang, Duration? latency, bool phone = false}) {
+  /// Adds finished text ([segment]: the engine piece it came from).
+  /// Returns false when it was dropped as junk.
+  bool addFinal(String text, {String? lang, Duration? latency, bool phone = false, int? segment}) {
     interim = '';
     revision++;
     var t = _collapseLoops(text.trim());
-    if (t.isEmpty || _isJunk(t)) return false;
-    final norm = normalizeForCompare(t);
-    if (norm.isEmpty || _recent.contains(norm)) return false;
-    t = _stripOverlap(open.isNotEmpty ? open : (lines.isEmpty ? '' : lines.last.text), t);
-    if (t.isEmpty) return false;
-    _recent.add(norm);
-    if (_recent.length > 4) _recent.removeAt(0);
+    // Speech whose streaming text was junk: a mark the check fills in from
+    // the audio (without audio nothing could, so nothing is shown).
+    final unheard = t == unheardMark;
+    if (unheard) {
+      if (segment == null) return false;
+    } else {
+      if (t.isEmpty || _isJunk(t)) return false;
+      final norm = normalizeForCompare(t);
+      if (norm.isEmpty || _recent.contains(norm)) return false;
+      t = _stripOverlap(open.isNotEmpty ? open : (lines.isEmpty ? '' : lines.last.text), t);
+      if (t.isEmpty) return false;
+      _recent.add(norm);
+      if (_recent.length > 4) _recent.removeAt(0);
+    }
     if (latency != null && latency.inMilliseconds >= 0 && latency.inSeconds < 60) {
       _latenciesMs.add(latency.inMilliseconds);
       if (_latenciesMs.length > 20) _latenciesMs.removeAt(0);
@@ -84,6 +114,9 @@ class CaptionAssembler {
     final joined = t.startsWith('\u200c');
     t = t.replaceFirst(_leadingMarks, '');
     if (t.isEmpty) return false;
+    // A line holds whole pieces: one that would make it too long starts a
+    // new line (so each line's audio is known for the check).
+    if (open.isNotEmpty && open.length + 1 + t.length > maxLineChars && !joined) _close();
     if (open.isEmpty) {
       _openStarted = now;
       _openPhone = phone;
@@ -94,22 +127,109 @@ class CaptionAssembler {
       open = joined ? '$open\u200c$t' : '$open $t';
       _openLang ??= lang;
     }
+    if (segment != null) {
+      _openSegments.add(segment);
+    } else {
+      _openNoAudio = true; // part of the line has no known audio: not checked
+    }
     _lastFinal = now;
-    // A long final (with the server's own turns, a fluent speaker can give
-    // a minute of text at once) becomes several lines.
-    while (open.length > maxLineChars) {
-      final cut = splitPoint(open, maxLineChars);
-      final rest = open.substring(cut).trim();
-      open = open.substring(0, cut).trim();
-      _close();
-      if (rest.isEmpty) break;
-      _openStarted = now;
-      _openPhone = phone;
-      _openLang = lang;
-      open = rest;
+    // A very long piece (with the server's own turns, a fluent speaker can
+    // give a minute of text at once) becomes several lines; those are not
+    // checked, as the audio of each part is not known.
+    if (open.length > maxLineChars * 5 ~/ 2) {
+      _openSegments.clear();
+      while (open.length > maxLineChars) {
+        final cut = splitPoint(open, maxLineChars);
+        final rest = open.substring(cut).trim();
+        open = open.substring(0, cut).trim();
+        _close();
+        if (rest.isEmpty) break;
+        _openStarted = now;
+        _openPhone = phone;
+        _openLang = lang;
+        open = rest;
+      }
     }
     if (_endsSentence(open) && open.length >= 24) _close();
     return true;
+  }
+
+  /// The checked text of line [id]. An empty text removes the line (the
+  /// check heard no speech in it). Returns false if the line is not
+  /// waiting for a check.
+  bool revise(int id, String text, {String? model}) {
+    final line = _checking.remove(id);
+    if (line == null) return false;
+    var t = _collapseLoops(text.trim());
+    final i = _indexOf(id);
+    if (t.isEmpty || _isJunk(t)) {
+      if (wordsOf(line.text).length <= 2 && i >= 0) {
+        lines.removeAt(i);
+        revision++;
+        _toWrite.removeWhere((l) => l.id == id);
+        _finish(line);
+        return true;
+      }
+      _keepLine(line, i);
+      return true;
+    }
+    final done = line.copyWith(
+      text: t,
+      state: TextState.verified,
+      model: model,
+      liveText: t == line.text ? null : line.text,
+    );
+    if (i >= 0) lines[i] = done;
+    revision++;
+    _finish(done);
+    return true;
+  }
+
+  /// Line [id] keeps its streaming text.
+  void keep(int id) {
+    final line = _checking.remove(id);
+    if (line == null) return;
+    _keepLine(line, _indexOf(id));
+  }
+
+  void _keepLine(CaptionLine line, int i) {
+    // A mark nobody filled in goes away (with its line if nothing is left).
+    final text = withoutUnheard(line.text);
+    if (text == null) {
+      if (i >= 0) lines.removeAt(i);
+      revision++;
+      _toWrite.removeWhere((l) => l.id == line.id);
+      _finish(line);
+      return;
+    }
+    final done = line.copyWith(state: TextState.kept, text: text);
+    if (i >= 0) lines[i] = done;
+    revision++;
+    _finish(done);
+  }
+
+  /// Writes [line] once the lines before it are written.
+  void _finish(CaptionLine line) {
+    final at = _toWrite.indexWhere((l) => l.id == line.id);
+    if (at >= 0) _toWrite[at] = line;
+    while (_toWrite.isNotEmpty && !_checking.containsKey(_toWrite.first.id)) {
+      onLine?.call(_toWrite.removeAt(0));
+    }
+  }
+
+  /// Every line still waiting keeps its text (the session stops).
+  void keepAll() {
+    for (final id in [..._checking.keys]) {
+      keep(id);
+    }
+  }
+
+  int _indexOf(int id) {
+    for (var i = lines.length - 1; i >= 0; i--) {
+      if (lines[i].id == id) return i;
+      if (lines[i].id < id) break;
+    }
+    return -1;
   }
 
   /// The longest caption line.
@@ -160,6 +280,8 @@ class CaptionAssembler {
     open = '';
     interim = '';
     _recent.clear();
+    _openSegments.clear();
+    _openNoAudio = false;
     revision++;
   }
 
@@ -171,25 +293,52 @@ class CaptionAssembler {
 
   void _close() {
     if (open.isEmpty) return;
-    _push(CaptionLine(
+    final check = refine && _openSegments.isNotEmpty && !_openNoAudio;
+    // Not checked: an unheard mark could never be filled in.
+    final text = check ? open : withoutUnheard(open);
+    if (text == null) {
+      open = '';
+      _openLang = null;
+      _openLatency = null;
+      _openSegments.clear();
+      _openNoAudio = false;
+      revision++;
+      return;
+    }
+    final line = CaptionLine(
       id: _id++,
-      text: open,
+      text: text,
       at: _openStarted ?? _now(),
       lang: _openLang,
       latency: _openLatency,
       phone: _openPhone,
       kind: LineKind.speech,
-    ));
+      state: check ? TextState.checking : TextState.live,
+      segments: List.unmodifiable(_openSegments),
+    );
     open = '';
     _openLang = null;
     _openLatency = null;
+    _openSegments.clear();
+    _openNoAudio = false;
+    if (check) {
+      _checking[line.id] = line;
+      _push(line, finished: false);
+      onClosed?.call(line);
+    } else {
+      _push(line);
+    }
   }
 
-  void _push(CaptionLine line) {
+  void _push(CaptionLine line, {bool finished = true}) {
     lines.add(line);
     if (lines.length > maxLines) lines.removeRange(0, lines.length - maxLines);
     revision++;
-    onLine?.call(line);
+    if (finished && _toWrite.isEmpty) {
+      onLine?.call(line);
+    } else {
+      _toWrite.add(line);
+    }
   }
 
   /// Where to cut [s] to at most [max] characters: after the last
@@ -228,6 +377,7 @@ class CaptionAssembler {
   static final RegExp _twoLetters = RegExp(r'\p{L}{2,}', unicode: true);
 
   static bool _isJunk(String t) {
+    if (looksLikeJunk(t)) return true;
     final n = normalizeForCompare(t);
     if (n.isEmpty) return true;
     if (_junkWhole.contains(n)) return true;

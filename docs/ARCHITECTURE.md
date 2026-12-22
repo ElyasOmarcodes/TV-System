@@ -193,6 +193,9 @@
 - Android: APK جوړېږي. د غږ اخیستل په ریښتیني موبایل کې لا نه دي ازمول شوي.
 - د موبایل پرده چې بنده شي، Android کېدای شي شبکه ودروي. د اوږدې څارنې لپاره به
   foreground service ته اړتیا وي.
+- د طلوع نیوز اوسنی لینک 404 ورکوي (۲۰۲۶-۱۲-۲۲). نوی لینک ته اړتیا ده.
+- کمزوري ماډلونه ځینې املا تېروتنې پاتې کوي (لکه «څان» د «ځان» پر ځای). قوي
+  ماډل دا سموي، خو د ورځې حد یې ژر ختمېږي.
 
 ## ۱۲. د ریښتینې کیلي ازموینه (۲۰۲۶-۱۲-۲۲)
 
@@ -215,6 +218,60 @@
 
 دوه دقیقې موسیقي، بیا خبرې: د موسیقۍ پر مهال هېڅ متن نه و، ناسته خلاصه پاتې شوه،
 او چې خبرې پیل شوې، متن سمدستي راغی.
+
+## ۱۳. اووم پړاو: v0.7 (۲۰۲۶-۱۲-۲۲)
+
+**د جملې په پای کې د متن ورکېدل.**
+- لامل: Live ځینې وخت د یوې خبرې وروستی متن نه ورکاوه، یا یې یوازې وروستۍ
+  څو کلمې ورکولې. اپ هم دا لنډ متن د اوږد اټکلي متن پر ځای کېښود.
+- حل:
+  - Live ته ژبې ښودل کېږي (`ps-AF`, `fa-AF`).
+  - که وروستی متن رانشي، اټکلی متن له خپل غږ سره ساتل کېږي.
+  - که وروستی متن وروسته راشي، یوازې هغه کلمې ورزیاتېږي چې اټکلي متن نه
+    درلودې.
+- ازموینه: د شریعت غږ ۱۸۰ ثانیې. ۲۹ کرښې راغلې، او هېڅ کرښه ورکه نه شوه.
+
+**سمون (✓).**
+- هره کرښه وروسته د خپل غږ سره پرتله کېږي (`lib/captions/engines/refiner.dart`).
+- ماډل ته د Live متن د «مسودې» په توګه ورکول کېږي. هغه یې کلمه په کلمه له غږ
+  سره پرتله کوي او د پښتو املا تېروتنې سموي، لکه «پټوئی»→«پټوئ»،
+  «پوهیږی»→«پوهېږي»، «ډیر»→«ډېر».
+- که غږ بله کلمه ونه وايي، کلمه نه بدلوي.
+- که ځواب کوډ وي، یا له مسودې ډېر لرې وي، نه منل کېږي.
+
+**د ماډلونو کتار** (`lib/captions/engines/model_router.dart`).
+- اپ د کیلي ټول ماډلونه له Google څخه اخلي، او د هغه ترتیب سره یې کاروي چې په
+  ریښتیني افغان راډیو کې اندازه شوی.
+- هر ماډل خپل حدونه لري:
+  - **د دقیقې حد:** اپ یې زده کوي، او یوه دقیقه انتظار کوي.
+  - **د ورځې حد:** ماډل د Google تر نوې ورځې (08:00 UTC) پورې دمه کوي.
+  - **«په پلان کې نشته»** او **«لرې شوی»:** ماډل نه کارول کېږي.
+  - **بوخت (503):** ماډل لږ وخت دمه کوي، او هر ځل یې دمه اوږدېږي.
+- تر ټولو ښه چمتو ماډل تل لومړی هڅه کېږي. نو چې د قوي ماډل حد بېرته خلاص شي،
+  اپ پخپله بېرته هغه ته ورګرځي.
+
+**جوړ شوي متن.**
+- یو ځل Live د پښتو خبرونو پر ځای «Step 1: dp = min cost to reach (i, j)»
+  ولیکل.
+- اوس کوډ، او په افغان چینلونو کې لاتیني متن، هېڅکله نه ښودل کېږي.
+- که په یوه دقیقه کې دوه ځله داسې وشي، نوې ناسته پیلېږي، او هغه خبره بیا
+  اورېدل کېږي.
+
+**ګړندی نښلېدل** (`lib/app/player.dart`).
+- لامل: mpv په HLS کې تر ټولو لوړ کیفیت غوره کاوه (`hls-bitrate=max`).
+- حل:
+  - اتومات کیفیت تر ۱٫۳ Mbps پورې جریان اخلي.
+  - په ۴۵ ثانیو کې دوه ځله ودرېدو سره، ټیټ کیفیت ته اوړي.
+  - راډیو یوازې غږ اخلي (`vid=no`).
+  - جریان پخپله بیا نښلي (`reconnect`).
+  - که معلومات راځي خو سست وي، اپ نور انتظار کوي، او بلې سرچینې ته نه اوړي.
+  - وروستۍ بریالۍ سرچینه لومړی هڅه کېږي.
+
+**څو چینلونه.**
+- څلور چینلونه په یو وخت ازمویل شول: درې راډیو او یو تلویزیون، Linux ډیسکټاپ،
+  پرته له GPU.
+- اپ پخپله د یوه CPU core شاوخوا ۳۶٪ کاروي: main ۱۷٪ او raster ۱۱٪.
+- پاتې CPU د سافټویر رنډر (llvmpipe) و. په ریښتیني کمپیوټر کې دا کار GPU کوي.
 
 ## سرچینې
 
@@ -376,6 +433,10 @@ The real method is a live channel directory, and this project does that:
   mpv writing into the pipe is not yet tested by hand.
 - On Android, the APK builds, but capture is not yet tested on a real phone.
 - Long monitoring with the phone screen off will need a foreground service.
+- The current TOLOnews link answers 404 (22 December 2026). A new link is
+  needed.
+- Light models leave some spelling errors, such as «څان» for «ځان». The
+  strong model fixes them, but its daily limit runs out quickly.
 
 ## Tests with a real key (22 December 2026)
 
@@ -391,3 +452,57 @@ whole app path (`tool/caption_probe.dart`):
 
 Two minutes of music, then speech: no text during the music, the session
 stayed open, and captions started as soon as speech did.
+
+## v0.7 (22 December 2026)
+
+**Words lost at the end of a sentence.**
+- Cause: Live sometimes sent no final text for a turn, or only its last few
+  words. The app then put that short text in place of the longer interim.
+- Fix:
+  - Live is given the languages (`ps-AF`, `fa-AF`).
+  - When no final comes, the interim is kept with its audio.
+  - A late final adds only the words the interim missed.
+- Test: Shariat radio for 180 s gave 29 lines, and none was lost.
+
+**Checking (✓).**
+- Every line is later checked against its own audio
+  (`lib/captions/engines/refiner.dart`).
+- The Live text goes to the model as a draft. The model compares it with the
+  audio word by word and fixes Pashto spelling, such as «پټوئی»→«پټوئ»,
+  «پوهیږی»→«پوهېږي» and «ډیر»→«ډېر».
+- A word is replaced only when the audio clearly says another one.
+- An answer that is code, or far from the draft, is not used.
+
+**Model cascade** (`lib/captions/engines/model_router.dart`).
+- The app lists the key's models from Google and uses them in an order
+  measured on real Afghan radio.
+- Each model has its own limits:
+  - **Minute limit:** learned, with a one-minute wait.
+  - **Daily limit:** the model rests until Google's day resets (08:00 UTC).
+  - **"Not in plan"** and **"removed":** the model is not used.
+  - **Busy (503):** a backoff that grows each time.
+- The best ready model is always tried first. When a strong model's limit
+  resets, the app goes back to it by itself.
+
+**Invented text.**
+- Live once wrote "Step 1: dp = min cost to reach (i, j)" over Pashto news.
+- Code is now never shown, and on Afghan channels Latin text is not shown
+  either.
+- After two such texts in a minute, a fresh session hears the speech again.
+
+**Connecting on slow internet** (`lib/app/player.dart`).
+- Cause: mpv picked the highest HLS bitrate (`hls-bitrate=max`).
+- Fix:
+  - Auto quality takes streams up to 1.3 Mbps.
+  - Two stalls within 45 s step it down.
+  - Radio takes audio only (`vid=no`).
+  - Streams reconnect by themselves.
+  - A slow but flowing stream gets more time before the next source is tried.
+  - The last source that worked is tried first.
+
+**Several channels.**
+- Four channels at once (three radios and one TV), on a Linux desktop with no
+  GPU.
+- The app itself used about 36% of one CPU core: 17% main and 11% raster.
+- The rest was software rendering (llvmpipe), which a GPU does on a real
+  computer.
