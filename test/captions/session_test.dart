@@ -1,0 +1,173 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tv_system/captions/capture/capture_api.dart';
+import 'package:tv_system/captions/engines/engine.dart';
+import 'package:tv_system/captions/engines/gemini_live.dart';
+import 'package:tv_system/captions/policy.dart';
+import 'package:tv_system/captions/session.dart';
+import 'package:tv_system/captions/types.dart';
+
+import 'fakes.dart';
+import 'signals.dart';
+
+void main() {
+  late DateTime now;
+  late List<String> opened;
+  late List<StreamController<CaptureEvent>> captures;
+  late FakeEngine engine;
+
+  setUp(() {
+    now = DateTime(2026, 12, 22, 9);
+    opened = [];
+    captures = [];
+    engine = FakeEngine();
+  });
+
+  CaptionSession session({bool audible = false, Duration lead = Duration.zero, List<String>? urls}) =>
+      CaptionSession(
+        target: CaptionTarget(id: 'r1', name: 'Radio', urls: urls ?? ['http://a/1']),
+        engine: () => engine,
+        audible: audible,
+        lead: lead,
+        capture: (url, {userAgent}) {
+          opened.add(url);
+          final c = StreamController<CaptureEvent>();
+          captures.add(c);
+          return c.stream;
+        },
+        clock: () => now,
+      );
+
+  void elapse(FakeAsync async, Duration d) {
+    final end = now.add(d);
+    while (now.isBefore(end)) {
+      now = now.add(const Duration(milliseconds: 50));
+      async.elapse(const Duration(milliseconds: 50));
+    }
+  }
+
+  void push(int n) {
+    final pcm = blocks(speechLike(n / 10));
+    for (final b in pcm) {
+      captures.last.add(CapturePcm(Int16List.fromList(b)));
+    }
+  }
+
+  test('the heard channel is paced at real-time speed', () {
+    fakeAsync((async) {
+      final s = session(audible: true, lead: const Duration(milliseconds: 300));
+      s.start();
+      async.flushMicrotasks();
+      push(100); // a 10 s burst, like the first HLS segments
+      async.flushMicrotasks();
+      elapse(async, const Duration(seconds: 2));
+      // 2 s of real time + 0.3 s lead ≈ 23 blocks, not 100.
+      expect(engine.blocks.length, inInclusiveRange(21, 25));
+      expect(s.state, SessionState.listening);
+      elapse(async, const Duration(seconds: 3));
+      expect(engine.blocks.length, inInclusiveRange(51, 55));
+    });
+  });
+
+  test('a channel that is only read gets its audio at once', () {
+    fakeAsync((async) {
+      final s = session();
+      s.start();
+      async.flushMicrotasks();
+      push(100);
+      async.flushMicrotasks();
+      elapse(async, const Duration(milliseconds: 100));
+      expect(engine.blocks.length, 100);
+      // Audio clock is continuous.
+      expect(engine.blocks.last.startSample, 99 * kBlockSamples);
+    });
+  });
+
+  test('a paused player holds the audio', () {
+    fakeAsync((async) {
+      final s = session(audible: true);
+      s.start();
+      async.flushMicrotasks();
+      push(60);
+      async.flushMicrotasks();
+      elapse(async, const Duration(seconds: 1));
+      final before = engine.blocks.length;
+      s.playbackPaused = true;
+      elapse(async, const Duration(seconds: 2));
+      expect(engine.blocks.length, before);
+      s.playbackPaused = false;
+      elapse(async, const Duration(seconds: 1));
+      expect(engine.blocks.length, inInclusiveRange(before + 9, before + 11));
+    });
+  });
+
+  test('a source that keeps failing is replaced by the next one', () {
+    fakeAsync((async) {
+      final s = session(urls: ['http://a/1', 'http://b/2']);
+      s.start();
+      async.flushMicrotasks();
+      for (var i = 0; i < 3; i++) {
+        captures.last.add(const CaptureStatus(CaptureState.retrying, 'HTTP error 404'));
+        async.flushMicrotasks();
+      }
+      expect(opened, ['http://a/1', 'http://b/2']);
+      expect(s.url, 'http://b/2');
+      expect(s.state, SessionState.reconnecting);
+    });
+  });
+
+  test('engine text reaches the captions; a failed engine shows why', () {
+    fakeAsync((async) {
+      final s = session();
+      var notified = 0;
+      s.addListener(() => notified++);
+      s.start();
+      async.flushMicrotasks();
+      engine.emit(const InterimText('سلام'));
+      async.flushMicrotasks();
+      expect(s.captions.interim, 'سلام');
+      engine.emit(const FinalText('سلام ملګرو.'));
+      async.flushMicrotasks();
+      expect(s.captions.open, 'سلام ملګرو.');
+      engine.emit(const EngineStatus(EngineState.failed, 'API کیلي سمه نه ده'));
+      async.flushMicrotasks();
+      expect(s.state, SessionState.error);
+      expect(s.message, 'API کیلي سمه نه ده');
+      expect(notified, greaterThan(0));
+      var done = false;
+      s.stop().then((_) => done = true, onError: (Object e, StackTrace st) {
+        // ignore: avoid_print
+        print('stop failed: $e\n$st');
+      });
+      async.flushMicrotasks();
+      async.elapse(const Duration(seconds: 1));
+      expect(done, isTrue);
+      expect(engine.stopped, isTrue);
+      expect(s.state, SessionState.stopped);
+    });
+  });
+
+  test('engine choice: every language streams; clips when asked; no vocabulary for Live', () {
+    const s = EngineSettings(apiKey: 'k');
+    for (final langs in const [['ps'], ['fa'], ['ps', 'fa'], <String>[]]) {
+      expect(engineFor(CaptionTarget(id: 'a', name: 'a', urls: const [], langs: langs), s), EngineMode.live);
+    }
+    expect(
+        engineFor(const CaptionTarget(id: 'd', name: 'd', urls: [], langs: ['ps']),
+            const EngineSettings(apiKey: 'k', mode: EngineMode.clips)),
+        EngineMode.clips);
+    // Afghan channels switch between Pashto and Dari: let the model detect.
+    expect(liveLanguageCodes(['fa']), isEmpty);
+    expect(liveLanguageCodes(['ps']), isEmpty);
+    expect(liveLanguageCodes(['fa', 'ps']), isEmpty);
+    expect(liveLanguageCodes(['en']), ['en-US']);
+    final live = buildEngine(const CaptionTarget(id: 'r', name: 'RTA', urls: [], langs: ['ps']),
+        const EngineSettings(apiKey: 'k', transcribeMusic: true)) as GeminiLiveEngine;
+    expect(live.config.vocabulary, isEmpty);
+    expect(live.config.manualTurns, isTrue);
+    expect(live.config.transcribeMusic, isTrue);
+  });
+}
