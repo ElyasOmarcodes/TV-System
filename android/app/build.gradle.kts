@@ -15,6 +15,15 @@ android {
         abortOnError = false
     }
 
+    // Store the native libraries (libmpv, libflutter, the app) compressed
+    // in the APK: the download is about half the size. Android unpacks
+    // them once at install.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

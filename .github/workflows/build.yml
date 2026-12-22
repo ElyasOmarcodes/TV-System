@@ -29,9 +29,14 @@ jobs:
           mkdir -p assets/fonts
           curl -fL -o assets/fonts/vazirmatn.ttf "https://github.com/google/fonts/raw/main/ofl/vazirmatn/Vazirmatn%5Bwght%5D.ttf"
           curl -fL -o assets/fonts/manrope.ttf "https://github.com/google/fonts/raw/main/ofl/manrope/Manrope%5Bwght%5D.ttf"
+      # libmpv lets the caption capture test decode real audio here.
+      - name: Install libmpv
+        run: sudo apt-get update -qq && (sudo apt-get install -y -qq libmpv2 || sudo apt-get install -y -qq libmpv1)
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+      - name: Check the channel directory
+        run: cmp assets/catalog.json catalog/channels.json
 
   web:
     name: Web
@@ -87,7 +92,7 @@ jobs:
         shell: bash
         run: .github/scripts/restore.sh
       - run: flutter pub get
-      # One APK per CPU type: about 30-38 MB each instead of one 100 MB APK.
+      # One APK per CPU type, native libraries compressed.
       - run: flutter build apk --release --split-per-abi
       - run: |
           cd build/app/outputs/flutter-apk
@@ -114,6 +119,8 @@ jobs:
         shell: bash
         run: .github/scripts/restore.sh
       - run: flutter pub get
+      # Caption engine on Windows, including the named-pipe audio capture.
+      - run: flutter test test/captions
       - run: flutter build windows --release
       - name: Zip Windows release
         shell: pwsh

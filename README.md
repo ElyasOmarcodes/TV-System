@@ -1,122 +1,94 @@
 # ټي وي سیستم — TV-System
 
-د تلویزونونو او راډیوګانو د انلاین کتلو او اورېدلو سیستم.
+افغان تلویزیونونه او راډیوګانې ژوندی وګورئ او واورئ، او چې څه ویل کېږي
+هغه همدا شېبه **کلمه په کلمه** ولولئ. ژوندی متن تر څلورو چینلونو لپاره په
+یو وخت جوړېدای شي.
 
-Online TV and radio streaming system, written in Dart/Flutter so the same
-codebase becomes a **Web app**, an **Android app** and a **Windows app**.
+Watch and listen to Afghan TV and radio, and read live captions of what is
+said, for up to four channels at once. Dart/Flutter: **Windows** is the main
+app; **Android** is for testing; the **web** build previews the interface.
 
-## په براوزر کې وګورئ / Open the web version
+## حالت: v0.5 / Status
 
-https://elyasomarcodes.github.io/TV-System/ — once the CI workflow below is
-active and GitHub Pages is enabled (Settings → Pages → Source: GitHub Actions).
+**پنځم پړاو: ژوندی متن، سپک اپ.**
 
-## حالت / Status
+- **ژوندی متن (CC):** هر چینل چې وغږېږي، متن یې لاندې راځي. موسیقي په ♪، او
+  د تلیفون زنګ په 📞 ښودل کېږي.
+  - پښتو: کلپونه، شاوخوا ۳–۶ ثانیې وروسته.
+  - دري، انګلیسي او نورې ژبې: Gemini Live، شاوخوا ۱ ثانیه وروسته.
+- **ژوندی متن پاڼه:** تر ۴ چینلونو په یو وخت. یو یې اورئ، او د نورو متن
+  لولئ. د بېلګې په توګه ملي راډیو، بي بي سي او ازادي.
+- **تنظیمات:**
+  - د Gemini API کیلي ورکړئ، او په یوه تڼۍ یې وازمویئ.
+  - «په ملي راډیو کې یې وګورئ» سمدستي ژوندی متن پیلوي.
+  - «وړیا کیلي واخلئ» تاسو Google AI Studio ته بیایي.
+- **څپې:** په لټون کې `105.2` (یا `۱۰۵٫۲`) ولیکئ. ټول هغه ولایتونه ښکاري چې
+  دا څپه لري، او سټېشن یې پلی کېږي.
+- **د چینلونو ژوندی لېست:** `catalog/channels.json` هر ځل له GitHub څخه نوی
+  کېږي. که د یوه چینل پته بدله شي، یوازې دا فایل سمېږي، او ټول اپونه پخپله
+  نوي کېږي. هر چینل څو سرچینې لري. که یوه ونه چلېږي، بله پخپله پیلېږي.
+- **سپک:**
+  - Android APK: **۱۵ MB** (مخکې ۳۳ MB، او په لومړي ځل ۱۰۰ MB).
+  - درې پاڼې: چینلونه، ژوندی متن او تنظیمات.
+  - YouTube، WebView، ثبتول او نور اضافي شیان لرې شول.
+- **متن ساتل کېږي:** هر چینل د هرې ورځې لپاره یو `.txt` فایل لري.
 
-**څلورم پړاو (v0.4.0): د څپو (فریکونسۍ) سیستم.**
+v0.5 in English:
 
-- **FM څپې:** د «څپې» برخه یو FM ډایل لري (87.5–108 MHz). څپه ولیکئ
-  (لکه `105.2`، `۱۰۵٫۲` یا `105,2 FM`) یا ډایل وګرځوئ: په هماغه ولایت کې
-  هغه سټېشن پیدا او پلی کېږي. د بېلګې په توګه په لوګر یا کابل کې 105.2
-  د افغانستان ملي راډیو ده.
-- **۱۳۵ FM څپې په ۳۴ ولایتونو کې** (`lib/data/frequencies.dart`):
-  - کابل: د worldradiomap.com ۴۷ لیږدونکي (۲۰۲۶).
-  - نور ولایتونه: د UNAMA لېست (۲۰۱۶) او Wikipedia.
-- **سټلایټ:** د TurkmenÄlem 52.0°E او Yahsat 52.5°E افغاني چینلونه، د
-  KingOfSat له مخې (۲۰۲۶ دسمبر). فریکونسي ولیکئ (لکه `10762 H`)، نو د
-  هغه ټرانسپونډر چینلونه ښکاري او پلی کېږي. ډش ته اړتیا نشته.
-- **نوې څپه ثبت کړئ:** څپه، ولایت او نوم ولیکئ؛ اپ پخپله سټریم پیدا
-  کوي:
-  1. ستاسو لینک، که مو ورکړی وي؛
-  2. په لېست کې همنومی سټېشن؛
-  3. په همدې څپه کې ثبت شوی سټېشن؛
-  4. د radio-browser.info آنلاین لټون.
+- Live captions under the player. Pashto is captioned in short clips, about
+  3–6 s behind; Dari, English and other languages use Gemini Transcribe Live,
+  about 1 s behind. ♪ marks music and 📞 marks phone callers.
+- A captions page with up to four channels at once: one is heard, the rest
+  are read.
+- A Gemini API key field in Settings, with a key test and a one-tap demo on
+  the national radio.
+- FM search: type `105.2` to see every province on that frequency and play
+  the station.
+- A channel directory refreshed from this repository on every start, with
+  several sources per channel and automatic failover.
+- Smaller and lighter:
+  - The arm64 APK is 15 MB, down from 33 MB.
+  - The app has three places: channels, live captions and settings.
+  - YouTube, WebView, recording and other off-goal features were removed.
+- A daily transcript file per channel.
 
-  بیا یې سمدستي پلی کوي.
-- **د RTA رسمي سټریمونه** (rta.af/live): RTA، RTA News، RTA Sport،
-  RTA World، RTA Edu، او RTA Radio، Shariat Radio، RTA Edu Radio،
-  Taranum Radio. ټول په 1080p او ژوندي ازمویل شوي.
-- که یوه څپه غلط سټېشن پلی کړي: «سټریم بدل کړه» ووهئ او سم یې وټاکئ.
+How it works, and the plan from 0 to 100: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
-A phone or PC has no FM or satellite tuner, so the app links each
-frequency to the station's internet stream: tuning 105.2 FM in Kabul or
-Logar plays the national radio online. Register a frequency and the app
-finds its stream itself (catalogue name match, the station already on
-that frequency, then a radio-browser.info search; only a clear name match
-is linked automatically).
+## څنګه یې وازمویئ / Try it
 
-**درېیم پړاو (v0.3.0): نور چینلونه، YouTube ژوندي خپرونې، ثبتول.**
+1. Windows: Actions → latest run → `tv-system-windows` → unzip → `tv_system.exe`.
+   Android: `tv-system-android-arm64.apk`.
+2. په https://aistudio.google.com/apikey کې وړیا کیلي جوړه کړئ.
+3. تنظیمات → کیلي ولیکئ → «کیلي وازمویئ» → «په ملي راډیو کې یې وګورئ».
 
-- **۴۰ تلویزیونونه او ۲۷ راډیوګانې** (`lib/data/channels.dart`).
-  - ۲۱ تلویزیونونه مستقیم HLS سټریم لري.
-  - طلوع، طلوع نیوز، لمر، شمشاد، ۱TV، آریانا نیوز، خورشید، زن، کابل نیوز،
-    نور، آرزو، راه فردا، BBC پښتو، VOA پښتو/دري او نور د خپلو رسمي
-    **YouTube ژوندیو خپرونو** له لارې پلی کېږي (رسمي YouTube embed پلیر).
-  - نوې راډیوګانې: BBC دري، BBC افغان، ازادي پښتو/دري، مشال، بورجل،
-    صدای زندګي.
-- **ثبتول (Recording):** همدا اوس ثبت کړئ (۱۵ دقیقې تر ۳ ساعتونو) یا یوه
-  خپرونه مهالوېش کړئ. فایلونه په `Documents/TV-System Recordings` کې
-  (`.ts` ویډیو، `.mp3` راډیو) ساتل کېږي او په اپ کې بېرته کتل کېږي.
-  یوازې Windows او Android (براوزر اجازه نه ورکوي).
-- **د خوب وخت (sleep timer)**، د سرچینې بدلول (مستقیم ⇄ YouTube)، اتومات
-  بدیل که مستقیم سټریم کار ونه کړي.
-- **د سټریمونو ازموینه:** په تنظیماتو کې ټول سټریمونه چک کړئ؛ ژوندي/مړه
-  نښې او «یوازې ژوندي» فلټر.
-- **خپل چینل اضافه کړئ** یا یو M3U لېست (URL یا متن) واردوئ.
-- نوی کور: د مشهورو چینلونو کاروسېل، ۷ برخې (کور، تلویزیون، راډیو، خوښې،
-  لټون، ثبتونه، تنظیمات).
+Create a free key at https://aistudio.google.com/apikey, paste it into
+Settings, press the test button, then "watch it on the national radio".
 
-What is new in v0.3:
-
-- 40 TV channels and 27 radio stations. Channels without a public stream
-  (Tolo, TOLOnews, Lemar, Shamshad, 1TV, BBC Pashto, VOA...) play their
-  official YouTube live stream through YouTube's embedded player
-  (iframe on web, WebView on Android, WebView2 on Windows).
-- Record now or schedule a recording (Windows/Android; mpv `stream-record`,
-  no re-encoding). Sleep timer. Automatic fallback to YouTube.
-- Stream health check, "live only" filter, custom channels and M3U import.
-- Some entries are marked `verified: false`: they did not answer from our
-  test network and may work elsewhere.
-
-## چېرته یې ازمویئ / Where to test
-
-| | |
-|---|---|
-| Web | https://elyasomarcodes.github.io/TV-System/ (after merge to `main` + Settings → Pages → Source: **GitHub Actions**) |
-| Android APK | Actions → latest run → artifact `tv-system-android`, or Releases → `latest`. Most phones: `tv-system-android-arm64.apk` (~33 MB); older phones: `arm32` |
-| Windows | Actions → latest run → artifact `tv-system-windows`, or Releases → `latest` (needs the WebView2 runtime for YouTube channels; built into Windows 10/11) |
-
-## چلول / Run
+## د ازموینې وسایل / Developer tools
 
 ```bash
-flutter pub get
-flutter run -d chrome    # Web (browser)
-flutter run              # Android
-flutter run -d windows   # Windows (on a Windows machine)
+flutter test                                         # 51 tests (+1 on Windows)
+dart run tool/caption_probe.dart --seconds 60 radio-rta radio-bbc-pashto radio-taranum
+GEMINI_API_KEY=... dart run tool/caption_probe.dart radio-rta    # real captions in the terminal
+dart run tool/analyze_pcm.dart file.raw              # scene per second of raw 16 kHz audio
 ```
+
+`caption_probe` needs libmpv (`apt install libmpv2` on Linux). Without a key,
+it shows which speech clips would be sent.
 
 ## جوړول / Build
 
 ```bash
-flutter build web --release       # Web
-flutter build apk --release       # Android APK
-flutter build windows --release   # Windows (on Windows)
+flutter build windows --release                      # on Windows
+flutter build apk --release --split-per-abi          # Android
+flutter build web --release                          # interface preview
 ```
 
-GitHub Actions (`.github/workflows/build.yml`) runs tests on every pull
-request and push, and builds Web, Android APK and Windows zip as
-downloadable artifacts. On `main` it also deploys the web version to
-GitHub Pages and updates the `latest` release with the APK and the zip.
+GitHub Actions (`.github/workflows/build.yml`) runs analysis and tests,
+including the real libmpv capture test on Linux and the named-pipe test on
+Windows. It builds the Windows zip, the Android APKs and the web version.
+On `main` it also updates the `latest` release.
 
-> Note: font files (`assets/fonts/*.ttf`) and binary scaffold pieces
-> (launcher icons, `gradle-wrapper.jar`, `app_icon.ico`) are not stored in
-> this repository; the CI workflow restores them before building. For a
-> local build, place Vazirmatn and Manrope TTFs in `assets/fonts/`.
-
-## راتلونکي پړاوونه / Roadmap
-
-1. ✅ UI/UX — ډیزاین
-2. ✅ رښتیني سټریمونه او د چینلونو لېست — real streams and channel list
-3. ژوندی لیکل (live captions) په پښتو او دري — speech-to-text under the player
-4. د خپرونو مهالوېش — program guide (EPG)
-   (✅ v0.3: ثبتول او د ثبت مهالوېش — recording and scheduled recording)
-5. دري او English ژبې — Dari and English localization
+> Fonts (`assets/fonts/*.ttf`) and binary scaffold pieces are not stored in
+> the repository; `.github/scripts/restore.sh` restores them. For a local
+> build, put the Vazirmatn and Manrope TTFs in `assets/fonts/`.
