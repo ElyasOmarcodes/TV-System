@@ -275,12 +275,11 @@ class CaptionAssembler {
     revision++;
     if (s == AudioScene.music) {
       _close();
-      interim = '';
       _marker('♪ موسیقي', LineKind.music, at);
     } else if (s == AudioScene.phone) {
       _close();
-      _marker('📞 تلیفوني اړیکه', LineKind.phone, at);
-    } else if (before == AudioScene.phone && s == AudioScene.speech) {
+      _marker('📞 ټلیفوني اړیکه', LineKind.phone, at);
+    } else if (before == AudioScene.phone && s.hasSpeech) {
       _close();
     }
   }

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../dsp/flac.dart';
+import '../offload.dart';
 import 'model_router.dart';
 
 /// The rules every transcription request carries. Tested on Shariat Ghag,
@@ -132,6 +133,11 @@ Map<String, Object?> transcribeRequest(ModelInfo model, List<Int16List> clips, T
     },
   };
 }
+
+/// The body of a request with drafts, packed away from the drawing thread
+/// (a line's sound is about 300 KB).
+Future<String> packTranscribe(ModelInfo model, List<Int16List> clips, TranscribeHints hints, List<String> drafts) =>
+    Offload.run(() => jsonEncode(transcribeRequest(model, clips, hints, drafts: drafts)));
 
 /// The answer's text: one string per clip, or null when it cannot be read
 /// (or a JSON answer has the wrong number of items).

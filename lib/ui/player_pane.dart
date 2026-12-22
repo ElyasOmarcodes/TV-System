@@ -6,17 +6,19 @@ import '../app/player.dart';
 import '../app/scope.dart';
 import '../app/settings.dart';
 import '../captions/hub.dart';
-import 'caption_view.dart';
+import 'channel_info.dart';
+import 'glass.dart';
 import 'listenable.dart';
+import 'live_text.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
 /// The channel being watched or heard, with its live text beside it (wide
-/// windows) or below it.
+/// windows) or below it (phones, under a floating bar of controls).
 class PlayerPane extends StatelessWidget {
   const PlayerPane({super.key, this.compact = false});
 
-  /// The phone page: edge to edge, no theatre switch.
+  /// The phone page: edge to edge.
   final bool compact;
 
   @override
@@ -24,61 +26,72 @@ class PlayerPane extends StatelessWidget {
     final app = AppScope.of(context);
     return ValueListenableBuilder<Channel?>(
       valueListenable: app.player.current,
-      builder: (context, channel, _) {
-        return AnimatedSwitcher(
-          duration: Motion.medium,
-          switchInCurve: Motion.enter,
-          switchOutCurve: Motion.exit,
-          child: channel == null
-              ? const _Empty(key: ValueKey('empty'))
-              : _Stage(channel, compact: compact, key: ValueKey(channel.id)),
-        );
-      },
+      builder: (context, channel, _) => channel == null
+          ? const _Empty()
+          : compact
+              ? _PhoneStage(channel, key: ValueKey(channel.id))
+              : _WideStage(channel, key: ValueKey(channel.id)),
     );
   }
 }
 
-class _Stage extends StatelessWidget {
-  const _Stage(this.channel, {super.key, required this.compact});
-
+class _WideStage extends StatelessWidget {
+  const _WideStage(this.channel, {super.key});
   final Channel channel;
-  final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final media = channel.isRadio ? _RadioStage(channel, compact: compact) : _VideoBox(channel, compact: compact);
     return LayoutBuilder(builder: (context, box) {
-      final side = !compact && box.maxWidth >= 1180;
-      final controls = _Controls(channel, compact: compact);
+      final side = box.maxWidth >= 1040;
+      final stage = Column(children: [
+        Expanded(child: channel.isRadio ? _RadioStage(channel) : Center(child: _VideoBox(channel))),
+        const SizedBox(height: 12),
+        PlayerControls(channel),
+      ]);
       if (side) {
         return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Expanded(
-            child: Column(children: [
-              Expanded(child: Center(child: media)),
-              const SizedBox(height: 10),
-              controls,
-            ]),
-          ),
-          const SizedBox(width: 16),
-          SizedBox(width: box.maxWidth >= 1500 ? 500 : 430, child: _CaptionPanel(channel)),
+          Expanded(child: stage),
+          const SizedBox(width: 14),
+          SizedBox(width: (box.maxWidth * 0.4).clamp(400, 560), child: _TextPanel(channel)),
         ]);
       }
       return Column(children: [
-        media,
-        Padding(padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 0, vertical: 8), child: controls),
-        Expanded(
-          child: Padding(
-            padding: compact ? const EdgeInsets.fromLTRB(8, 0, 8, 8) : EdgeInsets.zero,
-            child: _CaptionPanel(channel),
-          ),
-        ),
+        SizedBox(height: channel.isRadio ? 250 : box.maxHeight * 0.56, child: stage),
+        const SizedBox(height: 12),
+        Expanded(child: _TextPanel(channel)),
       ]);
     });
   }
 }
 
+class _PhoneStage extends StatelessWidget {
+  const _PhoneStage(this.channel, {super.key});
+  final Channel channel;
+
+  @override
+  Widget build(BuildContext context) {
+    final inset = MediaQuery.paddingOf(context).bottom;
+    const bar = 78.0;
+    return Stack(children: [
+      Column(children: [
+        channel.isRadio ? _RadioStrip(channel) : _VideoBox(channel, compact: true),
+        Expanded(child: _TextPanel(channel, plain: true, bottom: bar + inset + 12)),
+      ]),
+      Positioned(
+        left: 14,
+        right: 14,
+        bottom: inset + 10,
+        child: Glass(
+          radius: bar / 2,
+          child: SizedBox(height: bar, child: PlayerControls(channel, compact: true)),
+        ),
+      ),
+    ]);
+  }
+}
+
 class _Empty extends StatelessWidget {
-  const _Empty({super.key});
+  const _Empty();
 
   @override
   Widget build(BuildContext context) {
@@ -86,15 +99,14 @@ class _Empty extends StatelessWidget {
     return EmptyState(
       icon: Icons.play_circle_outline_rounded,
       title: 'یو چینل وټاکئ',
-      text: 'تلویزیون یا راډیو به دلته چلېږي. د «ژوندی متن» تڼۍ یې خبرې کلمه په کلمه لیکي، '
-          'او هره جمله وروسته د قوي موډل له خوا سمېږي.',
+      text: 'تلویزیون یا راډیو به دلته چلېږي او خبرې یې ورسره سم لیکل کېږي.',
       actions: [
         for (final id in const ['radio-rta', 'radio-shariat', 'tv-rta-news'])
           if (app.catalog.byId(id) case final c?)
             ActionChip(
               avatar: Icon(c.isRadio ? Icons.radio_rounded : Icons.live_tv_rounded, size: 18),
               label: Text(c.name),
-              onPressed: () => app.player.play(c),
+              onPressed: () => app.open(c),
             ),
       ],
     );
@@ -102,7 +114,7 @@ class _Empty extends StatelessWidget {
 }
 
 class _VideoBox extends StatelessWidget {
-  const _VideoBox(this.channel, {required this.compact});
+  const _VideoBox(this.channel, {this.compact = false});
 
   final Channel channel;
   final bool compact;
@@ -113,27 +125,24 @@ class _VideoBox extends StatelessWidget {
     return ValueListenableBuilder<StreamQuality>(
       valueListenable: app.settings.quality,
       builder: (context, q, _) {
-        if (q == StreamQuality.audio) return _RadioStage(channel, compact: compact, audioOnly: true);
+        if (q == StreamQuality.audio) return compact ? _RadioStrip(channel) : _RadioStage(channel);
         return LayoutBuilder(builder: (context, box) {
-          // At most half the height (beside the text: all of it), so the
-          // live text keeps its room.
-          final h = MediaQuery.sizeOf(context).height;
-          final maxH = box.maxHeight.isFinite ? box.maxHeight : h * (compact ? 0.36 : 0.5);
+          // On a phone at most two fifths of the height: the text needs room.
+          final maxH = box.maxHeight.isFinite ? box.maxHeight : MediaQuery.sizeOf(context).height * 0.4;
           var w = box.maxWidth;
           if (w * 9 / 16 > maxH) w = maxH * 16 / 9;
-          final r = BorderRadius.circular(compact ? 0 : 20);
           return SizedBox(
             width: w,
             height: w * 9 / 16,
             child: ClipRRect(
-              borderRadius: r,
+              borderRadius: BorderRadius.circular(compact ? 0 : 24),
               child: Stack(fit: StackFit.expand, children: [
                 RepaintBoundary(
                   child: app.player.enabled
-                      ? Video(controller: app.player.video, controls: NoVideoControls, fill: Colors.black)
-                      : const ColoredBox(color: Colors.black),
+                      ? Video(controller: app.player.video, controls: NoVideoControls, fill: AppColors.stage)
+                      : const ColoredBox(color: AppColors.stage),
                 ),
-                const _Overlay(),
+                _Overlay(channel),
               ]),
             ),
           );
@@ -143,9 +152,10 @@ class _VideoBox extends StatelessWidget {
   }
 }
 
-/// Connecting, buffering (with how full the buffer is) or failed.
+/// Over the picture: connecting, buffering or failed.
 class _Overlay extends StatelessWidget {
-  const _Overlay();
+  const _Overlay(this.channel);
+  final Channel channel;
 
   @override
   Widget build(BuildContext context) {
@@ -159,30 +169,20 @@ class _Overlay extends StatelessWidget {
           child: AnimatedOpacity(
             opacity: show ? 1 : 0,
             duration: Motion.medium,
+            // While connecting the logo stands in for the old picture.
             child: ColoredBox(
-              color: Colors.black.withValues(alpha: s == PlayerStatus.error ? 0.7 : 0.35),
-              child: Center(
-                child: s == PlayerStatus.error
-                    ? Column(mainAxisSize: MainAxisSize.min, children: [
-                        const Icon(Icons.wifi_off_rounded, color: Colors.white, size: 36),
-                        const SizedBox(height: 8),
-                        ValueListenableBuilder<String?>(
-                          valueListenable: app.player.message,
-                          builder: (context, m, _) => Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 24),
-                            child: Text(m ?? 'نه چلېږي', textAlign: TextAlign.center,
-                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        FilledButton.icon(
-                          onPressed: app.player.retry,
-                          icon: const Icon(Icons.refresh_rounded),
-                          label: const Text('بیا هڅه'),
-                        ),
-                      ])
-                    : const _Connecting(light: true),
-              ),
+              color: s == PlayerStatus.buffering ? AppColors.stage.withValues(alpha: 0.35) : AppColors.stage,
+              child: !show
+                  ? null
+                  : Center(
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        if (s != PlayerStatus.buffering) ...[
+                          ChannelAvatar(channel, size: 64),
+                          const SizedBox(height: 14),
+                        ],
+                        if (s == PlayerStatus.error) const _Failed(light: true) else const _Connecting(light: true),
+                      ]),
+                    ),
             ),
           ),
         );
@@ -191,7 +191,34 @@ class _Overlay extends StatelessWidget {
   }
 }
 
-/// A spinner with the buffer's fill and what the player is doing.
+class _Failed extends StatelessWidget {
+  const _Failed({this.light = false});
+  final bool light;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      ValueListenableBuilder<String?>(
+        valueListenable: app.player.message,
+        builder: (context, m, _) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Text(m ?? 'نه چلېږي',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: light ? Colors.white : null, fontWeight: FontWeight.w600)),
+        ),
+      ),
+      const SizedBox(height: 10),
+      FilledButton.icon(
+        onPressed: app.player.retry,
+        icon: const Icon(Icons.refresh_rounded),
+        label: const Text('بیا هڅه'),
+      ),
+    ]);
+  }
+}
+
+/// A thin line that fills with the buffer, and what the player is doing.
 class _Connecting extends StatelessWidget {
   const _Connecting({this.light = false});
 
@@ -200,143 +227,158 @@ class _Connecting extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final color = light ? Colors.white : Theme.of(context).colorScheme.primary;
-    return ValueListenableBuilder<double>(
-      valueListenable: app.player.buffered,
-      builder: (context, p, _) => Column(mainAxisSize: MainAxisSize.min, children: [
-        SizedBox(
-          width: 34,
-          height: 34,
-          child: CircularProgressIndicator(
-            strokeWidth: 3,
-            color: color,
-            value: p > 0 && p < 100 ? p / 100 : null,
+    return ListenableBuilder(
+      listenable: Listenable.merge([app.player.buffered, app.player.message]),
+      builder: (context, _) {
+        final p = app.player.buffered.value;
+        final known = p > 0 && p < 100;
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          SizedBox(
+            width: 120,
+            child: LinearProgressIndicator(
+              minHeight: 4,
+              borderRadius: BorderRadius.circular(4),
+              color: light ? Colors.white : null,
+              backgroundColor: light ? Colors.white24 : null,
+              value: known ? p / 100 : null,
+            ),
           ),
-        ),
-        const SizedBox(height: 8),
-        ValueListenableBuilder<String?>(
-          valueListenable: app.player.message,
-          builder: (context, m, _) => Text(
-            m ?? (p > 0 && p < 100 ? 'ډکېږي ${p.round()}٪' : 'نښلېږي…'),
+          const SizedBox(height: 8),
+          Text(
+            app.player.message.value ?? (known ? 'ډکېږي ${p.round()}٪' : 'نښلېږي…'),
             style: TextStyle(color: light ? Colors.white : null, fontWeight: FontWeight.w600, fontSize: 13),
           ),
-        ),
-      ]),
-    );
-  }
-}
-
-class _RadioStage extends StatelessWidget {
-  const _RadioStage(this.channel, {required this.compact, this.audioOnly = false});
-
-  final Channel channel;
-  final bool compact;
-  final bool audioOnly;
-
-  @override
-  Widget build(BuildContext context) {
-    final app = AppScope.of(context);
-    final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(compact ? 8 : 0, compact ? 8 : 0, compact ? 8 : 0, 0),
-      child: Panel(
-        padding: const EdgeInsets.all(18),
-        child: Row(children: [
-          Hero(tag: 'avatar-${channel.id}', child: ChannelAvatar(channel, size: compact ? 64 : 84)),
-          const SizedBox(width: 18),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-              Text(channel.name, style: t.titleLarge, maxLines: 2, overflow: TextOverflow.ellipsis),
-              const SizedBox(height: 6),
-              Wrap(spacing: 6, runSpacing: 6, children: [
-                if (channel.fm != null) Tag(channel.fm!, icon: Icons.sensors_rounded, latin: true),
-                if (channel.langLabel.isNotEmpty) Tag(channel.langLabel, icon: Icons.translate_rounded),
-                if (audioOnly) const Tag('یوازې غږ', icon: Icons.headphones_rounded),
-              ]),
-              const SizedBox(height: 10),
-              ValueListenableBuilder<PlayerStatus>(
-                valueListenable: app.player.status,
-                builder: (context, s, _) => AnimatedSwitcher(
-                  duration: Motion.medium,
-                  child: switch (s) {
-                    PlayerStatus.loading || PlayerStatus.buffering => const Align(
-                        alignment: AlignmentDirectional.centerStart, child: _ConnectingInline()),
-                    PlayerStatus.error => Row(key: const ValueKey('e'), children: [
-                        Icon(Icons.wifi_off_rounded, size: 18, color: scheme.error),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: ValueListenableBuilder<String?>(
-                            valueListenable: app.player.message,
-                            builder: (context, m, _) =>
-                                Text(m ?? 'نه چلېږي', style: t.bodySmall?.copyWith(color: scheme.error)),
-                          ),
-                        ),
-                        TextButton(onPressed: app.player.retry, child: const Text('بیا هڅه')),
-                      ]),
-                    PlayerStatus.playing => _OnAir(channel.id, key: const ValueKey('on')),
-                    _ => const SizedBox(height: 20),
-                  },
-                ),
-              ),
-            ]),
-          ),
-        ]),
-      ),
-    );
-  }
-}
-
-class _ConnectingInline extends StatelessWidget {
-  const _ConnectingInline();
-
-  @override
-  Widget build(BuildContext context) {
-    final app = AppScope.of(context);
-    return ValueListenableBuilder<double>(
-      valueListenable: app.player.buffered,
-      builder: (context, p, _) => Row(mainAxisSize: MainAxisSize.min, children: [
-        SizedBox(
-          width: 16,
-          height: 16,
-          child: CircularProgressIndicator(strokeWidth: 2, value: p > 0 && p < 100 ? p / 100 : null),
-        ),
-        const SizedBox(width: 8),
-        Text(p > 0 && p < 100 ? 'ډکېږي ${p.round()}٪' : 'نښلېږي…', style: Theme.of(context).textTheme.labelMedium),
-      ]),
-    );
-  }
-}
-
-/// "On air", with the level of the channel's caption session if it runs.
-class _OnAir extends StatelessWidget {
-  const _OnAir(this.id, {super.key});
-
-  final String id;
-
-  @override
-  Widget build(BuildContext context) {
-    final hub = AppScope.of(context).hub;
-    return ListenableBuilder(
-      listenable: ObservableListenable(hub),
-      builder: (context, _) {
-        final s = hub.sessionOf(id);
-        return Row(mainAxisSize: MainAxisSize.min, children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            decoration: BoxDecoration(color: AppColors.live, borderRadius: BorderRadius.circular(6)),
-            child: const Text('ژوندی',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 11.5, height: 1.4)),
-          ),
-          if (s != null) ...[const SizedBox(width: 10), LevelMeter(s, height: 16)],
         ]);
       },
     );
   }
 }
 
-class _Controls extends StatelessWidget {
-  const _Controls(this.channel, {required this.compact});
+/// A radio on a wide window: its picture on a colour field with the voice
+/// around it.
+class _RadioStage extends StatelessWidget {
+  const _RadioStage(this.channel);
+  final Channel channel;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        gradient: const LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          colors: [Color(0xFF2F4FDD), AppColors.lapisDeep, AppColors.stage],
+          stops: [0, 0.55, 1],
+        ),
+      ),
+      child: LayoutBuilder(builder: (context, box) {
+        final small = box.maxHeight < 260;
+        return Stack(alignment: Alignment.center, children: [
+          Positioned.fill(child: VoiceField(channel.id)),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ChannelAvatar(channel, size: small ? 60 : 116),
+            SizedBox(height: small ? 6 : 18),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: box.maxWidth - 32),
+              child: Text(channel.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: Colors.white, fontSize: small ? 17 : 24, fontWeight: FontWeight.w800)),
+            ),
+            if (channel.fm != null)
+              Text(channel.fm!,
+                  textDirection: TextDirection.ltr,
+                  style: const TextStyle(color: Colors.white70, fontFamily: 'Manrope', fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: small ? 34 : 74,
+              child: ValueListenableBuilder<PlayerStatus>(
+                valueListenable: app.player.status,
+                builder: (context, s, _) => switch (s) {
+                  PlayerStatus.loading || PlayerStatus.buffering => const _Connecting(light: true),
+                  PlayerStatus.error => const SingleChildScrollView(child: _Failed(light: true)),
+                  _ => const SizedBox.shrink(),
+                },
+              ),
+            ),
+            ]),
+          ),
+        ]);
+      }),
+    );
+  }
+}
+
+/// Rings that follow the loudness of the channel's voice. Repaints five
+/// times a second, only while there is a session.
+class VoiceField extends StatelessWidget {
+  const VoiceField(this.id, {super.key});
+  final String id;
+
+  @override
+  Widget build(BuildContext context) {
+    final hub = AppScope.of(context).hub;
+    return RepaintBoundary(
+      child: ListenableBuilder(
+        listenable: ObservableListenable(hub),
+        builder: (context, _) {
+          final s = hub.sessionOf(id);
+          if (s == null) return const CustomPaint(painter: _Rings(0.35));
+          return ListenableBuilder(
+            listenable: ObservableListenable(s.meter),
+            builder: (context, _) => TweenAnimationBuilder<double>(
+              tween: Tween(end: ((s.level + 55) / 45).clamp(0.0, 1.0)),
+              duration: const Duration(milliseconds: 190),
+              builder: (context, v, _) => CustomPaint(painter: _Rings(v)),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _Rings extends CustomPainter {
+  const _Rings(this.v);
+  final double v;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height * 0.4);
+    final p = Paint()..style = PaintingStyle.stroke;
+    for (var i = 0; i < 5; i++) {
+      final r = size.shortestSide * (0.24 + i * 0.13) * (1 + 0.10 * v * (1 - i * 0.12));
+      p
+        ..strokeWidth = 1.5 + 3.5 * v * (1 - i / 5)
+        ..color = Colors.white.withValues(alpha: (0.20 - i * 0.035) * (0.5 + v));
+      canvas.drawCircle(c, r, p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Rings old) => old.v != v;
+}
+
+/// The same on a phone: low, so the text has the page.
+class _RadioStrip extends StatelessWidget {
+  const _RadioStrip(this.channel);
+  final Channel channel;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+        child: SizedBox(height: 190, child: _RadioStage(channel)),
+      );
+}
+
+/// Play or stop, live text, quality, sound: the same everywhere.
+class PlayerControls extends StatelessWidget {
+  const PlayerControls(this.channel, {super.key, this.compact = false});
 
   final Channel channel;
   final bool compact;
@@ -344,92 +386,209 @@ class _Controls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
+    if (compact) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          const _MuteButton(),
+          const _QualityMenu(iconOnly: true),
+          const PlayButton(size: 58),
+          const _LiveNowButton(),
+          CcButton(channel, iconOnly: true),
+        ]),
+      );
+    }
     final t = Theme.of(context).textTheme;
-    final wide = MediaQuery.sizeOf(context).width >= 940;
-    return Row(children: [
-      ValueListenableBuilder<PlayerStatus>(
-        valueListenable: app.player.status,
-        builder: (context, s, _) => IconButton.filled(
-          tooltip: s == PlayerStatus.playing ? 'ودرول' : 'چلول',
-          iconSize: 26,
-          style: IconButton.styleFrom(shape: const CircleBorder(), padding: const EdgeInsets.all(12)),
-          onPressed: app.player.toggle,
-          icon: AnimatedSwitcher(
-            duration: Motion.fast,
-            child: switch (s) {
-              PlayerStatus.loading || PlayerStatus.buffering => const SizedBox(
-                  key: ValueKey('l'),
-                  width: 26,
-                  height: 26,
-                  child: Padding(
-                      padding: EdgeInsets.all(3), child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))),
-              PlayerStatus.playing => const Icon(Icons.pause_rounded, key: ValueKey('p')),
-              PlayerStatus.error => const Icon(Icons.refresh_rounded, key: ValueKey('e')),
-              _ => const Icon(Icons.play_arrow_rounded, key: ValueKey('s')),
-            },
+    return Panel(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: LayoutBuilder(builder: (context, box) {
+        final roomy = box.maxWidth >= 620;
+        return Row(children: [
+          const PlayButton(size: 50),
+          const SizedBox(width: 8),
+          const _LiveNowButton(),
+          const _MuteButton(),
+          if (box.maxWidth >= 520)
+            SizedBox(
+              width: 104,
+              child: ValueListenableBuilder<double>(
+                valueListenable: app.settings.volume,
+                builder: (context, v, _) => Slider(
+                  value: v,
+                  max: 100,
+                  onChanged: (x) {
+                    app.settings.volume.value = x;
+                    app.player.setVolume(x);
+                  },
+                ),
+              ),
+            ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: roomy
+                ? Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    Text(channel.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSmall),
+                    ValueListenableBuilder<PlayerStatus>(
+                      valueListenable: app.player.status,
+                      builder: (context, s, _) => Text(statusText(s), style: t.labelSmall),
+                    ),
+                  ])
+                : const SizedBox.shrink(),
           ),
-        ),
-      ),
-      const SizedBox(width: 4),
-      ValueListenableBuilder<bool>(
-        valueListenable: app.player.muted,
-        builder: (context, m, _) => IconButton(
-          tooltip: m ? 'غږ پرانیزئ' : 'غږ بند کړئ',
-          onPressed: app.player.toggleMute,
-          icon: Icon(m ? Icons.volume_off_rounded : Icons.volume_up_rounded),
-        ),
-      ),
-      if (wide)
-        SizedBox(
-          width: 110,
-          child: ValueListenableBuilder<double>(
-            valueListenable: app.settings.volume,
-            builder: (context, v, _) => Slider(
-              value: v,
-              max: 100,
-              onChanged: (x) {
-                app.settings.volume.value = x;
-                app.player.setVolume(x);
-              },
+          IconButton(
+            tooltip: 'د سټېشن معلومات',
+            onPressed: () => showChannelInfo(context, channel),
+            icon: const Icon(Icons.info_outline_rounded),
+          ),
+          const _QualityMenu(iconOnly: true),
+          ValueListenableBuilder<bool>(
+            valueListenable: app.theatre,
+            builder: (context, on, _) => IconButton(
+              tooltip: on ? 'لېست ښکاره کړئ' : 'لویه ننداره (لېست پټ)',
+              onPressed: () => app.theatre.value = !on,
+              icon: Icon(on ? Icons.view_sidebar_rounded : Icons.fit_screen_rounded),
             ),
           ),
-        ),
-      const SizedBox(width: 6),
-      Expanded(
-        child: compact || channel.isRadio
-            ? const SizedBox.shrink()
-            : Row(children: [
-                Flexible(
-                  child: Text(channel.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleMedium),
+          const SizedBox(width: 6),
+          CcButton(channel, iconOnly: !roomy),
+        ]);
+      }),
+    );
+  }
+}
+
+String statusText(PlayerStatus s) => switch (s) {
+      PlayerStatus.loading => 'نښلېږي…',
+      PlayerStatus.buffering => 'ډکېږي…',
+      PlayerStatus.playing => 'ژوندی روان',
+      PlayerStatus.paused => 'درول شوی',
+      PlayerStatus.error => 'نه چلېږي',
+      PlayerStatus.idle => '',
+    };
+
+/// Play and pause. The icon answers to the finger, not to the network:
+/// the state changes in the same frame as the tap.
+class PlayButton extends StatelessWidget {
+  const PlayButton({super.key, this.size = 52, this.flat = false});
+
+  final double size;
+
+  /// Without the coloured disc (on a coloured card).
+  final bool flat;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return ValueListenableBuilder<PlayerStatus>(
+      valueListenable: app.player.status,
+      builder: (context, s, _) {
+        final busy = s == PlayerStatus.loading || s == PlayerStatus.buffering;
+        final on = busy || s == PlayerStatus.playing;
+        final ink = flat ? AppColors.lapis : scheme.onPrimary;
+        return Pressable(
+          key: const Key('play-button'),
+          scale: 0.88,
+          label: s == PlayerStatus.loading ? 'بند یې کړئ' : (on ? 'ودرول' : 'چلول'),
+          onTap: app.player.toggle,
+          child: SizedBox.square(
+            dimension: size,
+            child: DecoratedBox(
+              decoration: BoxDecoration(shape: BoxShape.circle, color: flat ? Colors.white : scheme.primary),
+              child: Stack(alignment: Alignment.center, children: [
+                if (busy)
+                  SizedBox.square(
+                    dimension: size - 6,
+                    child: CircularProgressIndicator(strokeWidth: 2.5, color: ink.withValues(alpha: 0.7)),
+                  ),
+                TweenAnimationBuilder<double>(
+                  tween: Tween(end: on ? 1 : 0),
+                  duration: const Duration(milliseconds: 160),
+                  builder: (context, v, _) => s == PlayerStatus.error
+                      ? Icon(Icons.refresh_rounded, size: size * 0.5, color: ink)
+                      : CustomPaint(size: Size.square(size * 0.4), painter: _PlayGlyph(v, ink)),
                 ),
               ]),
-      ),
-      const _QualityMenu(),
-      if (wide && !compact)
-        ValueListenableBuilder<bool>(
-          valueListenable: app.theatre,
-          builder: (context, on, _) => IconButton(
-            tooltip: on ? 'لېست ښکاره کړئ' : 'لوی ننداره (لېست پټ)',
-            onPressed: () => app.theatre.value = !on,
-            icon: Icon(on ? Icons.view_sidebar_rounded : Icons.fit_screen_rounded),
+            ),
           ),
-        ),
-      const SizedBox(width: 4),
-      _CcButton(channel),
-    ]);
+        );
+      },
+    );
+  }
+}
+
+/// A triangle that turns into two bars.
+class _PlayGlyph extends CustomPainter {
+  const _PlayGlyph(this.t, this.color);
+  final double t;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    double m(double a, double b) => a + (b - a) * t;
+    final p = Paint()
+      ..color = color
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = w * 0.1
+      ..style = PaintingStyle.fill;
+    final left = Path()
+      ..moveTo(m(w * 0.16, w * 0.10), m(0, 0))
+      ..lineTo(m(w * 0.58, w * 0.38), m(h * 0.25, 0))
+      ..lineTo(m(w * 0.58, w * 0.38), m(h * 0.75, h))
+      ..lineTo(m(w * 0.16, w * 0.10), m(h, h))
+      ..close();
+    final right = Path()
+      ..moveTo(m(w * 0.57, w * 0.62), m(h * 0.245, 0))
+      ..lineTo(m(w, w * 0.90), m(h * 0.5, 0))
+      ..lineTo(m(w, w * 0.90), m(h * 0.5, h))
+      ..lineTo(m(w * 0.57, w * 0.62), m(h * 0.755, h))
+      ..close();
+    canvas
+      ..drawPath(left, p)
+      ..drawPath(right, p);
+  }
+
+  @override
+  bool shouldRepaint(_PlayGlyph old) => old.t != t || old.color != color;
+}
+
+class _MuteButton extends StatelessWidget {
+  const _MuteButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    return ValueListenableBuilder<bool>(
+      valueListenable: app.player.muted,
+      builder: (context, m, _) => IconButton(
+        tooltip: m ? 'غږ پرانیزئ' : 'غږ بند کړئ',
+        onPressed: app.player.toggleMute,
+        icon: Icon(m ? Icons.volume_off_rounded : Icons.volume_up_rounded),
+      ),
+    );
+  }
+}
+
+/// Leaves a pause behind: jumps to what is on air now.
+class _LiveNowButton extends StatelessWidget {
+  const _LiveNowButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    return IconButton(
+      tooltip: 'اوسنۍ خپرونې ته ورشئ',
+      onPressed: app.player.goLive,
+      icon: const Icon(Icons.sensors_rounded),
+    );
   }
 }
 
 /// Video quality: picks what slow internet can carry.
 class _QualityMenu extends StatelessWidget {
-  const _QualityMenu();
-
-  static const labels = {
-    StreamQuality.auto: ('اتومات', 'د انټرنېټ سره سم؛ په سستۍ کې ټیټېږي', Icons.auto_mode_rounded),
-    StreamQuality.low: ('ټیټ', 'لږ ډېټا، سست انټرنېټ', Icons.signal_cellular_alt_1_bar_rounded),
-    StreamQuality.high: ('لوړ', 'تر ټولو ښه انځور، چټک انټرنېټ', Icons.hd_rounded),
-    StreamQuality.audio: ('یوازې غږ', 'ویډیو نه ښکاري، تر ټولو کمه ډېټا', Icons.headphones_rounded),
-  };
+  const _QualityMenu({this.iconOnly = false});
+  final bool iconOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -437,14 +596,15 @@ class _QualityMenu extends StatelessWidget {
     return ValueListenableBuilder<StreamQuality>(
       valueListenable: app.settings.quality,
       builder: (context, q, _) => PopupMenuButton<StreamQuality>(
-        tooltip: 'کیفیت: ${labels[q]!.$1}',
+        tooltip: 'کیفیت: ${qualityLabels[q]!.$1}',
         initialValue: q,
+        icon: Icon(qualityLabels[q]!.$3),
         onSelected: (v) {
           app.settings.quality.value = v;
           app.player.applyQuality();
         },
         itemBuilder: (_) => [
-          for (final e in labels.entries)
+          for (final e in qualityLabels.entries)
             PopupMenuItem(
               value: e.key,
               child: ListTile(
@@ -456,27 +616,24 @@ class _QualityMenu extends StatelessWidget {
               ),
             ),
         ],
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(labels[q]!.$3, size: 20),
-            // Phones: the icon alone.
-            if (MediaQuery.sizeOf(context).width >= 560) ...[
-              const SizedBox(width: 4),
-              Text(labels[q]!.$1, style: Theme.of(context).textTheme.labelLarge),
-            ],
-          ]),
-        ),
       ),
     );
   }
 }
 
+const qualityLabels = {
+  StreamQuality.auto: ('اتومات', 'د انټرنېټ سره سم؛ په سستۍ کې ټیټېږي', Icons.auto_mode_rounded),
+  StreamQuality.low: ('ټیټ', 'لږ ډېټا، سست انټرنېټ', Icons.signal_cellular_alt_1_bar_rounded),
+  StreamQuality.high: ('لوړ', 'تر ټولو ښه انځور، چټک انټرنېټ', Icons.hd_rounded),
+  StreamQuality.audio: ('یوازې غږ', 'ویډیو نه ښکاري، تر ټولو کمه ډېټا', Icons.headphones_rounded),
+};
+
 /// Live text on or off for this channel.
-class _CcButton extends StatelessWidget {
-  const _CcButton(this.channel);
+class CcButton extends StatelessWidget {
+  const CcButton(this.channel, {super.key, this.iconOnly = false});
 
   final Channel channel;
+  final bool iconOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -486,42 +643,27 @@ class _CcButton extends StatelessWidget {
       builder: (context, _) {
         final on = app.hub.isOn(channel.id);
         final scheme = Theme.of(context).colorScheme;
-        return AnimatedContainer(
-          duration: Motion.medium,
-          curve: Motion.enter,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            color: on ? scheme.primary : Palette.of(context).accentSoft,
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              key: const Key('cc-button'),
-              borderRadius: BorderRadius.circular(14),
-              onTap: () {
-                final err = app.toggleCaptions(channel);
-                if (err != null) {
-                  toast(context, err);
-                  if (!app.settings.hasKey) app.tab.value = 2;
-                }
-              },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(on ? Icons.closed_caption_rounded : Icons.closed_caption_off_rounded,
-                      size: 20, color: on ? scheme.onPrimary : scheme.onPrimaryContainer),
-                  const SizedBox(width: 8),
-                  Text(
-                    on ? 'متن روان دی' : 'ژوندی متن',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 14,
-                      color: on ? scheme.onPrimary : scheme.onPrimaryContainer,
-                    ),
-                  ),
-                ]),
-              ),
+        final ink = on ? scheme.onPrimary : scheme.onPrimaryContainer;
+        return Pressable(
+          key: const Key('cc-button'),
+          label: on ? 'ژوندی متن بند کړئ' : 'ژوندی متن پیل کړئ',
+          selected: on,
+          onTap: () => startText(context, channel),
+          child: AnimatedContainer(
+            duration: Motion.fast,
+            padding: EdgeInsets.symmetric(horizontal: iconOnly ? 12 : 16, vertical: 11),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(99),
+              color: on ? scheme.primary : Palette.of(context).accentSoft,
             ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(on ? Icons.subtitles_rounded : Icons.subtitles_outlined, size: 21, color: ink),
+              if (!iconOnly) ...[
+                const SizedBox(width: 8),
+                Text(on ? 'متن روان دی' : 'ژوندی متن',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: ink)),
+              ],
+            ]),
           ),
         );
       },
@@ -529,70 +671,156 @@ class _CcButton extends StatelessWidget {
   }
 }
 
-class _CaptionPanel extends StatelessWidget {
-  const _CaptionPanel(this.channel);
+/// Switches live text on or off; without a key it leads to where one is
+/// given.
+void startText(BuildContext context, Channel c) {
+  final app = AppScope.of(context);
+  final err = app.toggleCaptions(c);
+  if (err == null) return;
+  toast(context, err);
+  if (!app.settings.hasKey) {
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    app.tab.value = Tabs.settings;
+  }
+}
+
+class _TextPanel extends StatelessWidget {
+  const _TextPanel(this.channel, {this.plain = false, this.bottom = 0});
 
   final Channel channel;
+
+  /// Straight on the page, without a card (phones).
+  final bool plain;
+  final double bottom;
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final hub = app.hub;
-    return Panel(
-      clip: true,
-      child: ListenableBuilder(
-        listenable: ObservableListenable(hub),
-        builder: (context, _) {
-          final s = hub.sessionOf(channel.id);
-          return AnimatedSwitcher(
-            duration: Motion.medium,
-            child: s == null
-                ? _CaptionHint(hasKey: app.settings.hasKey, channel: channel)
-                : Column(key: ValueKey(s), children: [
-                    CaptionHeader(s, showName: false),
-                    Divider(height: 1, color: Palette.of(context).border),
-                    Expanded(child: CaptionView(s)),
-                  ]),
-          );
-        },
+    final body = ListenableBuilder(
+      listenable: Listenable.merge([ObservableListenable(app.hub), app.settings.apiKey]),
+      builder: (context, _) {
+        final s = app.hub.sessionOf(channel.id);
+        if (s == null) return _TextHint(channel, bottom: bottom);
+        final pinned = app.isPinned(channel.id);
+        return Column(key: ValueKey(s), children: [
+          LiveTextHeader(s, actions: [
+            IconButton(
+              tooltip: pinned ? 'د بل چینل په پرانیستلو سره هم پاتې کېږي' : 'وساتئ: د بل چینل سره یو ځای هم ولیکل شي',
+              isSelected: pinned,
+              onPressed: pinned
+                  ? null
+                  : () {
+                      app.pin(channel.id);
+                      app.hub.notify();
+                      toast(context, 'دا متن به د «لایو» په پاڼه کې روان پاتې شي');
+                    },
+              icon: Icon(pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined, size: 20),
+            ),
+          ]),
+          Divider(height: 1, color: Palette.of(context).border),
+          Expanded(child: LiveText(s, bottom: bottom)),
+        ]);
+      },
+    );
+    return plain ? body : Panel(clip: true, child: body);
+  }
+}
+
+class _TextHint extends StatelessWidget {
+  const _TextHint(this.channel, {required this.bottom});
+
+  final Channel channel;
+  final double bottom;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasKey = AppScope.of(context).settings.hasKey;
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottom),
+      child: EmptyState(
+        icon: Icons.subtitles_rounded,
+        title: hasKey ? 'ژوندی متن بند دی' : 'د ژوندي متن لپاره کیلي پکار ده',
+        text: hasKey
+            ? 'خبرې کلمه په کلمه، د غږ سره سم لیکل کېږي. تر ${CaptionHub.maxSessions} چینلونو په یو وخت.'
+            : 'د Google Gemini وړیا API کیلي یو ځل ورکړئ؛ یوازې په همدې وسیله کې ساتل کېږي.',
+        actions: [
+          FilledButton.icon(
+            onPressed: () => startText(context, channel),
+            icon: Icon(hasKey ? Icons.subtitles_rounded : Icons.key_rounded),
+            label: Text(hasKey ? 'پیل یې کړئ' : 'کیلي ورکړئ'),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _CaptionHint extends StatelessWidget {
-  const _CaptionHint({required this.hasKey, required this.channel});
+/// The player on a phone, over everything else.
+class PlayerPage extends StatelessWidget {
+  const PlayerPage({super.key});
 
-  final bool hasKey;
-  final Channel channel;
+  static void open(BuildContext context) =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PlayerPage()));
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    return EmptyState(
-      icon: Icons.subtitles_rounded,
-      title: hasKey ? 'ژوندی متن' : 'د ژوندي متن لپاره کیلي',
-      text: hasKey
-          ? 'خبرې به دلته کلمه په کلمه ولیکل شي؛ هره جمله بیا د قوي موډل له خوا له غږ سره پرتله او سمېږي. '
-              'تر ${CaptionHub.maxSessions} چینلونو په یو وخت.'
-          : 'په تنظیماتو کې د Google Gemini وړیا API کیلي ورکړئ.',
-      actions: [
-        if (hasKey)
-          FilledButton.icon(
-            onPressed: () {
-              final err = app.toggleCaptions(channel);
-              if (err != null) toast(context, err);
-            },
-            icon: const Icon(Icons.closed_caption_rounded),
-            label: const Text('پیل یې کړئ'),
-          )
-        else
-          FilledButton.icon(
-            onPressed: () => app.tab.value = 2,
-            icon: const Icon(Icons.key_rounded),
-            label: const Text('تنظیمات'),
+    return ValueListenableBuilder<Channel?>(
+      valueListenable: app.player.current,
+      builder: (context, c, _) => Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: 'ښکته یې کړئ (غږ روان پاتې کېږي)',
+            icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 30),
+            onPressed: () => Navigator.of(context).pop(),
           ),
-      ],
+          centerTitle: true,
+          title: Text(c?.name ?? ''),
+          actions: [
+            if (c != null) ...[
+              FavouriteButton(c),
+              IconButton(
+                tooltip: 'د سټېشن معلومات',
+                onPressed: () => showChannelInfo(context, c),
+                icon: const Icon(Icons.info_outline_rounded),
+              ),
+            ],
+          ],
+        ),
+        body: const PlayerPane(compact: true),
+      ),
+    );
+  }
+}
+
+class FavouriteButton extends StatelessWidget {
+  const FavouriteButton(this.channel, {super.key});
+  final Channel channel;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context).settings;
+    return ValueListenableBuilder<Set<String>>(
+      valueListenable: s.favourites,
+      builder: (context, favs, _) {
+        final fav = favs.contains(channel.id);
+        return IconButton(
+          tooltip: fav ? 'له خوښو لرې کړئ' : 'خوښ (پورته ښکاري)',
+          onPressed: () {
+            buzz(context);
+            s.toggleFavourite(channel.id);
+          },
+          icon: AnimatedSwitcher(
+            duration: Motion.medium,
+            transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
+            child: Icon(
+              fav ? Icons.star_rounded : Icons.star_outline_rounded,
+              key: ValueKey(fav),
+              color: fav ? AppColors.saffron : Palette.of(context).faint,
+            ),
+          ),
+        );
+      },
     );
   }
 }

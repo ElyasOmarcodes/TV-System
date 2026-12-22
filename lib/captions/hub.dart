@@ -3,9 +3,9 @@ import 'observable.dart';
 import 'policy.dart';
 import 'session.dart';
 
-/// All running caption sessions: the channel being watched plus up to
-/// three more read in the monitor (four in all, so phone data, CPU and
-/// the Gemini free tier stay within reason).
+/// All running caption sessions: the channel being watched plus the
+/// others read beside it: eight in all, which is what one free Gemini key
+/// carried in tests (nine of sixteen tries started, eight ran on).
 ///
 /// Only one session is "audible": the one whose player is heard. Its
 /// audio is paced in step with the player; the others run as fast as
@@ -13,7 +13,7 @@ import 'session.dart';
 class CaptionHub with Observable {
   CaptionHub({required this.settings, this.transcriptDir});
 
-  static const maxSessions = 4;
+  static const maxSessions = 8;
 
   /// Read when a session starts (so a new key applies to new sessions).
   EngineSettings Function() settings;
@@ -32,7 +32,7 @@ class CaptionHub with Observable {
 
   bool get full => _sessions.length >= maxSessions;
 
-  /// Starts captions for [target]. Returns null when four already run.
+  /// Starts captions for [target]. Returns null when [maxSessions] run.
   CaptionSession? start(CaptionTarget target, {bool audible = false}) {
     final existing = _sessions[target.id];
     if (existing != null) {

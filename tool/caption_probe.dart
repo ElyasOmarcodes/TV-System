@@ -129,6 +129,7 @@ Future<void> main(List<String> argv) async {
         AudioScene.speech => 'S',
         AudioScene.music => 'M',
         AudioScene.phone => 'P',
+      AudioScene.bed => 'B',
         AudioScene.silence => '.',
         AudioScene.unknown => '?',
       });

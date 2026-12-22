@@ -6,7 +6,7 @@ import 'types.dart';
 /// The last [keep] of a channel's sound, so that the words an alert is
 /// about can be saved with the sound around them.
 class RecentAudio {
-  RecentAudio({this.keep = const Duration(minutes: 2)});
+  RecentAudio({this.keep = const Duration(minutes: 4)});
 
   final Duration keep;
   final _blocks = ListQueue<AudioBlock>();
@@ -66,9 +66,17 @@ class RecentAudio {
     for (final b in _blocks) {
       if (b.endSample <= from || b.startSample >= to) continue;
       all++;
-      if (b.info.scene == scene) n++;
+      if (b.scene == scene) n++;
     }
     return all > 0 && n * 2 >= all;
+  }
+
+  /// The analyser decides a moment late: from [from] on it was [scene].
+  void relabel(AudioScene scene, int from) {
+    for (final b in _blocks.toList().reversed) {
+      if (b.endSample <= from) break;
+      b.scene = scene;
+    }
   }
 
   /// The broadcast time of [sample] on the relay's clock.

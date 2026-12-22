@@ -13,8 +13,11 @@ import 'app/scope.dart';
 import 'app/settings.dart';
 import 'captions/capture/capture.dart' as capture;
 import 'captions/hub.dart';
+import 'captions/offload.dart';
 import 'captions/spelling.dart';
 import 'media/relay.dart';
+import 'ui/brand.dart';
+import 'ui/intro.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
 
@@ -28,7 +31,9 @@ Future<void> main() async {
   final settings = await Settings.load();
   final catalog = Catalog(remote: catalogUrl);
   await catalog.load(prefs: settings.prefs);
-  final transcripts = await _folders();
+  final base = await _folders();
+  final transcripts = base == null ? null : '$base${_sep}transcripts';
+  if (!kIsWeb) Offload.run = _isolate;
   final services = AppServices(
     settings: settings,
     catalog: catalog,
@@ -40,11 +45,19 @@ Future<void> main() async {
     ),
     hub: CaptionHub(settings: () => settings.engine, transcriptDir: transcripts),
     transcriptDir: transcripts,
+    alertDir: base == null ? null : '$base${_sep}alerts',
   );
   runApp(TvSystemApp(services: services));
   unawaited(catalog.refresh(settings.prefs));
+  unawaited(services.alerts.load());
   unawaited(_loadWords());
 }
+
+/// Heavy work (packing sound, looking through long texts) off the screen's
+/// thread.
+Future<T> _isolate<T>(T Function() work) => compute((_) => work(), null);
+
+final _sep = defaultTargetPlatform == TargetPlatform.windows ? r'\' : '/';
 
 /// The Pashto word list, once the first screen stands.
 Future<void> _loadWords() async {
@@ -57,7 +70,8 @@ Future<void> _loadWords() async {
   }
 }
 
-/// Sets the capture pipe folder; returns the transcripts folder.
+/// Sets the capture pipe folder; returns the app's folder for texts
+/// and recordings.
 Future<String?> _folders() async {
   if (kIsWeb) return null;
   try {
@@ -65,15 +79,17 @@ Future<String?> _folders() async {
     final base = defaultTargetPlatform == TargetPlatform.android
         ? (await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory())
         : await getApplicationDocumentsDirectory();
-    final sep = defaultTargetPlatform == TargetPlatform.windows ? r'\' : '/';
-    return '${base.path}${sep}TV-System${sep}transcripts';
+    return '${base.path}${_sep}TV-System';
   } catch (_) {
     return null;
   }
 }
 
 class TvSystemApp extends StatelessWidget {
-  const TvSystemApp({super.key, required this.services});
+  const TvSystemApp({super.key, required this.services, this.splash = true});
+
+  /// The moving mark at the start.
+  final bool splash;
 
   final AppServices services;
 
@@ -86,7 +102,7 @@ class TvSystemApp extends StatelessWidget {
       child: ValueListenableBuilder<ThemeMode>(
         valueListenable: services.settings.themeMode,
         builder: (context, mode, _) => MaterialApp(
-          title: 'ټي وي سیستم',
+          title: appName,
           debugShowCheckedModeBanner: false,
           locale: const Locale('ps'),
           supportedLocales: const [Locale('ps'), Locale('fa'), Locale('en')],
@@ -98,6 +114,7 @@ class TvSystemApp extends StatelessWidget {
           darkTheme: darkTheme,
           themeMode: mode,
           home: const AppShell(),
+          builder: (context, child) => splash && services.settings.effects.value ? Splash(child: child!) : child!,
         ),
       ),
     );

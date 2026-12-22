@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -180,8 +179,7 @@ class Refiner {
       before: batch.first.before,
       phone: batch.any((j) => j.phone),
     );
-    final body = transcribeRequest(model, [for (final j in batch) j.pcm], hints,
-        drafts: [for (final j in batch) j.liveText]);
+    final body = await packTranscribe(model, [for (final j in batch) j.pcm], hints, [for (final j in batch) j.liveText]);
     final audio = batch.fold<Duration>(Duration.zero, (s, j) => s + j.length);
     final timeout = const Duration(seconds: 10) + audio * 0.5;
     var retry = <RefineJob>[];
@@ -190,7 +188,7 @@ class Refiner {
           .post(
             Uri.https('generativelanguage.googleapis.com', '/v1beta/models/${model.name}:generateContent'),
             headers: {'content-type': 'application/json', 'x-goog-api-key': router.apiKey},
-            body: jsonEncode(body),
+            body: body,
           )
           .timeout(timeout);
       if (_stopped) return;

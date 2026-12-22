@@ -1,57 +1,63 @@
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
 import 'package:material_ui/material_ui.dart';
 
-/// The palette: calm neutrals, one berry accent, clear state colours.
+/// The palette. Lapis from Badakhshan is the brand, saffron marks the
+/// words being spoken, turquoise means "checked": three Afghan colours on
+/// calm blue-greys.
 abstract final class AppColors {
   // Light.
-  static const background = Color(0xFFF4F5F8);
+  static const background = Color(0xFFF1F3F9);
   static const card = Color(0xFFFFFFFF);
-  static const sunken = Color(0xFFECEEF3);
-  static const border = Color(0xFFE2E5EC);
-  static const ink = Color(0xFF131722);
-  static const muted = Color(0xFF5F6779);
-  static const faint = Color(0xFF9AA0B0);
+  static const sunken = Color(0xFFE8EBF4);
+  static const border = Color(0xFFDDE2EE);
+  static const ink = Color(0xFF0E1430);
+  static const muted = Color(0xFF59617D);
+  static const faint = Color(0xFF969DB4);
 
   // Dark.
-  static const darkBackground = Color(0xFF0D0F16);
-  static const darkCard = Color(0xFF151823);
-  static const darkSunken = Color(0xFF1B1F2C);
-  static const darkBorder = Color(0xFF262B3B);
-  static const darkInk = Color(0xFFEEF0F6);
-  static const darkMuted = Color(0xFF9CA3B6);
-  static const darkFaint = Color(0xFF687087);
+  static const darkBackground = Color(0xFF080C1D);
+  static const darkCard = Color(0xFF111731);
+  static const darkSunken = Color(0xFF1A2140);
+  static const darkBorder = Color(0xFF252D50);
+  static const darkInk = Color(0xFFEFF1FA);
+  static const darkMuted = Color(0xFFA3ABC8);
+  static const darkFaint = Color(0xFF6A7396);
 
-  /// The brand accent (the CC button, the live text's marks).
-  static const berry = Color(0xFFB0126E);
-  static const berryDark = Color(0xFFF2669F);
+  static const lapis = Color(0xFF2340C9);
+  static const lapisDark = Color(0xFF8FA5FF);
+  static const lapisDeep = Color(0xFF131F6B);
 
-  static const live = Color(0xFFE5484D);
-  static const ok = Color(0xFF1D9A5B);
-  static const warn = Color(0xFFC27C0E);
+  /// The word that is heard now.
+  static const saffron = Color(0xFFF5A524);
+  static const saffronInk = Color(0xFF9A5B00);
 
-  /// A line being checked by a stronger model.
-  static const checking = Color(0xFF3B6FE0);
+  /// Checked by a stronger model.
+  static const turquoise = Color(0xFF0FA3A3);
 
-  /// The navigation rail (always dark).
-  static const rail = Color(0xFF10131C);
-  static const railInk = Color(0xFFB7BCCB);
+  static const live = Color(0xFFE5374B);
+  static const ok = turquoise;
+  static const warn = Color(0xFFCB7A08);
+  static const checking = Color(0xFF7C8DF0);
+
+  /// Under a picture, whatever the theme.
+  static const stage = Color(0xFF05081A);
 
   static const pastels = <Color>[
-    Color(0xFFFADCE8),
-    Color(0xFFFBEACB),
-    Color(0xFFCFEFE6),
-    Color(0xFFDCE5FB),
-    Color(0xFFE8E0F8),
-    Color(0xFFFDE4D4),
+    Color(0xFFDDE4FF),
+    Color(0xFFFFE9C4),
+    Color(0xFFCDEFEC),
+    Color(0xFFFADDE1),
+    Color(0xFFE6DFFB),
+    Color(0xFFDCEBD3),
   ];
 
   static const pastelInks = <Color>[
-    Color(0xFF9C2B5A),
-    Color(0xFF85600F),
-    Color(0xFF13695A),
-    Color(0xFF2B4B8C),
-    Color(0xFF574190),
-    Color(0xFF93502A),
+    Color(0xFF2340C9),
+    Color(0xFF8A5600),
+    Color(0xFF0B6E6E),
+    Color(0xFFA62A3C),
+    Color(0xFF5B3FA8),
+    Color(0xFF3F6A24),
   ];
 }
 
@@ -114,7 +120,7 @@ final ThemeData lightTheme = _build(dark: false);
 final ThemeData darkTheme = _build(dark: true);
 
 ThemeData _build({required bool dark}) {
-  final accent = dark ? AppColors.berryDark : AppColors.berry;
+  final accent = dark ? AppColors.lapisDark : AppColors.lapis;
   final bg = dark ? AppColors.darkBackground : AppColors.background;
   final card = dark ? AppColors.darkCard : AppColors.card;
   final sunken = dark ? AppColors.darkSunken : AppColors.sunken;
@@ -122,19 +128,19 @@ ThemeData _build({required bool dark}) {
   final ink = dark ? AppColors.darkInk : AppColors.ink;
   final muted = dark ? AppColors.darkMuted : AppColors.muted;
   final faint = dark ? AppColors.darkFaint : AppColors.faint;
-  final accentSoft = dark ? const Color(0xFF3A1630) : const Color(0xFFFBE4F0);
+  final accentSoft = dark ? const Color(0xFF1E2A66) : const Color(0xFFE1E7FF);
 
   final scheme = ColorScheme(
     brightness: dark ? Brightness.dark : Brightness.light,
     primary: accent,
-    onPrimary: dark ? const Color(0xFF2E0019) : Colors.white,
+    onPrimary: dark ? const Color(0xFF0A1140) : Colors.white,
     primaryContainer: accentSoft,
-    onPrimaryContainer: dark ? const Color(0xFFFFD9EA) : const Color(0xFF6A0A42),
+    onPrimaryContainer: dark ? const Color(0xFFDCE3FF) : const Color(0xFF14257F),
     secondary: accent,
     onSecondary: Colors.white,
     secondaryContainer: sunken,
     onSecondaryContainer: ink,
-    tertiary: AppColors.checking,
+    tertiary: AppColors.saffron,
     onTertiary: Colors.white,
     error: const Color(0xFFD6334A),
     onError: Colors.white,
@@ -156,7 +162,7 @@ ThemeData _build({required bool dark}) {
   TextStyle t(double size, FontWeight w, Color c, {double height = 1.45}) =>
       TextStyle(fontSize: size, fontWeight: w, color: c, fontFamily: 'Vazirmatn', height: height);
 
-  final radius = BorderRadius.circular(14);
+  final radius = BorderRadius.circular(16);
   return ThemeData(
     useMaterial3: true,
     brightness: scheme.brightness,
@@ -192,7 +198,7 @@ ThemeData _build({required bool dark}) {
       elevation: 0,
       surfaceTintColor: Colors.transparent,
       margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: border)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide.none),
     ),
     chipTheme: ChipThemeData(
       backgroundColor: card,
@@ -238,15 +244,6 @@ ThemeData _build({required bool dark}) {
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
     ),
-    navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: card,
-      elevation: 0,
-      height: 66,
-      surfaceTintColor: Colors.transparent,
-      indicatorColor: accentSoft,
-      indicatorShape: const StadiumBorder(),
-      labelTextStyle: WidgetStatePropertyAll(t(12, FontWeight.w700, ink)),
-    ),
     listTileTheme: ListTileThemeData(
       iconColor: muted,
       shape: RoundedRectangleBorder(borderRadius: radius),
@@ -277,12 +274,12 @@ ThemeData _build({required bool dark}) {
     ),
     tooltipTheme: TooltipThemeData(
       waitDuration: const Duration(milliseconds: 450),
-      decoration: BoxDecoration(color: dark ? const Color(0xFF2A3042) : AppColors.ink, borderRadius: BorderRadius.circular(8)),
+      decoration: BoxDecoration(color: dark ? const Color(0xFF26305A) : AppColors.ink, borderRadius: BorderRadius.circular(8)),
       textStyle: t(12, FontWeight.w500, Colors.white),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: dark ? const Color(0xFF2A3042) : AppColors.ink,
+      backgroundColor: dark ? const Color(0xFF26305A) : AppColors.ink,
       contentTextStyle: t(14, FontWeight.w500, Colors.white),
       shape: RoundedRectangleBorder(borderRadius: radius),
     ),
@@ -309,6 +306,7 @@ ThemeData _build({required bool dark}) {
       thumbColor: WidgetStatePropertyAll(faint.withValues(alpha: 0.5)),
     ),
     textTheme: TextTheme(
+      headlineMedium: t(30, FontWeight.w900, ink, height: 1.25),
       headlineSmall: t(24, FontWeight.w800, ink, height: 1.3),
       titleLarge: t(20, FontWeight.w800, ink, height: 1.35),
       titleMedium: t(16, FontWeight.w700, ink),

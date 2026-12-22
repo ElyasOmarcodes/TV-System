@@ -115,7 +115,7 @@ class CaptionSession with Observable {
     notifySoon();
   }
 
-  /// The last two minutes of sound: evidence for alerts.
+  /// The last minutes of sound: evidence for alerts.
   final recent = RecentAudio();
 
   late final CaptionAssembler captions;
@@ -140,6 +140,20 @@ class CaptionSession with Observable {
 
   /// The scene of the last block given to the engine.
   AudioScene _fed = AudioScene.unknown;
+  AudioScene get newestScene => _fed;
+
+  /// The broadcast with its picture between two samples, when the relay
+  /// still has it.
+  Future<(Uint8List, String)?> picture(int from, int to) async {
+    final a = recent.streamTime(from), b = recent.streamTime(to);
+    if (a == null || b == null) return null;
+    try {
+      return await _route?.clip(a, b);
+    } catch (e) {
+      _log('clip: $e');
+      return null;
+    }
+  }
   String engineLabel = '';
   int _urlIndex = 0;
   int _captureFailures = 0;
@@ -425,7 +439,9 @@ class CaptionSession with Observable {
     if (info.scene != _fed) {
       _fed = info.scene;
       final rev = captions.revision;
-      captions.setScene(_fed, at: block.startSample);
+      final from = block.startSample - AudioAnalyzer.lag;
+      recent.relabel(_fed, from);
+      captions.setScene(_fed, at: from < 0 ? 0 : from);
       if (captions.revision != rev) notifySoon(); // a music or phone marker
     }
     engine.add(block);
@@ -438,10 +454,10 @@ class CaptionSession with Observable {
   /// Level and scene of what is heard now (or of the newest sound).
   void _hear() {
     final at = heardSample;
-    final i = (at == null ? null : recent.at(at)?.info) ?? recent.last?.info;
-    if (i == null) return;
-    level = i.db;
-    scene = i.scene;
+    final b = (at == null ? null : recent.at(at)) ?? recent.last;
+    if (b == null) return;
+    level = b.info.db;
+    scene = b.scene;
   }
 
   void _set(SessionState s, String? msg) {

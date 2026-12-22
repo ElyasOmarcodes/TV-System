@@ -22,7 +22,7 @@ enum AudioScene {
   /// Nothing, or too quiet to transcribe.
   silence,
 
-  /// Somebody talking (also talking over a music bed).
+  /// Somebody talking, without music.
   speech,
 
   /// Music, songs, jingles: not sent for transcription in chunk mode.
@@ -30,6 +30,12 @@ enum AudioScene {
 
   /// Speech with telephone bandwidth: a caller on the phone.
   phone,
+
+  /// Somebody talking while music plays under it.
+  bed;
+
+  /// Somebody is talking.
+  bool get hasSpeech => this == speech || this == phone || this == bed;
 }
 
 /// Analysis of one 100 ms block.
@@ -70,6 +76,9 @@ class AudioBlock {
   /// Position of the first sample on the session's audio clock.
   final int startSample;
   final BlockInfo info;
+
+  /// What is heard in it. (A later decision may set it right.)
+  late AudioScene scene = info.scene;
 
   /// The broadcast time of the first sample on the relay's clock.
   double? streamTime;

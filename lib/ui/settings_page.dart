@@ -6,58 +6,263 @@ import '../app/gemini_check.dart';
 import '../app/scope.dart';
 import '../app/settings.dart';
 import '../captions/engines/model_router.dart';
+import '../captions/hub.dart';
 import '../captions/policy.dart';
+import 'brand.dart';
 import 'listenable.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-const appVersion = '0.7';
+const appVersion = '0.8';
 
-/// The key, how text is made and checked, which models are used, video
-/// quality, look and your own channels. Two columns on a wide window.
-class SettingsPage extends StatelessWidget {
+class _Topic {
+  const _Topic(this.title, this.text, this.icon, this.cards);
+  final String title;
+  final String text;
+  final IconData icon;
+  final List<Widget> Function(Settings s) cards;
+}
+
+final _topics = <_Topic>[
+  _Topic('کیلي او ماډلونه', 'Gemini API، د ماډلونو حدونه', Icons.key_rounded, (_) => const [_KeyCard(), _ModelsCard()]),
+  _Topic('ژوندی متن', 'دقت، د متن اندازه، سندرې', Icons.subtitles_rounded, (s) => [_TextCard(s), _AccuracyCard(s)]),
+  _Topic('غږ او ویډیو', 'کیفیت او د انټرنېټ کارول', Icons.high_quality_rounded, (s) => [_VideoCard(s)]),
+  _Topic('خبرداري', 'غږ، د ثبت ځای', Icons.notifications_rounded, (s) => [_AlertsCard(s)]),
+  _Topic('بڼه او حس', 'رنګ، ښیښه، لړزه', Icons.palette_rounded, (s) => [_LookCard(s)]),
+  _Topic('خپل چینلونه', 'د هر جریان پته اضافه کړئ', Icons.add_link_rounded, (_) => const [_CustomChannels()]),
+  _Topic('ظرفیت', 'په یو وخت کې څو چینلونه؟', Icons.speed_rounded, (_) => const [_CapacityCard()]),
+  _Topic('د اپ په اړه', 'نسخه، لېست، معرفي', Icons.info_rounded, (_) => const [_About()]),
+];
+
+/// Settings by subject: a list of subjects, and one open at a time (beside
+/// the list on a wide window, as its own page on a phone).
+class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  int _open = 0;
 
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context).settings;
-    final left = [const _KeyCard(), _AccuracyCard(s), const _ModelsCard()];
-    final right = [_VideoCard(s), _LookCard(s), const _CustomChannels(), const _About()];
+    final t = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final bottom = MediaQuery.paddingOf(context).bottom;
     return LayoutBuilder(builder: (context, box) {
-      final two = box.maxWidth >= 1120;
-      Widget column(List<Widget> cards, {int delay = 0}) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var i = 0; i < cards.length; i++)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
-                  child: FadeSlideIn(delay: Duration(milliseconds: 40 * (i + delay)), child: cards[i]),
-                ),
-            ],
-          );
-      return Scrollbar(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-          child: Center(
+      final two = box.maxWidth >= 820;
+      Widget row(int i) {
+        final x = _topics[i];
+        final on = two && i == _open;
+        return Material(
+          color: on ? Palette.of(context).accentSoft : (two ? Colors.transparent : scheme.surface),
+          borderRadius: BorderRadius.circular(20),
+          child: ListTile(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            contentPadding: const EdgeInsetsDirectional.fromSTEB(12, 3, 12, 3),
+            leading: Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(color: pastelFor(x.title, Palette.of(context).dark), borderRadius: BorderRadius.circular(14)),
+              child: Icon(x.icon, size: 22, color: pastelInkFor(x.title, Palette.of(context).dark)),
+            ),
+            title: Text(x.title, style: t.titleSmall),
+            subtitle: Text(x.text, style: t.bodySmall),
+            trailing: two ? null : const Icon(Icons.chevron_left_rounded),
+            onTap: () => two
+                ? setState(() => _open = i)
+                : Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => _TopicPage(x))),
+          ),
+        );
+      }
+
+      final list = ListView(padding: EdgeInsets.fromLTRB(14, 14, 14, 14 + bottom), children: [
+        const PageTitle('تنظیمات'),
+        const SizedBox(height: 12),
+        for (var i = 0; i < _topics.length; i++) Padding(padding: const EdgeInsets.only(bottom: 8), child: row(i)),
+      ]);
+      if (!two) return list;
+      return Row(children: [
+        SizedBox(width: 320, child: list),
+        Expanded(
+          child: _Cards(key: ValueKey(_open), _topics[_open].cards(s)),
+        ),
+      ]);
+    });
+  }
+}
+
+class _TopicPage extends StatelessWidget {
+  const _TopicPage(this.topic);
+  final _Topic topic;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text(topic.title)),
+        body: SafeArea(top: false, child: _Cards(topic.cards(AppScope.of(context).settings))),
+      );
+}
+
+class _Cards extends StatelessWidget {
+  const _Cards(this.cards, {super.key});
+  final List<Widget> cards;
+
+  @override
+  Widget build(BuildContext context) => ListView(padding: const EdgeInsets.fromLTRB(14, 14, 14, 24), children: [
+        for (final c in cards)
+          Center(
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: two ? 1240 : 760),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const PageTitle('تنظیمات', subtitle: 'کیلي، دقت، ماډلونه، کیفیت او بڼه'),
-                const SizedBox(height: 16),
-                if (two)
-                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Expanded(child: column(left)),
-                    const SizedBox(width: 14),
-                    Expanded(child: column(right, delay: 1)),
-                  ])
-                else
-                  column([...left, ...right]),
-              ]),
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: Padding(padding: const EdgeInsets.only(bottom: 12), child: c),
             ),
           ),
+      ]);
+}
+
+/// A switch bound to a setting.
+class _Switch extends StatelessWidget {
+  const _Switch(this.value, this.title, this.text);
+  final ValueNotifier<bool> value;
+  final String title;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+        valueListenable: value,
+        builder: (context, v, _) => SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(title),
+          subtitle: Text(text),
+          value: v,
+          onChanged: (x) => value.value = x,
         ),
       );
-    });
+}
+
+class _TextCard extends StatelessWidget {
+  const _TextCard(this.s);
+  final Settings s;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return _Section(title: 'لیدل', icon: Icons.format_size_rounded, children: [
+      ValueListenableBuilder<double>(
+        valueListenable: s.captionSize,
+        builder: (context, v, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(child: Text('د متن اندازه', style: t.titleSmall)),
+            Tag('${v.round()}', latin: true),
+          ]),
+          Slider(value: v.clamp(14, 40), min: 14, max: 40, divisions: 13, onChanged: (x) => s.captionSize.value = x),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(color: Palette.of(context).accentSoft, borderRadius: BorderRadius.circular(18)),
+            child: Text.rich(
+              TextSpan(children: [
+                const TextSpan(text: 'د کابل هوا '),
+                TextSpan(text: 'نن', style: TextStyle(color: Palette.of(context).dark ? AppColors.saffron : AppColors.saffronInk)),
+                TextSpan(
+                    text: ' ورېځنه ده',
+                    style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.32))),
+              ]),
+              style: TextStyle(fontSize: v, height: 1.6, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ]),
+      ),
+      const SizedBox(height: 6),
+      _Switch(s.autoCaptions, 'د هر چینل سره پخپله پیل شي', 'چینل چې پرانیزئ، متن یې هم ورسره پیلېږي.'),
+      _Switch(s.showAhead, 'راتلونکې کلمې په خړ رنګ ښکاره کړه', 'متن له غږ څخه مخکې چمتو وي؛ کلمه چې وویل شي، روښانه کېږي.'),
+    ]);
+  }
+}
+
+class _AlertsCard extends StatefulWidget {
+  const _AlertsCard(this.s);
+  final Settings s;
+
+  @override
+  State<_AlertsCard> createState() => _AlertsCardState();
+}
+
+class _AlertsCardState extends State<_AlertsCard> {
+  late final _store = AppScope.of(context).alerts;
+  late Future<int> _size = _store.files.size();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return _Section(title: 'خبرداري', icon: Icons.notifications_rounded, children: [
+      _Switch(widget.s.alertSound, 'د هر خبرداري سره غږ', 'بېړني خبرداري لړزه هم لري.'),
+      const SizedBox(height: 6),
+      FutureBuilder<int>(
+        future: _size,
+        builder: (context, f) => ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('ثبت شوي فایلونه'),
+          subtitle: Text('${_store.all.length} خبرداري · ${((f.data ?? 0) / 1048576).toStringAsFixed(1)} MB'),
+          trailing: OutlinedButton(
+            onPressed: () {
+              _store.clear();
+              setState(() => _size = Future.delayed(const Duration(seconds: 9), _store.files.size));
+              toast(context, 'پاک شول؛ 📌 ساتل شوي پاتې دي');
+            },
+            child: const Text('پاک کړئ'),
+          ),
+        ),
+      ),
+      if (_store.files.dir case final d?) SelectableText(d, textDirection: TextDirection.ltr, style: t.bodySmall),
+    ]);
+  }
+}
+
+/// How many channels at once, and what sets the limit.
+class _CapacityCard extends StatelessWidget {
+  const _CapacityCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final t = Theme.of(context).textTheme;
+    Widget row(IconData icon, String title, String text) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(icon, size: 22, color: Theme.of(context).colorScheme.primary),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: t.titleSmall),
+                Text(text, style: t.bodySmall?.copyWith(height: 1.7)),
+              ]),
+            ),
+          ]),
+        );
+    return _Section(title: 'په یو وخت کې څو چینلونه؟', icon: Icons.speed_rounded, children: [
+      ListenableBuilder(
+        listenable: ObservableListenable(app.hub),
+        builder: (context, _) {
+          final n = app.hub.sessions.length;
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Text('$n', style: t.headlineMedium?.copyWith(fontFamily: 'Manrope')),
+              Text('  له ${CaptionHub.maxSessions} څخه اوس لیکل کېږي', style: t.bodyMedium),
+            ]),
+            const SizedBox(height: 8),
+            LinearProgressIndicator(value: n / CaptionHub.maxSessions, minHeight: 8, borderRadius: BorderRadius.circular(8)),
+          ]);
+        },
+      ),
+      const SizedBox(height: 10),
+      row(Icons.volume_up_rounded, 'اورېدل: ۱ چینل', 'غږ د یوه چینل اورېدل کېږي، چې خبرې سره ګډې نه شي. نور یې یوازې لیکل کېږي.'),
+      row(Icons.subtitles_rounded, 'لیکل: تر ${CaptionHub.maxSessions} چینلونو',
+          'حد یې د Gemini وړیا کیلي ټاکي، نه ستاسو وسیله: په ازموینو کې یوې وړیا کیلي ۸ همغږي ژوندي لیکنې وساتلې، نهمه یې ونه منله.'),
+      row(Icons.network_check_rounded, 'انټرنېټ', 'هره راډیو ۰٫۰۵–۰٫۱۳ Mbit/s، هر تلویزیون یې چې یوازې لیکل کېږي تر ټولو ټیټ کیفیت راوړي.'),
+      row(Icons.memory_rounded, 'سپارښتنه', 'کمپیوټر: تر ۸ پورې. نوی موبایل: ۴. زوړ یا سست موبایل: ۱–۲.'),
+    ]);
   }
 }
 
@@ -144,7 +349,8 @@ class _KeyCardState extends State<_KeyCard> {
       if (err != null) return toast(context, err);
     }
     _app.player.play(c);
-    _app.tab.value = 0;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    _app.tab.value = Tabs.home;
   }
 
   @override
@@ -524,25 +730,9 @@ class _LookCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _Section(
-      title: 'بڼه',
+      title: 'بڼه او حس',
       icon: Icons.palette_outlined,
       children: [
-        ValueListenableBuilder<double>(
-          valueListenable: s.captionSize,
-          builder: (context, v, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              Expanded(child: Text('د متن اندازه', style: Theme.of(context).textTheme.titleSmall)),
-              Tag('${v.round()}', latin: true),
-            ]),
-            Slider(value: v, min: 14, max: 36, divisions: 11, onChanged: (x) => s.captionSize.value = x),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(color: Palette.of(context).sunken, borderRadius: BorderRadius.circular(14)),
-              child: Text('د کابل هوا نن ورېځې ده', style: TextStyle(fontSize: v, height: 1.6)),
-            ),
-          ]),
-        ),
-        const SizedBox(height: 14),
         ValueListenableBuilder<ThemeMode>(
           valueListenable: s.themeMode,
           builder: (context, m, _) => SegmentedButton<ThemeMode>(
@@ -556,6 +746,9 @@ class _LookCard extends StatelessWidget {
             onSelectionChanged: (v) => s.themeMode.value = v.first,
           ),
         ),
+        const SizedBox(height: 8),
+        _Switch(s.effects, 'ښیښه‌يي بڼه', 'د بار تر شا تت انځور. که موبایل مو زوړ یا سست وي، بند یې کړئ.'),
+        _Switch(s.haptics, 'د ګوتې لاندې لړزه', 'د تڼیو سره سپکه لړزه (موبایل).'),
       ],
     );
   }
@@ -695,7 +888,7 @@ class _About extends StatelessWidget {
       title: 'د اپ په اړه',
       icon: Icons.info_outline_rounded,
       children: [
-        Text('ټي وي سیستم $appVersion — افغان تلویزیونونه او راډیوګانې، د ژوندي او سم شوي متن سره.', style: t.bodyMedium),
+        Text('$appName $appVersion — افغان تلویزیونونه او راډیوګانې، د ژوندي او سم شوي متن سره.', style: t.bodyMedium),
         const SizedBox(height: 4),
         ListenableBuilder(
           listenable: app.catalog,
@@ -719,6 +912,18 @@ class _About extends StatelessWidget {
             },
             icon: const Icon(Icons.sync_rounded),
             label: const Text('د چینلونو لېست نوی کړئ'),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton.icon(
+            onPressed: () {
+              Navigator.of(context).popUntil((r) => r.isFirst);
+              app.settings.introSeen.value = false;
+            },
+            icon: const Icon(Icons.play_circle_outline_rounded),
+            label: const Text('د اپ معرفي بیا وګورئ'),
           ),
         ),
       ],

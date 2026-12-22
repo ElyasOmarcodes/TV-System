@@ -6,6 +6,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../captions/engines/model_router.dart';
 import '../captions/policy.dart';
+import '../rules/rule.dart';
+import '../rules/templates.dart';
 import 'channel.dart';
 
 /// Everything the user can set, saved on the device.
@@ -27,6 +29,30 @@ class Settings {
   final favourites = ValueNotifier<Set<String>>({});
   final customChannels = ValueNotifier<List<Channel>>([]);
   final volume = ValueNotifier<double>(100);
+
+  /// What to watch for (the rules page).
+  final rules = ValueNotifier<List<Rule>>([]);
+
+  /// The introduction was seen.
+  final introSeen = ValueNotifier<bool>(false);
+
+  /// The channel heard last, for "go on listening".
+  final lastChannel = ValueNotifier<String?>(null);
+
+  /// Captions start with every channel that is opened.
+  final autoCaptions = ValueNotifier<bool>(true);
+
+  /// Coming words are shown dimly before they are heard.
+  final showAhead = ValueNotifier<bool>(true);
+
+  /// Glass, blur and moving pictures. Off: flat surfaces, for old phones.
+  final effects = ValueNotifier<bool>(true);
+
+  /// A short buzz under the finger (phones).
+  final haptics = ValueNotifier<bool>(true);
+
+  /// A sound with every new warning.
+  final alertSound = ValueNotifier<bool>(true);
 
   static Future<Settings> load() async {
     final s = Settings(await SharedPreferences.getInstance()).._read();
@@ -56,6 +82,28 @@ class Settings {
       }
     } catch (_) {}
 
+    introSeen.value = _p.getBool('intro.seen') ?? false;
+    lastChannel.value = _p.getString('player.last');
+    autoCaptions.value = _p.getBool('captions.auto') ?? true;
+    showAhead.value = _p.getBool('captions.ahead') ?? true;
+    effects.value = _p.getBool('look.effects') ?? true;
+    haptics.value = _p.getBool('look.haptics') ?? true;
+    alertSound.value = _p.getBool('alerts.sound') ?? true;
+    try {
+      final raw = _p.getString('rules');
+      rules.value = raw == null
+          ? [for (final id in _firstRules) templateById[id]!.copyWith(enabled: id != 'phone-call')]
+          : [for (final j in (jsonDecode(raw) as List).cast<Map<String, dynamic>>()) Rule.fromJson(j)];
+    } catch (_) {}
+
+    effects.addListener(() => _p.setBool('look.effects', effects.value));
+    haptics.addListener(() => _p.setBool('look.haptics', haptics.value));
+    alertSound.addListener(() => _p.setBool('alerts.sound', alertSound.value));
+    introSeen.addListener(() => _p.setBool('intro.seen', introSeen.value));
+    lastChannel.addListener(() => lastChannel.value == null ? null : _p.setString('player.last', lastChannel.value!));
+    autoCaptions.addListener(() => _p.setBool('captions.auto', autoCaptions.value));
+    showAhead.addListener(() => _p.setBool('captions.ahead', showAhead.value));
+    rules.addListener(() => _p.setString('rules', jsonEncode([for (final r in rules.value) r.toJson()])));
     apiKey.addListener(() => _p.setString('gemini.key', apiKey.value.trim()));
     engineMode.addListener(() => _p.setString('engine.mode', engineMode.value.name));
     checkScope.addListener(() => _p.setString('engine.check', checkScope.value.name));
@@ -75,6 +123,19 @@ class Settings {
         check: checkScope.value,
         skipSongs: skipSongs.value,
       );
+
+  /// Rules a new user finds, to see how they work.
+  static const _firstRules = ['breaking', 'blast', 'phone-call'];
+
+  /// Adds [r], or replaces the rule with its id.
+  void saveRule(Rule r) {
+    final l = [...rules.value];
+    final i = l.indexWhere((x) => x.id == r.id);
+    i < 0 ? l.insert(0, r) : l[i] = r;
+    rules.value = l;
+  }
+
+  void removeRule(String id) => rules.value = [for (final r in rules.value) if (r.id != id) r];
 
   bool get hasKey => apiKey.value.trim().isNotEmpty;
 

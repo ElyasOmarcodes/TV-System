@@ -49,6 +49,10 @@ abstract interface class AudioRoute {
   /// does not play this very stream.
   double? get heard;
 
+  /// The broadcast itself (with its picture) between two stream times, and
+  /// its file extension.
+  Future<(Uint8List, String)?> clip(double from, double to);
+
   void close();
 }
 

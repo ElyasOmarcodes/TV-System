@@ -6,7 +6,7 @@ import '../captions/types.dart';
 import 'listenable.dart';
 import 'theme.dart';
 
-/// Channel logo, or its first letter on a pastel disc.
+/// Channel logo on a white tile, or its first letter on a colour.
 class ChannelAvatar extends StatelessWidget {
   const ChannelAvatar(this.channel, {super.key, this.size = 44});
 
@@ -16,11 +16,12 @@ class ChannelAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final r = BorderRadius.circular(size * 0.3);
     final letter = Container(
       width: size,
       height: size,
       alignment: Alignment.center,
-      decoration: BoxDecoration(color: pastelFor(channel.id, dark), shape: BoxShape.circle),
+      decoration: BoxDecoration(color: pastelFor(channel.id, dark), borderRadius: r),
       child: Text(
         channel.name.characters.first,
         style: TextStyle(
@@ -32,35 +33,26 @@ class ChannelAvatar extends StatelessWidget {
       ),
     );
     final logo = channel.logo;
-    if (logo == null) return letter;
+    if (logo == null || logo.isEmpty) return letter;
+    // Decoded at the size shown: a 900 px logo would cost 3 MB.
     final px = (size * MediaQuery.devicePixelRatioOf(context)).round();
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        shape: BoxShape.circle,
-        border: Border.all(color: Palette.of(context).border),
-      ),
-      padding: EdgeInsets.all(size * 0.1),
-      child: ClipOval(
-        child: Image.network(
-          logo,
-          // Decode at display size: a 2000 px logo would cost ~16 MB.
-          cacheWidth: px,
-          fit: BoxFit.contain,
-          gaplessPlayback: true,
-          filterQuality: FilterQuality.medium,
-          errorBuilder: (_, _, _) => letter,
-        ),
-      ),
+    Widget fail(_, _, _) => letter;
+    final image = logo.startsWith('assets/')
+        ? Image.asset(logo,
+            width: size, height: size, cacheWidth: px, fit: BoxFit.cover, gaplessPlayback: true, filterQuality: FilterQuality.medium, errorBuilder: fail)
+        : Image.network(logo,
+            width: size, height: size, cacheWidth: px, fit: BoxFit.contain, gaplessPlayback: true, filterQuality: FilterQuality.medium, errorBuilder: fail);
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(borderRadius: r, border: Border.all(color: Palette.of(context).border)),
+      child: ClipRRect(borderRadius: r, child: ColoredBox(color: Colors.white, child: image)),
     );
   }
 }
 
 /// A rounded panel with a hairline border (no shadow: cheap to paint).
 class Panel extends StatelessWidget {
-  const Panel({super.key, required this.child, this.padding, this.color, this.radius = 20, this.clip = false});
+  const Panel({super.key, required this.child, this.padding, this.color, this.radius = 24, this.clip = false});
 
   final Widget child;
   final EdgeInsetsGeometry? padding;
@@ -77,7 +69,7 @@ class Panel extends StatelessWidget {
       clipBehavior: clip ? Clip.antiAlias : Clip.none,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(radius),
-        side: BorderSide(color: Palette.of(context).border),
+        side: BorderSide(color: Palette.of(context).border, width: Palette.of(context).dark ? 1 : 0.6),
       ),
       child: padding == null ? child : Padding(padding: padding!, child: child),
     );
@@ -161,7 +153,8 @@ class SceneIcon extends StatelessWidget {
     final (icon, tip) = switch (scene) {
       AudioScene.speech => (Icons.record_voice_over_rounded, 'خبرې'),
       AudioScene.music => (Icons.music_note_rounded, 'موسیقي'),
-      AudioScene.phone => (Icons.phone_in_talk_rounded, 'تلیفوني اړیکه'),
+      AudioScene.phone => (Icons.phone_in_talk_rounded, 'ټلیفوني اړیکه'),
+      AudioScene.bed => (Icons.queue_music_rounded, 'خبرې د موسیقۍ سره'),
       AudioScene.silence => (Icons.volume_mute_rounded, 'چوپتیا'),
       AudioScene.unknown => (Icons.graphic_eq_rounded, 'اورېدل کېږي'),
     };
@@ -171,6 +164,67 @@ class SceneIcon extends StatelessWidget {
         duration: Motion.medium,
         child: Icon(icon, key: ValueKey(scene), size: size, color: Theme.of(context).colorScheme.onSurfaceVariant),
       ),
+    );
+  }
+}
+
+/// The same, with its name.
+class SceneChip extends StatelessWidget {
+  const SceneChip(this.scene, {super.key});
+
+  final AudioScene scene;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final (icon, text, color) = switch (scene) {
+      AudioScene.speech => (Icons.record_voice_over_rounded, 'خبرې', Theme.of(context).colorScheme.primary),
+      AudioScene.music => (Icons.music_note_rounded, 'موسیقي', AppColors.checking),
+      AudioScene.bed => (Icons.queue_music_rounded, 'خبرې + موسیقي', AppColors.checking),
+      AudioScene.phone => (Icons.phone_in_talk_rounded, 'ټلیفوني اړیکه', AppColors.warn),
+      AudioScene.silence => (Icons.volume_mute_rounded, 'چوپتیا', muted),
+      AudioScene.unknown => (Icons.graphic_eq_rounded, 'اورم', muted),
+    };
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(icon, size: 15, color: color),
+      const SizedBox(width: 4),
+      Text(text, style: TextStyle(fontSize: 11.5, height: 1.4, fontWeight: FontWeight.w700, color: color)),
+    ]);
+  }
+}
+
+/// Text with some of its words marked.
+class MarkedText extends StatelessWidget {
+  const MarkedText(this.text, this.words, {super.key, this.style, this.maxLines});
+
+  final String text;
+  final List<String> words;
+  final TextStyle? style;
+  final int? maxLines;
+
+  @override
+  Widget build(BuildContext context) {
+    final spans = <TextSpan>[];
+    final parts = [for (final w in words) if (w.trim().isNotEmpty) RegExp.escape(w.trim())]
+      ..sort((a, b) => b.length.compareTo(a.length));
+    var at = 0;
+    if (parts.isNotEmpty) {
+      final mark = TextStyle(
+        backgroundColor: AppColors.saffron.withValues(alpha: Palette.of(context).dark ? 0.32 : 0.36),
+        fontWeight: FontWeight.w800,
+      );
+      for (final m in RegExp(parts.join('|')).allMatches(text)) {
+        if (m.start > at) spans.add(TextSpan(text: text.substring(at, m.start)));
+        spans.add(TextSpan(text: m[0], style: mark));
+        at = m.end;
+      }
+    }
+    if (at < text.length) spans.add(TextSpan(text: text.substring(at)));
+    return Text.rich(
+      TextSpan(children: spans),
+      style: style ?? Theme.of(context).textTheme.bodyMedium,
+      maxLines: maxLines,
+      overflow: maxLines == null ? null : TextOverflow.ellipsis,
     );
   }
 }

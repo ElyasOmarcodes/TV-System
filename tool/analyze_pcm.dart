@@ -25,6 +25,7 @@ void main(List<String> args) {
           AudioScene.speech => 'S',
           AudioScene.music => 'M',
           AudioScene.phone => 'P',
+      AudioScene.bed => 'B',
           AudioScene.silence => '.',
           AudioScene.unknown => '?',
         });

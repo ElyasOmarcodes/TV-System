@@ -21,7 +21,7 @@ class IoRelay implements StreamRelay {
   bool get supported => true;
 
   /// How much of each stream stays in memory.
-  static const keepSeconds = 90.0;
+  static const keepSeconds = 150.0;
   static const keepBytes = 40 * 1024 * 1024;
 
   late final HttpClient http = HttpClient()

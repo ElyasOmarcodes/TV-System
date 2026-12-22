@@ -121,7 +121,7 @@ class GeminiChunkEngine implements CaptionEngine {
     if (_stopped || _failed) return;
     final seg = _segmenter.add(block);
     if (seg == null) return;
-    if (!config.transcribeMusic && seg.musicShare > 0.6 && seg.speechScore < 0.15) return;
+    if (!config.transcribeMusic && (seg.speechScore < 0.1 || seg.musicShare > 0.6 && seg.speechScore < 0.35)) return;
     if (seg.voicedShare < 0.25) return;
     _queue.add(_Clip(_seq++, seg));
     _pump();

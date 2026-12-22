@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 // Measures how captions keep step with the sound, on live channels:
 //
 //   GEMINI_API_KEY=… dart run tool/sync_probe.dart [--seconds 60] id [id ...]
@@ -47,6 +48,9 @@ class Mpv {
 }
 
 class Route implements AudioRoute {
+  @override
+  Future<(Uint8List, String)?> clip(double from, double to) async => null;
+
   Route(this.link, this.mpv);
   final RelayLink link;
   final Mpv mpv;

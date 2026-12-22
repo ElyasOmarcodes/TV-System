@@ -245,6 +245,9 @@ void main() {
 
 class FakeRoute implements AudioRoute {
   @override
+  Future<(Uint8List, String)?> clip(double from, double to) async => null;
+
+  @override
   String get url => 'http://127.0.0.1/x';
   @override
   double? origin;

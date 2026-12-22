@@ -1,63 +1,108 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/channel.dart';
 import '../app/scope.dart';
+import 'alerts_page.dart';
+import 'brand.dart';
 import 'channels_page.dart';
+import 'glass.dart';
+import 'intro.dart';
 import 'listenable.dart';
-import 'monitor_page.dart';
+import 'live_page.dart';
+import 'rules_page.dart';
 import 'settings_page.dart';
 import 'theme.dart';
 
-class _Dest {
-  const _Dest(this.label, this.icon, this.selected);
-
-  final String label;
-  final IconData icon;
-  final IconData selected;
-}
-
-const _dests = [
-  _Dest('چینلونه', Icons.live_tv_outlined, Icons.live_tv_rounded),
-  _Dest('ژوندی متن', Icons.subtitles_outlined, Icons.subtitles_rounded),
-  _Dest('تنظیمات', Icons.tune_outlined, Icons.tune_rounded),
+final _items = <BarItem>[
+  const BarItem('چینلونه', Icons.podcasts_outlined, Icons.podcasts_rounded),
+  BarItem('لایو', Icons.subtitles_outlined, Icons.subtitles_rounded, badge: (i) => _LiveBadge(child: i)),
+  BarItem('خبرداري', Icons.notifications_none_rounded, Icons.notifications_rounded, badge: (i) => _AlertBadge(child: i)),
+  const BarItem('اصول', Icons.rule_outlined, Icons.rule_rounded),
+  const BarItem('تنظیمات', Icons.tune_outlined, Icons.tune_rounded),
 ];
 
-/// Three places: channels (watch and read), live text of several
-/// channels, settings. A dark rail on desktop, a bottom bar on phones.
+/// Five places: channels, live text of several channels, warnings, rules,
+/// settings. A side bar on desktop, a floating glass bar on phones.
 class AppShell extends StatelessWidget {
   const AppShell({super.key});
 
-  static const _pages = [ChannelsPage(), MonitorPage(), SettingsPage()];
+  static const _pages = [ChannelsPage(), LivePage(), AlertsPage(), RulesPage(), SettingsPage()];
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
+    return ValueListenableBuilder<bool>(
+      valueListenable: app.settings.introSeen,
+      builder: (context, seen, _) => AnimatedSwitcher(
+        duration: const Duration(milliseconds: 500),
+        child: !seen ? const Intro() : _shell(context, app),
+      ),
+    );
+  }
+
+  Widget _shell(BuildContext context, AppServices app) {
     return ValueListenableBuilder<int>(
       valueListenable: app.tab,
       builder: (context, tab, _) {
         final body = _Pages(index: tab, children: _pages);
-        final wide = MediaQuery.sizeOf(context).width >= 760;
-        if (wide) {
+        void openAlerts() {
+          Navigator.of(context).popUntil((r) => r.isFirst);
+          app.tab.value = Tabs.alerts;
+        }
+
+        final size = MediaQuery.sizeOf(context);
+        if (size.width >= 760) {
           return Scaffold(
-            body: Row(children: [
-              _Rail(selected: tab, onSelect: (i) => app.tab.value = i),
-              Expanded(child: SafeArea(child: body)),
-            ]),
+            body: AlertBanner(
+              onOpen: openAlerts,
+              child: Row(children: [
+                _Side(selected: tab, onSelect: (i) => app.tab.value = i, open: size.width >= 1240),
+                Expanded(child: SafeArea(child: body)),
+              ]),
+            ),
           );
         }
+        final media = MediaQuery.of(context);
+        final gap = media.padding.bottom > 0 ? media.padding.bottom : 12.0;
         return Scaffold(
-          body: SafeArea(bottom: false, child: body),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: tab,
-            onDestinationSelected: (i) => app.tab.value = i,
-            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-            destinations: [
-              for (var i = 0; i < _dests.length; i++)
-                NavigationDestination(
-                  icon: i == 1 ? _LiveBadge(child: Icon(_dests[i].icon)) : Icon(_dests[i].icon),
-                  selectedIcon: i == 1 ? _LiveBadge(child: Icon(_dests[i].selected)) : Icon(_dests[i].selected),
-                  label: _dests[i].label,
-                ),
-            ],
+          resizeToAvoidBottomInset: false,
+          body: AlertBanner(
+            onOpen: openAlerts,
+            child: ValueListenableBuilder<Channel?>(
+              valueListenable: app.player.current,
+              builder: (context, playing, _) {
+                // The first page shows what is on in its own card.
+                final mini = playing != null && tab != Tabs.home;
+                final typing = media.viewInsets.bottom > 80;
+                final under = gap + GlassBar.height + 10 + (mini ? MiniPlayer.height + 8 : 0);
+                return Stack(children: [
+                  Positioned.fill(
+                    child: MediaQuery(
+                      // Pages end above the bar, but scroll under it.
+                      data: media.copyWith(
+                          padding: media.padding.copyWith(bottom: typing ? media.viewInsets.bottom + 12 : under)),
+                      child: SafeArea(bottom: false, child: body),
+                    ),
+                  ),
+                  AnimatedPositioned(
+                    duration: Motion.medium,
+                    curve: Motion.enter,
+                    left: 14,
+                    right: 14,
+                    bottom: typing ? -160 : gap,
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 460),
+                        child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          if (mini) const MiniPlayer(),
+                          GlassBar(items: _items, selected: tab, onSelect: (i) => app.tab.value = i),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ]);
+              },
+            ),
           ),
         );
       },
@@ -65,24 +110,37 @@ class AppShell extends StatelessWidget {
   }
 }
 
-/// Keeps every page alive (the player and captions keep running) but
-/// paints only the visible one, which fades and rises in when chosen.
-class _Pages extends StatelessWidget {
+/// Keeps every opened page alive (captions keep running) but paints only
+/// the visible one, which fades in when chosen. A page is built the first
+/// time it is opened, so the app starts with one page's work.
+class _Pages extends StatefulWidget {
   const _Pages({required this.index, required this.children});
 
   final int index;
   final List<Widget> children;
 
   @override
+  State<_Pages> createState() => _PagesState();
+}
+
+class _PagesState extends State<_Pages> {
+  late final _opened = {widget.index};
+
+  @override
   Widget build(BuildContext context) {
+    _opened.add(widget.index);
     return Stack(fit: StackFit.expand, children: [
-      for (var i = 0; i < children.length; i++) _PageSlot(active: i == index, child: children[i]),
+      for (var i = 0; i < widget.children.length; i++)
+        if (_opened.contains(i))
+          _PageSlot(key: ValueKey(i), active: i == widget.index, child: widget.children[i])
+        else
+          SizedBox.shrink(key: ValueKey(i)),
     ]);
   }
 }
 
 class _PageSlot extends StatefulWidget {
-  const _PageSlot({required this.active, required this.child});
+  const _PageSlot({super.key, required this.active, required this.child});
 
   final bool active;
   final Widget child;
@@ -92,21 +150,20 @@ class _PageSlot extends StatefulWidget {
 }
 
 class _PageSlotState extends State<_PageSlot> with SingleTickerProviderStateMixin {
-  late final _c = AnimationController(vsync: this, duration: Motion.medium, value: widget.active ? 1 : 0);
+  late final _c = AnimationController(vsync: this, duration: Motion.medium, value: 1);
   late final _fade = CurvedAnimation(parent: _c, curve: Motion.enter);
   late final _rise = Tween(begin: const Offset(0, 0.012), end: Offset.zero).animate(_fade);
 
   @override
   void didUpdateWidget(_PageSlot old) {
     super.didUpdateWidget(old);
-    if (widget.active && !old.active) _c.forward(from: 0);
-    if (!widget.active) _c.value = 0;
+    if (widget.active && !old.active) _c.forward(from: 0.2);
   }
 
   @override
   void dispose() {
-    _c.dispose();
     _fade.dispose();
+    _c.dispose();
     super.dispose();
   }
 
@@ -125,165 +182,106 @@ class _PageSlotState extends State<_PageSlot> with SingleTickerProviderStateMixi
   }
 }
 
-/// The desktop rail: the brand, three places with a sliding marker, and
-/// a quick light/dark switch.
-class _Rail extends StatelessWidget {
-  const _Rail({required this.selected, required this.onSelect});
+/// The desktop side bar: the brand, five places with a sliding marker, and
+/// the light or dark look. Icons alone on narrower windows.
+class _Side extends StatelessWidget {
+  const _Side({required this.selected, required this.onSelect, required this.open});
 
   final int selected;
   final ValueChanged<int> onSelect;
+  final bool open;
 
-  static const _itemHeight = 72.0;
+  static const _h = 52.0;
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    return Container(
-      width: 92,
-      color: AppColors.rail,
-      child: SafeArea(
-        child: Column(children: [
-          const SizedBox(height: 16),
-          const _Brand(),
-          const SizedBox(height: 22),
+    final t = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    return SafeArea(
+      child: AnimatedContainer(
+        duration: Motion.medium,
+        curve: Motion.enter,
+        width: open ? 208 : 84,
+        padding: const EdgeInsets.fromLTRB(12, 16, 12, 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SizedBox(
-            width: 92,
-            height: _itemHeight * _dests.length,
-            child: Stack(children: [
-              AnimatedPositioned(
-                duration: Motion.medium,
-                curve: Motion.enter,
-                top: selected * _itemHeight + 6,
-                left: 12,
-                right: 12,
-                height: _itemHeight - 12,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.09),
-                    borderRadius: BorderRadius.circular(16),
-                  ),
+            height: 48,
+            child: Row(mainAxisAlignment: open ? MainAxisAlignment.start : MainAxisAlignment.center, children: [
+              const AppLogo(size: 44),
+              if (open) ...[
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(appName, maxLines: 1, style: t.titleLarge?.copyWith(fontWeight: FontWeight.w900, height: 1.2)),
                 ),
-              ),
-              Column(children: [
-                for (var i = 0; i < _dests.length; i++)
-                  _RailItem(
-                    dest: _dests[i],
-                    selected: i == selected,
-                    height: _itemHeight,
-                    badge: i == 1,
-                    onTap: () => onSelect(i),
-                  ),
-              ]),
+              ],
             ]),
           ),
+          const SizedBox(height: 22),
+          Stack(children: [
+            AnimatedPositioned(
+              duration: Motion.medium,
+              curve: Motion.enter,
+              top: selected * _h + 3,
+              left: 0,
+              right: 0,
+              height: _h - 6,
+              child: DecoratedBox(decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(17))),
+            ),
+            Column(children: [
+              for (var i = 0; i < _items.length; i++)
+                Pressable(
+                  scale: 0.96,
+                  label: open ? null : _items[i].label,
+                  selected: i == selected,
+                  onTap: () => onSelect(i),
+                  child: SizedBox(
+                    height: _h,
+                    child: Row(mainAxisAlignment: open ? MainAxisAlignment.start : MainAxisAlignment.center, children: [
+                      if (open) const SizedBox(width: 16),
+                      () {
+                        final icon = Icon(i == selected ? _items[i].selectedIcon : _items[i].icon,
+                            size: 23, color: i == selected ? scheme.onPrimary : scheme.onSurfaceVariant);
+                        return _items[i].badge?.call(icon) ?? icon;
+                      }(),
+                      if (open) ...[
+                        const SizedBox(width: 13),
+                        Expanded(
+                          child: Text(
+                            _items[i].label,
+                            maxLines: 1,
+                            style: TextStyle(
+                                fontSize: 14.5,
+                                height: 1.3,
+                                fontWeight: i == selected ? FontWeight.w800 : FontWeight.w600,
+                                color: i == selected ? scheme.onPrimary : scheme.onSurface),
+                          ),
+                        ),
+                      ],
+                    ]),
+                  ),
+                ),
+            ]),
+          ]),
           const Spacer(),
           ValueListenableBuilder<ThemeMode>(
             valueListenable: app.settings.themeMode,
             builder: (context, mode, _) {
-              final dark = mode == ThemeMode.dark ||
-                  (mode == ThemeMode.system && MediaQuery.platformBrightnessOf(context) == Brightness.dark);
+              final dark = Theme.of(context).brightness == Brightness.dark;
               return IconButton(
                 tooltip: dark ? 'روښانه بڼه' : 'تیاره بڼه',
                 onPressed: () => app.settings.themeMode.value = dark ? ThemeMode.light : ThemeMode.dark,
-                icon: AnimatedSwitcher(
-                  duration: Motion.medium,
-                  transitionBuilder: (c, a) => RotationTransition(turns: Tween(begin: 0.75, end: 1.0).animate(a), child: FadeTransition(opacity: a, child: c)),
-                  child: Icon(dark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
-                      key: ValueKey(dark), color: AppColors.railInk),
-                ),
+                icon: Icon(dark ? Icons.light_mode_rounded : Icons.dark_mode_rounded),
               );
             },
           ),
-          const SizedBox(height: 14),
         ]),
       ),
     );
   }
 }
 
-class _Brand extends StatelessWidget {
-  const _Brand();
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: 'ټي وي سیستم',
-      child: Container(
-        width: 46,
-        height: 46,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(15),
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFFD6297F), Color(0xFF8A0C58)],
-          ),
-        ),
-        child: const Icon(Icons.closed_caption_rounded, color: Colors.white, size: 26),
-      ),
-    );
-  }
-}
-
-class _RailItem extends StatefulWidget {
-  const _RailItem({required this.dest, required this.selected, required this.height, required this.onTap, this.badge = false});
-
-  final _Dest dest;
-  final bool selected;
-  final double height;
-  final VoidCallback onTap;
-  final bool badge;
-
-  @override
-  State<_RailItem> createState() => _RailItemState();
-}
-
-class _RailItemState extends State<_RailItem> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final on = widget.selected;
-    final color = on ? Colors.white : (_hover ? const Color(0xFFE4E6EE) : AppColors.railInk);
-    Widget icon = Icon(on ? widget.dest.selected : widget.dest.icon, color: color, size: 24);
-    if (widget.badge) icon = _LiveBadge(child: icon);
-    return Semantics(
-      selected: on,
-      button: true,
-      label: widget.dest.label,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: SizedBox(
-            width: 92,
-            height: widget.height,
-            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-              AnimatedScale(scale: on ? 1.08 : 1, duration: Motion.medium, curve: Motion.enter, child: icon),
-              const SizedBox(height: 5),
-              AnimatedDefaultTextStyle(
-                duration: Motion.fast,
-                style: TextStyle(
-                  fontFamily: 'Vazirmatn',
-                  fontSize: 11.5,
-                  height: 1.2,
-                  fontWeight: on ? FontWeight.w800 : FontWeight.w500,
-                  color: color,
-                ),
-                child: Text(widget.dest.label),
-              ),
-            ]),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// How many channels are being captioned.
+/// How many channels are being written.
 class _LiveBadge extends StatelessWidget {
   const _LiveBadge({required this.child});
 
@@ -294,15 +292,31 @@ class _LiveBadge extends StatelessWidget {
     final hub = AppScope.of(context).hub;
     return ListenableBuilder(
       listenable: ObservableListenable(hub),
-      builder: (context, _) {
-        final n = hub.sessions.length;
-        return Badge(
-          isLabelVisible: n > 0,
-          backgroundColor: AppColors.live,
-          label: Text('$n', style: const TextStyle(fontFamily: 'Manrope', fontWeight: FontWeight.w800)),
-          child: child,
-        );
-      },
+      builder: (context, _) => _count(context, hub.sessions.length, AppColors.turquoise, child),
     );
   }
 }
+
+/// How many warnings were not seen yet.
+class _AlertBadge extends StatelessWidget {
+  const _AlertBadge({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final alerts = AppScope.of(context).alerts;
+    return ListenableBuilder(
+      listenable: ObservableListenable(alerts),
+      builder: (context, _) => _count(context, alerts.unseen, AppColors.live, child),
+    );
+  }
+}
+
+Widget _count(BuildContext context, int n, Color color, Widget child) => Badge(
+      isLabelVisible: n > 0,
+      backgroundColor: color,
+      textColor: Colors.white,
+      label: Text(n > 99 ? '99+' : '$n', style: const TextStyle(fontFamily: 'Manrope', fontWeight: FontWeight.w800, fontSize: 10.5)),
+      child: child,
+    );

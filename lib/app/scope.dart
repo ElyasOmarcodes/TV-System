@@ -1,8 +1,15 @@
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../captions/capture/capture.dart';
 import '../captions/hub.dart';
+import '../captions/policy.dart';
 import '../media/relay.dart';
+import '../rules/alert.dart';
+import '../rules/alert_store.dart';
+import '../rules/judge.dart';
+import '../rules/rule_watch.dart';
 import 'catalog.dart';
 import 'channel.dart';
 import 'player.dart';
@@ -16,8 +23,17 @@ class AppServices {
     required this.player,
     required this.hub,
     this.transcriptDir,
-  }) {
+    String? alertDir,
+  }) : alerts = AlertStore(dir: alertDir) {
     hub.router = _route;
+    watch = RuleWatch(
+      hub: hub,
+      rules: () => settings.rules.value,
+      store: alerts,
+      judge: Judge(router: () => routerFor(settings.engine)),
+      onAlert: (a) => newAlert.value = a,
+    );
+    player.current.addListener(() => settings.lastChannel.value = player.current.value?.id ?? settings.lastChannel.value);
     // Keep the heard caption session in step with the player.
     player.status.addListener(_syncCaptions);
     player.current.addListener(_syncCaptions);
@@ -31,8 +47,15 @@ class AppServices {
   final CaptionHub hub;
   final String? transcriptDir;
 
-  /// Bumped to switch the shell's tab (0 channels, 1 live text, 2 settings).
-  final tab = ValueNotifier<int>(0);
+  /// Warnings the user's rules made, and what makes them.
+  final AlertStore alerts;
+  late final RuleWatch watch;
+
+  /// The newest warning that asks for attention.
+  final newAlert = ValueNotifier<Alert?>(null);
+
+  /// The place shown now, one of [Tabs].
+  final tab = ValueNotifier<int>(Tabs.home);
 
   /// Desktop: the channel list folded away, the player and text larger.
   final theatre = ValueNotifier<bool>(false);
@@ -55,10 +78,36 @@ class AppServices {
     }
   }
 
+  /// The session [open] started by itself: it follows the channel that is
+  /// heard. One the user started (or watches in the live page) stays.
+  String? _follows;
+
+  /// Plays [c]; its live text starts with it, unless switched off.
+  void open(Channel c) {
+    final same = player.current.value?.id == c.id;
+    final old = _follows;
+    if (old != null && old != c.id) {
+      _follows = null;
+      hub.stop(old);
+    }
+    if (!same) player.play(c);
+    if (settings.autoCaptions.value && settings.hasKey && !hub.isOn(c.id) && toggleCaptions(c) == null) {
+      _follows = c.id;
+    }
+  }
+
+  /// The user wants this text to stay when another channel is opened.
+  void pin(String id) {
+    if (_follows == id) _follows = null;
+  }
+
+  bool isPinned(String id) => hub.isOn(id) && _follows != id;
+
   /// Starts or stops live captions for [c]. Returns an error text (Pashto)
   /// when they cannot start.
   String? toggleCaptions(Channel c) {
     if (hub.isOn(c.id)) {
+      if (_follows == c.id) _follows = null;
       hub.stop(c.id);
       return null;
     }
@@ -77,6 +126,11 @@ class AppServices {
   }
 }
 
+/// The places of the app.
+abstract final class Tabs {
+  static const home = 0, live = 1, alerts = 2, rules = 3, settings = 4;
+}
+
 class RelayRoute implements AudioRoute {
   RelayRoute(this.link, this.player);
 
@@ -89,6 +143,12 @@ class RelayRoute implements AudioRoute {
   double? get origin => link.origin;
   @override
   double? get heard => player.heardOn(link.source);
+  @override
+  Future<(Uint8List, String)?> clip(double from, double to) async {
+    final c = await link.source.clip(from, to);
+    return c == null ? null : (c.bytes, c.extension);
+  }
+
   @override
   void close() => link.close();
 }
