@@ -9,6 +9,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'data/channels.dart';
+import 'data/frequencies.dart';
 import 'models.dart';
 import 'platform/files.dart' as files;
 
@@ -50,6 +51,283 @@ class AppState extends ChangeNotifier {
       if (c.id == id) return c;
     }
     return null;
+  }
+
+  // ---- frequencies (tuner) ----
+  /// Frequencies the user registered.
+  final List<Frequency> customFrequencies = [];
+
+  /// User's own link for a built-in frequency: frequency id -> channel id.
+  final Map<String, String> frequencyLinks = {};
+
+  /// Last FM frequency the tuner showed.
+  double tunerMhz = 105.2;
+
+  List<Frequency> get fmFrequencies => [
+        for (final f in fmDirectory)
+          if (frequencyLinks[f.id] case final id?) f.copyWith(channelId: id)
+          else f,
+        ...customFrequencies.where((f) => f.isFm),
+      ];
+
+  List<Frequency> get satFrequencies => [
+        for (final f in satDirectory)
+          if (frequencyLinks[f.id] case final id?) f.copyWith(channelId: id)
+          else f,
+        ...customFrequencies.where((f) => !f.isFm),
+      ];
+
+  /// FM stations on [mhz] (±0.05), in one province or all of them.
+  List<Frequency> fmAt(double mhz, {String? province}) => [
+        for (final f in fmFrequencies)
+          if ((f.mhz - mhz).abs() < 0.05 &&
+              (province == null || f.place == province))
+            f,
+      ];
+
+  /// The FM frequency after (or before) [mhz] that has a station.
+  double? seekFm(double mhz, {required bool up, String? province}) {
+    final values = {
+      for (final f in fmFrequencies)
+        if (province == null || f.place == province) f.mhz,
+    }.toList()
+      ..sort();
+    if (up) {
+      for (final v in values) {
+        if (v > mhz + 0.05) return v;
+      }
+      return values.isEmpty ? null : values.first;
+    }
+    for (final v in values.reversed) {
+      if (v < mhz - 0.05) return v;
+    }
+    return values.isEmpty ? null : values.last;
+  }
+
+  /// Satellite entries matching a typed transponder (±2 MHz).
+  List<Frequency> satMatching(SatQuery q, {String? satellite}) => [
+        for (final f in satFrequencies)
+          if ((f.mhz - q.mhz).abs() <= 2 &&
+              (q.pol == null || f.pol == q.pol) &&
+              (satellite == null || f.place == satellite))
+            f,
+      ];
+
+  /// The channel that plays [f]: its link, else a catalogue station with
+  /// the same name (same kind of medium).
+  Channel? channelOf(Frequency f) {
+    final id = f.channelId;
+    if (id != null) return byId(id);
+    for (final c in all) {
+      if (f.isFm && c.isTv) continue;
+      if (sameStation(f.name, c.name) ||
+          sameStation(f.name, c.latinName) ||
+          (f.latin.isNotEmpty &&
+              (sameStation(f.latin, c.latinName) ||
+                  sameStation(f.latin, c.name)))) {
+        return c;
+      }
+    }
+    return null;
+  }
+
+  /// Frequencies linked to [c], for showing "105.2 FM · Kabul" in the UI.
+  List<Frequency> frequenciesOf(Channel c) => [
+        for (final f in [...fmFrequencies, ...satFrequencies])
+          if (f.channelId == c.id) f,
+      ];
+
+  /// Moves the tuner; [save] is false while the dial is being dragged.
+  void setTuner(double mhz, {bool save = true}) {
+    tunerMhz = mhz;
+    if (save) _save();
+    notifyListeners();
+  }
+
+  /// Links [f] to [c] (a built-in frequency keeps the user's link).
+  void linkFrequency(Frequency f, Channel c) {
+    if (f.custom) {
+      final i = customFrequencies.indexWhere((x) => x.id == f.id);
+      if (i >= 0) customFrequencies[i] = f.copyWith(channelId: c.id);
+    } else {
+      frequencyLinks[f.id] = c.id;
+    }
+    _save();
+    notifyListeners();
+  }
+
+  void removeFrequency(Frequency f) {
+    customFrequencies.removeWhere((x) => x.id == f.id);
+    frequencyLinks.remove(f.id);
+    _save();
+    notifyListeners();
+  }
+
+  static const _radioBrowser = [
+    'de1.api.radio-browser.info',
+    'fi1.api.radio-browser.info',
+    'nl1.api.radio-browser.info',
+    'at1.api.radio-browser.info',
+  ];
+
+  /// Searches radio-browser.info (a free, open directory of 50,000+
+  /// internet radio streams) for a station by name. Afghan results first,
+  /// then working ones, then the most listened.
+  Future<List<Channel>> searchOnline(String name, {String? frequency}) async {
+    final first = await _searchRadioBrowser(name, frequency);
+    if (first.isNotEmpty) return first;
+    // Nothing under the full name: try its most distinctive word
+    // ("Shamshad Radio" -> "shamshad").
+    final words = normalizeName(name).split(' ')
+      ..sort((a, b) => b.length - a.length);
+    if (words.isEmpty || words.first.length < 4 ||
+        words.first == name.trim().toLowerCase()) {
+      return first;
+    }
+    return _searchRadioBrowser(words.first, frequency);
+  }
+
+  Future<List<Channel>> _searchRadioBrowser(
+    String name,
+    String? frequency,
+  ) async {
+    for (final host in _radioBrowser) {
+      try {
+        final uri = Uri.https(host, '/json/stations/search', {
+          'name': name.trim(),
+          'limit': '25',
+          'hidebroken': 'true',
+          'order': 'clickcount',
+          'reverse': 'true',
+        });
+        final res = await http.get(uri).timeout(const Duration(seconds: 10));
+        if (res.statusCode != 200) continue;
+        final list = (jsonDecode(res.body) as List)
+            .cast<Map<String, dynamic>>()
+            .where((j) => ((j['url_resolved'] as String?) ?? '').isNotEmpty)
+            .toList()
+          ..sort((a, b) {
+            int score(Map<String, dynamic> j) =>
+                (j['countrycode'] == 'AF' ? 4 : 0) +
+                (j['lastcheckok'] == 1 ? 2 : 0) +
+                (sameStation(name, j['name'] as String) ? 1 : 0);
+            return score(b) - score(a);
+          });
+        final known = {for (final c in all) c.streamUrl};
+        return [
+          for (final j in list.take(12))
+            if (!known.contains(j['url_resolved']))
+              Channel(
+                id: newCustomId(),
+                kind: MediaKind.radio,
+                name: (j['name'] as String).trim(),
+                latinName: (j['name'] as String).trim(),
+                frequency: frequency,
+                region: j['countrycode'] == 'AF' ? Region.inside : Region.abroad,
+                category: Category.general,
+                languages: const [],
+                streamUrl: j['url_resolved'] as String,
+                logoUrl: ((j['favicon'] as String?) ?? '').startsWith('https')
+                    ? j['favicon'] as String
+                    : null,
+                verified: j['lastcheckok'] == 1,
+                colorIndex: customChannels.length % 6,
+                custom: true,
+              ),
+        ];
+      } catch (_) {
+        continue; // try the next mirror
+      }
+    }
+    return const [];
+  }
+
+  /// Registers a frequency and finds what plays it, in this order: the
+  /// stream address the user gave, a catalogue station of the same name,
+  /// the station already on that frequency in that place, and (radio)
+  /// an online search by name. Returns the channel to play, or null when
+  /// nothing was found (the frequency is still saved).
+  Future<(Frequency, Channel?)> registerFrequency({
+    required Band band,
+    required double mhz,
+    required String name,
+    required String place,
+    String latin = '',
+    String? pol,
+    int? symbolRate,
+    String? streamUrl,
+  }) async {
+    var f = Frequency(
+      id: 'user-${_newId()}',
+      band: band,
+      mhz: mhz,
+      name: name.trim(),
+      latin: latin.trim(),
+      place: place,
+      pol: pol,
+      symbolRate: symbolRate,
+      source: 'ستاسو ثبت',
+      custom: true,
+    );
+    Channel? c;
+    final url = streamUrl?.trim() ?? '';
+    if (url.startsWith('http')) {
+      c = Channel(
+        id: newCustomId(),
+        kind: band == Band.fm ? MediaKind.radio : MediaKind.tv,
+        name: f.name.isEmpty ? f.label : f.name,
+        latinName: f.latin.isEmpty ? f.name : f.latin,
+        frequency: band == Band.fm ? f.label : null,
+        region: Region.inside,
+        category: Category.general,
+        languages: const [],
+        streamUrl: url,
+        colorIndex: customChannels.length % 6,
+        custom: true,
+      );
+      customChannels.add(c);
+    }
+    c ??= f.name.isEmpty ? null : channelOf(f);
+    if (c == null) {
+      final same = band == Band.fm
+          ? fmAt(mhz, province: place)
+          : satMatching(SatQuery(mhz, pol, symbolRate), satellite: place);
+      for (final o in same) {
+        final oc = channelOf(o);
+        if (oc != null && (f.name.isEmpty || sameStation(o.name, f.name))) {
+          c = oc;
+          if (f.name.isEmpty) f = f.copyWith(name: o.name);
+          break;
+        }
+      }
+    }
+    if (c == null && band == Band.fm && f.name.isNotEmpty) {
+      final found = await searchOnline(
+        f.latin.isNotEmpty ? f.latin : f.name,
+        frequency: f.label,
+      );
+      // Link by itself only a clear match (the same station name); other
+      // results are left for the user to try and choose (Search online).
+      for (final r in found) {
+        if (sameStation(r.name, f.latin.isNotEmpty ? f.latin : f.name) ||
+            sameStation(r.name, f.name)) {
+          c = r;
+          customChannels.add(r);
+          break;
+        }
+      }
+    }
+    if (c != null) f = f.copyWith(channelId: c.id);
+    customFrequencies.add(f);
+    _save();
+    notifyListeners();
+    return (f, c);
+  }
+
+  /// Saves a channel found online and links it to [f].
+  void adoptForFrequency(Frequency f, Channel c) {
+    if (!customChannels.any((x) => x.id == c.id)) customChannels.add(c);
+    linkFrequency(f, c);
   }
 
   // ---- playback ----
@@ -124,6 +402,15 @@ class AppState extends ChangeNotifier {
         l.map((e) => Channel.fromJson(e as Map<String, dynamic>)),
       );
     });
+    _decode(p.getString('frequencies'), (List<dynamic> l) {
+      customFrequencies.addAll(
+        l.map((e) => Frequency.fromJson(e as Map<String, dynamic>)),
+      );
+    });
+    _decode(p.getString('frequencyLinks'), (Map<String, dynamic> m) {
+      m.forEach((k, v) => frequencyLinks[k] = v as String);
+    });
+    tunerMhz = p.getDouble('tuner') ?? tunerMhz;
     _decode(p.getString('recordings'), (List<dynamic> l) {
       for (final e in l) {
         final r = Recording.fromJson(e as Map<String, dynamic>);
@@ -159,6 +446,12 @@ class AppState extends ChangeNotifier {
       'custom',
       jsonEncode([for (final c in customChannels) c.toJson()]),
     );
+    p.setString(
+      'frequencies',
+      jsonEncode([for (final f in customFrequencies) f.toJson()]),
+    );
+    p.setString('frequencyLinks', jsonEncode(frequencyLinks));
+    p.setDouble('tuner', tunerMhz);
     p.setString(
       'recordings',
       jsonEncode([for (final r in recordings) r.toJson()]),

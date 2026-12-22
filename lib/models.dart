@@ -185,3 +185,237 @@ enum RecordingStatus { scheduled, recording, done, failed }
 
 /// Health of a direct stream after an in-app check.
 enum StreamHealth { unknown, checking, online, offline }
+
+// ---- broadcast frequencies (tuner) ----
+
+enum Band { fm, satellite }
+
+/// A province (FM) of Afghanistan.
+class Province {
+  const Province(this.id, this.name, this.latin);
+
+  final String id;
+  final String name;
+  final String latin;
+}
+
+/// A TV satellite position.
+class Satellite {
+  const Satellite(this.id, this.name, this.position);
+
+  final String id;
+  final String name;
+
+  /// Orbital position, e.g. "52.5°E".
+  final String position;
+}
+
+/// Where a station is found on air: an FM frequency in a province, or a
+/// satellite transponder. A phone or PC cannot receive these signals
+/// itself (no FM or DVB-S tuner), so the app links each frequency to the
+/// station's internet stream: tuning to 105.2 plays that station online.
+class Frequency {
+  const Frequency({
+    required this.id,
+    required this.band,
+    required this.mhz,
+    required this.name,
+    required this.place,
+    this.latin = '',
+    this.channelId,
+    this.pol,
+    this.symbolRate,
+    this.system,
+    this.source = '',
+    this.confirmed = true,
+    this.custom = false,
+  });
+
+  final String id;
+  final Band band;
+
+  /// FM: MHz (e.g. 105.2). Satellite: downlink frequency in MHz (10762).
+  final double mhz;
+
+  /// Station or channel name as broadcast.
+  final String name;
+
+  /// Latin spelling, used to find the stream online.
+  final String latin;
+
+  /// FM: province id. Satellite: satellite id.
+  final String place;
+
+  /// Linked channel in the catalogue (built-in or user-added).
+  final String? channelId;
+
+  /// Satellite polarisation: 'H' or 'V'.
+  final String? pol;
+
+  /// Satellite symbol rate (kS/s), e.g. 27500.
+  final int? symbolRate;
+
+  /// Satellite system: 'DVB-S' or 'DVB-S2'.
+  final String? system;
+
+  /// Where the entry comes from, with its year.
+  final String source;
+
+  /// False when sources disagree or the entry is old.
+  final bool confirmed;
+
+  /// Registered by the user.
+  final bool custom;
+
+  bool get isFm => band == Band.fm;
+
+  String get mhzText => isFm
+      ? mhz.toStringAsFixed(1)
+      : (mhz == mhz.roundToDouble()
+          ? mhz.toStringAsFixed(0)
+          : mhz.toStringAsFixed(1));
+
+  /// "105.2 FM" or "10762 H 30000".
+  String get label => isFm
+      ? '$mhzText FM'
+      : [mhzText, ?pol, if (symbolRate != null) '$symbolRate'].join(' ');
+
+  bool sameTuning(Frequency o) =>
+      band == o.band &&
+      place == o.place &&
+      (mhz - o.mhz).abs() < 0.05 &&
+      (isFm || pol == o.pol);
+
+  Frequency copyWith({String? channelId, String? name}) => Frequency(
+        id: id,
+        band: band,
+        mhz: mhz,
+        name: name ?? this.name,
+        latin: latin,
+        place: place,
+        channelId: channelId ?? this.channelId,
+        pol: pol,
+        symbolRate: symbolRate,
+        system: system,
+        source: source,
+        confirmed: confirmed,
+        custom: custom,
+      );
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'band': band.name,
+        'mhz': mhz,
+        'name': name,
+        'latin': latin,
+        'place': place,
+        'channelId': channelId,
+        'pol': pol,
+        'symbolRate': symbolRate,
+        'system': system,
+        'source': source,
+      };
+
+  static Frequency fromJson(Map<String, dynamic> j) => Frequency(
+        id: j['id'] as String,
+        band: Band.values.byName(j['band'] as String),
+        mhz: (j['mhz'] as num).toDouble(),
+        name: j['name'] as String,
+        latin: (j['latin'] as String?) ?? '',
+        place: j['place'] as String,
+        channelId: j['channelId'] as String?,
+        pol: j['pol'] as String?,
+        symbolRate: j['symbolRate'] as int?,
+        system: j['system'] as String?,
+        source: (j['source'] as String?) ?? '',
+        custom: true,
+      );
+}
+
+/// Western digits for Pashto/Dari (۰-۹) and Arabic (٠-٩) ones, and '.'
+/// for the Arabic decimal sign and comma.
+String westernDigits(String s) {
+  final b = StringBuffer();
+  for (final r in s.runes) {
+    if (r >= 0x06F0 && r <= 0x06F9) {
+      b.writeCharCode(0x30 + r - 0x06F0);
+    } else if (r >= 0x0660 && r <= 0x0669) {
+      b.writeCharCode(0x30 + r - 0x0660);
+    } else if (r == 0x066B || r == 0x060C || r == 0x2C) {
+      b.write('.');
+    } else {
+      b.writeCharCode(r);
+    }
+  }
+  return b.toString();
+}
+
+/// Reads an FM frequency from free text: "105.2", "105,2 FM", "۱۰۵٫۲",
+/// "FM105.2", "1052" (as 105.2). Null when it is not in 87.5–108.0 MHz.
+double? parseFm(String text) {
+  final m = RegExp(r'(\d{2,4})(?:\.(\d))?').firstMatch(westernDigits(text));
+  if (m == null) return null;
+  var v = double.parse(m.group(2) == null
+      ? m.group(1)!
+      : '${m.group(1)}.${m.group(2)}');
+  if (m.group(2) == null && v >= 875 && v <= 1080) v /= 10;
+  if (v < 87.5 || v > 108.0) return null;
+  return (v * 10).round() / 10;
+}
+
+/// A satellite transponder typed by the user: "10762 H", "11220V 27500".
+class SatQuery {
+  const SatQuery(this.mhz, this.pol, this.symbolRate);
+
+  final double mhz;
+  final String? pol;
+  final int? symbolRate;
+}
+
+SatQuery? parseSat(String text) {
+  final t = westernDigits(text).toUpperCase();
+  final m = RegExp(r'(\d{4,5}(?:\.\d+)?)\s*([HVLR])?(?:\D+(\d{3,5}))?')
+      .firstMatch(t);
+  if (m == null) return null;
+  final mhz = double.parse(m.group(1)!);
+  if (mhz < 3000 || mhz > 13000) return null;
+  return SatQuery(
+    mhz,
+    m.group(2),
+    m.group(3) == null ? null : int.parse(m.group(3)!),
+  );
+}
+
+/// Station name reduced for comparison: lower case, one spelling for
+/// Arabic/Persian/Pashto letter variants, and no generic words such as
+/// "radio", "FM", "TV" or frequencies.
+String normalizeName(String s) {
+  var t = westernDigits(s).toLowerCase();
+  const letters = {
+    'ي': 'ی', 'ى': 'ی', 'ې': 'ی', 'ۍ': 'ی', 'ئ': 'ی', 'ك': 'ک', 'ګ': 'گ',
+    'ة': 'ه', 'ۀ': 'ه', 'أ': 'ا', 'إ': 'ا', 'آ': 'ا', 'ډ': 'د', 'ټ': 'ت',
+    'ړ': 'ر', 'ښ': 'ش', 'ځ': 'ز', 'ږ': 'ژ', 'څ': 'چ', 'ڼ': 'ن',
+    '\u200c': ' ',
+  };
+  letters.forEach((k, v) => t = t.replaceAll(k, v));
+  const generic = [
+    'radio', 'radyo', 'fm', 'tv', 'television', 'channel', 'network',
+    'رادیو', 'رادیوی', 'تلویزیون', 'تلویزون', 'اف ام', 'ایف ایم', 'شبکه',
+    'live', 'online', 'hd', 'afghanistan', 'afghan',
+  ];
+  t = t.replaceAll(RegExp(r'[0-9.]+'), ' ');
+  for (final g in generic) {
+    t = t.replaceAll(RegExp('(^|\\s)$g(?=\\s|\$)'), ' ');
+  }
+  return t.replaceAll(RegExp(r'[^\p{L}\s]', unicode: true), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+}
+
+/// True when two station names very probably mean the same station.
+bool sameStation(String a, String b) {
+  final x = normalizeName(a);
+  final y = normalizeName(b);
+  if (x.length < 3 || y.length < 3) return false;
+  return x == y || x.contains(y) || y.contains(x);
+}

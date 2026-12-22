@@ -107,6 +107,14 @@ class _SearchScreenState extends State<SearchScreen> {
           final results = _query.trim().isEmpty
               ? <Channel>[]
               : state.all.where((c) => c.matches(_query)).toList();
+          // A typed FM frequency ("105.2") also finds the stations
+          // registered on it, in every province.
+          final mhz = _query.trim().isEmpty ? null : parseFm(_query);
+          final onAir = mhz == null ? <Frequency>[] : state.fmAt(mhz);
+          for (final f in onAir) {
+            final c = state.channelOf(f);
+            if (c != null && !results.contains(c)) results.insert(0, c);
+          }
           return ListView(
             padding: _pagePadding(box),
             children: [
@@ -163,13 +171,20 @@ class _SearchScreenState extends State<SearchScreen> {
                       ActionChip(label: Text(q), onPressed: () => _set(q)),
                   ],
                 ),
-              ] else if (results.isEmpty)
+              ] else if (results.isEmpty && onAir.isEmpty)
                 const EmptyState(
                   icon: Icons.search_off_rounded,
                   title: 'هېڅ ونه موندل شو',
                   message: 'بل نوم وازمویئ، په پښتو یا انګلیسي',
                 )
               else ...[
+                if (onAir.isNotEmpty) ...[
+                  Text(
+                    'په ${mhz!.toStringAsFixed(1)} FM: ${onAir.map((f) => f.name).toSet().join('، ')}',
+                    style: t.titleSmall,
+                  ),
+                  const SizedBox(height: 6),
+                ],
                 Text('${results.length} پایلې', style: t.bodySmall),
                 const SizedBox(height: 8),
                 _list(state, results, (c) {

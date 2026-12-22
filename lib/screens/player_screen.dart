@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../app_state.dart';
+import '../data/frequencies.dart';
 import '../models.dart';
 import '../platform/youtube_view.dart';
 import '../theme.dart';
@@ -287,8 +288,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
             children: [
               Chip(label: Text(c.category.label)),
               Chip(label: Text(c.region.label)),
-              if (c.frequency != null) Chip(label: Text(c.frequency!)),
+              if (c.frequency != null &&
+                  !state.frequenciesOf(c).any((f) => f.label == c.frequency))
+                Chip(label: Text(c.frequency!)),
               for (final l in c.languages) Chip(label: Text(l)),
+              // Where it is on air: FM frequencies and satellite transponders.
+              for (final f in {
+                for (final f in state.frequenciesOf(c))
+                  '${f.label} · ${_placeName(f)}',
+              }.take(6))
+                Chip(
+                  avatar: Icon(
+                    f.contains('FM')
+                        ? Icons.sensors_rounded
+                        : Icons.satellite_alt_rounded,
+                    size: 18,
+                  ),
+                  label: Text(f),
+                ),
             ],
           ),
           const SizedBox(height: 12),
@@ -551,4 +568,14 @@ class MiniPlayer extends StatelessWidget {
       ),
     );
   }
+}
+
+String _placeName(Frequency f) {
+  for (final p in provinces) {
+    if (p.id == f.place) return p.name;
+  }
+  for (final s in satellites) {
+    if (s.id == f.place) return '${s.name} ${s.position}';
+  }
+  return f.place;
 }

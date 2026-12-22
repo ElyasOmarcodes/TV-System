@@ -12,6 +12,38 @@ active and GitHub Pages is enabled (Settings → Pages → Source: GitHub Action
 
 ## حالت / Status
 
+**څلورم پړاو (v0.4.0): د څپو (فریکونسۍ) سیستم.**
+
+- **FM څپې:** د «څپې» برخه یو FM ډایل لري (87.5–108 MHz). څپه ولیکئ
+  (لکه `105.2`، `۱۰۵٫۲` یا `105,2 FM`) یا ډایل وګرځوئ: په هماغه ولایت کې
+  هغه سټېشن پیدا او پلی کېږي. د بېلګې په توګه په لوګر یا کابل کې 105.2
+  د افغانستان ملي راډیو ده.
+- **۱۳۵ FM څپې په ۳۴ ولایتونو کې** (`lib/data/frequencies.dart`):
+  - کابل: د worldradiomap.com ۴۷ لیږدونکي (۲۰۲۶).
+  - نور ولایتونه: د UNAMA لېست (۲۰۱۶) او Wikipedia.
+- **سټلایټ:** د TurkmenÄlem 52.0°E او Yahsat 52.5°E افغاني چینلونه، د
+  KingOfSat له مخې (۲۰۲۶ دسمبر). فریکونسي ولیکئ (لکه `10762 H`)، نو د
+  هغه ټرانسپونډر چینلونه ښکاري او پلی کېږي. ډش ته اړتیا نشته.
+- **نوې څپه ثبت کړئ:** څپه، ولایت او نوم ولیکئ؛ اپ پخپله سټریم پیدا
+  کوي:
+  1. ستاسو لینک، که مو ورکړی وي؛
+  2. په لېست کې همنومی سټېشن؛
+  3. په همدې څپه کې ثبت شوی سټېشن؛
+  4. د radio-browser.info آنلاین لټون.
+
+  بیا یې سمدستي پلی کوي.
+- **د RTA رسمي سټریمونه** (rta.af/live): RTA، RTA News، RTA Sport،
+  RTA World، RTA Edu، او RTA Radio، Shariat Radio، RTA Edu Radio،
+  Taranum Radio. ټول په 1080p او ژوندي ازمویل شوي.
+- که یوه څپه غلط سټېشن پلی کړي: «سټریم بدل کړه» ووهئ او سم یې وټاکئ.
+
+A phone or PC has no FM or satellite tuner, so the app links each
+frequency to the station's internet stream: tuning 105.2 FM in Kabul or
+Logar plays the national radio online. Register a frequency and the app
+finds its stream itself (catalogue name match, the station already on
+that frequency, then a radio-browser.info search; only a clear name match
+is linked automatically).
+
 **درېیم پړاو (v0.3.0): نور چینلونه، YouTube ژوندي خپرونې، ثبتول.**
 
 - **۴۰ تلویزیونونه او ۲۷ راډیوګانې** (`lib/data/channels.dart`).

@@ -210,7 +210,7 @@ class SettingsScreen extends StatelessWidget {
                     Text('د پروګرام په اړه', style: t.titleMedium),
                     const SizedBox(height: 6),
                     Text(
-                      'ټي وي سیستم 0.3 — ${state.tv.length} تلویزیونونه او '
+                      'ټي وي سیستم 0.4 — ${state.tv.length} تلویزیونونه او '
                       '${state.radio.length} راډیوګانې. راتلونکی پړاو: ژوندي '
                       'لیکلي کپشنونه (live captions) په پښتو او دري.',
                       style: t.bodyMedium,

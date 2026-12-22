@@ -12,6 +12,7 @@ import 'screens/library_screens.dart';
 import 'screens/player_screen.dart';
 import 'screens/recordings_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/tuner_screen.dart';
 import 'theme.dart';
 
 void main() {
@@ -76,6 +77,7 @@ const _destinations = <_Destination>[
   _Destination(Icons.home_outlined, Icons.home_rounded, 'کور'),
   _Destination(Icons.live_tv_outlined, Icons.live_tv_rounded, 'تلویزون'),
   _Destination(Icons.radio_outlined, Icons.radio_rounded, 'راډیو'),
+  _Destination(Icons.sensors_rounded, Icons.sensors_rounded, 'څپې'),
   _Destination(Icons.favorite_border_rounded, Icons.favorite_rounded, 'خوښې'),
   _Destination(Icons.search_rounded, Icons.search_rounded, 'لټون'),
   _Destination(
@@ -98,7 +100,7 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-const _phoneTabs = [0, 1, 2, 3, 5, 6];
+const _phoneTabs = [0, 1, 2, 3, 6, 7];
 
 class _AppShellState extends State<AppShell> {
   int _tab = 0;
@@ -138,6 +140,7 @@ class _AppShellState extends State<AppShell> {
         items: () => state.radio,
         onOpen: _openPlayer,
       ),
+      TunerScreen(state: state, onOpen: _openPlayer),
       FavoritesScreen(state: state, onOpen: _openPlayer),
       SearchScreen(state: state, onOpen: _openPlayer),
       RecordingsScreen(state: state, onOpenPlayer: _openCurrentPlayer),
@@ -192,8 +195,8 @@ class _AppShellState extends State<AppShell> {
                         ),
                       ),
                     ),
-                    // Phones: search lives in the home header, so the bar
-                    // keeps six items.
+                    // Phones: search and favourites live on the home screen, so
+                    // the bar keeps six items.
                     child: NavigationBar(
                       selectedIndex: !_phoneTabs.contains(_tab)
                           ? 0

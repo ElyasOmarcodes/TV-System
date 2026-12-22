@@ -120,7 +120,7 @@ class HomeScreen extends StatelessWidget {
           ),
         ),
         FilledButton.tonalIcon(
-          onPressed: () => onGoTab(4),
+          onPressed: () => onGoTab(5),
           icon: const Icon(Icons.search_rounded),
           label: const Text('لټون'),
         ),
@@ -387,7 +387,8 @@ class HomeScreen extends StatelessWidget {
               _circle(context, Icons.mosque_rounded, 'دیني', 2),
               _circle(context, Icons.school_rounded, 'ښوونه', 1),
               _circle(context, Icons.movie_rounded, 'فلمونه', 1),
-              _circle(context, Icons.favorite_rounded, 'خوښې', 3),
+              _circle(context, Icons.favorite_rounded, 'خوښې', 4),
+              _circle(context, Icons.sensors_rounded, 'څپې', 3),
             ],
           ),
         ],
@@ -504,7 +505,7 @@ class HomeScreen extends StatelessWidget {
               'دننه $rIn · بهر ${radioStations.length - rIn}', 2),
           const SizedBox(height: 10),
           _group(context, 2, 'خوښې', '${state.favorites.length}',
-              'هغه چې تاسو زړه پرې ولګاوه', 3),
+              'هغه چې تاسو زړه پرې ولګاوه', 4),
         ],
       ),
     );
