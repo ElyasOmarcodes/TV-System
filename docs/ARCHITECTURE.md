@@ -132,7 +132,7 @@
 
 ## ۸. د تلویزیون چلونه: «ټرک» څه دی؟
 
-د ZAMA_TV په څېر اپونه YouTube نه کاروي. دوی **د چینلونو یو ژوندی لېست** ساتي:
+د ZAMA_TV په څېر اپونه دا چینلونه پرته له YouTube ښيي. د داسې اپونو معمول چل **د چینلونو یو ژوندی لېست** دی (د ZAMA_TV خپل کوډ مو نه دی لیدلی). دا اپ اوس همدا کار کوي:
 
 - `catalog/channels.json` په همدې repo کې دی. اپ دا لېست له ځان سره لري، او هر ځل
   چې پیلېږي، نوی لېست له GitHub څخه راوړي.
@@ -267,7 +267,8 @@ They were then checked on three live stations at once.
 
 ## The TV "trick"
 
-Apps like ZAMA_TV don't embed YouTube. They keep a live channel directory,
+Apps like ZAMA_TV show these channels without YouTube. The usual method
+is a live channel directory (we have not seen ZAMA_TV's own code),
 and this project now does the same:
 
 - `catalog/channels.json` ships inside the app and is refreshed from GitHub
