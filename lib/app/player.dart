@@ -236,7 +236,9 @@ class PlayerController {
         if (_sent[e.key] == e.value) continue;
         _sent[e.key] = e.value;
         try {
-          await native.setProperty(e.key, e.value);
+          // Dynamic: the web's stand-in for this class has no such method,
+          // and is never here.
+          await (native as dynamic).setProperty(e.key, e.value);
         } catch (err) {
           debugPrint('mpv ${e.key}: $err');
         }
