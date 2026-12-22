@@ -4,13 +4,16 @@ import 'engines/gemini_live.dart';
 
 /// Which engine captions a channel.
 enum EngineMode {
-  /// Pashto channels: clips; other languages: streaming.
+  /// Streaming for every channel (the clips engine stays a choice).
   auto,
 
-  /// Gemini Transcribe Live: fastest (about 1 s), 88 languages, not Pashto.
+  /// Gemini Transcribe Live: text while words are spoken, each piece final
+  /// half a second after a pause; detects the language itself (Pashto,
+  /// Dari, Urdu, English were tested on real channels).
   live,
 
-  /// Clips to a general Gemini model: 3-6 s, understands Pashto.
+  /// Clips to a general Gemini model: 2-8 s per clip; the free tier allows
+  /// 15 requests a minute per model, shared by all channels.
   clips,
 }
 
@@ -57,18 +60,23 @@ class EngineSettings {
 /// The engine kind [s] picks for [t].
 EngineMode engineFor(CaptionTarget t, EngineSettings s) {
   if (s.mode != EngineMode.auto) return s.mode;
-  // Gemini Transcribe Live does not list Pashto; general models know it.
-  return t.langs.contains('ps') || t.langs.isEmpty ? EngineMode.clips : EngineMode.live;
+  // Tested on Pashto radio and TV: the streaming model writes Pashto well,
+  // within a second, and its free tier has no requests-per-minute limit.
+  return EngineMode.live;
 }
 
 CaptionEngine buildEngine(CaptionTarget t, EngineSettings s) {
   final vocab = [t.name, ...afghanVocabulary];
   if (engineFor(t, s) == EngineMode.live) {
+    // No customVocabulary: in tests a list of 55 short terms (340
+    // characters) made the server send interim text but never a final,
+    // without any error, while 54 of them worked. The model writes Afghan
+    // names well without one.
     return GeminiLiveEngine(GeminiLiveConfig(
       apiKey: s.apiKey,
       model: s.liveModel,
       languageCodes: liveLanguageCodes(t.langs),
-      vocabulary: vocab,
+      transcribeMusic: s.transcribeMusic,
     ));
   }
   return GeminiChunkEngine(GeminiChunkConfig(
@@ -81,12 +89,13 @@ CaptionEngine buildEngine(CaptionTarget t, EngineSettings s) {
   ));
 }
 
-/// One known language helps accuracy; several, or Pashto, are left to
-/// the model's detection.
+/// A language is fixed only for a foreign single-language channel. Pashto
+/// and Dari are left to the model's detection: Afghan channels switch
+/// between them (RTA, listed as Pashto, was on air in Dari during the
+/// tests), and a wrong fixed language turns speech into made-up text.
 List<String> liveLanguageCodes(List<String> langs) {
   if (langs.length != 1) return const [];
   return switch (langs.first) {
-    'fa' => const ['fa-IR'],
     'en' => const ['en-US'],
     'ar' => const ['ar-EG'],
     'ur' => const ['ur-PK'],

@@ -82,6 +82,7 @@ bool isFatalGeminiError(int? httpStatus, String message) {
   if (httpStatus == 401 || httpStatus == 403 || httpStatus == 404) return true;
   return m.contains('api key not valid') ||
       m.contains('api_key_invalid') ||
+      m.contains('reported as leaked') ||
       m.contains('permission denied') ||
       m.contains('not found for api version') ||
       m.contains('is not found') ||
@@ -93,7 +94,9 @@ bool isFatalGeminiError(int? httpStatus, String message) {
 String explainGeminiError(String raw, {int? httpStatus}) {
   final m = raw.toLowerCase();
   String ps;
-  if (m.contains('api key not valid') || m.contains('api_key_invalid') ||
+  if (m.contains('leaked')) {
+    ps = 'Google دا کیلي بنده کړې، ځکه چې په عامه ځای کې خپره شوې وه؛ نوې کیلي جوړه کړئ';
+  } else if (m.contains('api key not valid') || m.contains('api_key_invalid') ||
       (httpStatus == 400 && m.contains('api key'))) {
     ps = 'API کیلي سمه نه ده';
   } else if (httpStatus == 429 || m.contains('quota') || m.contains('rate') ||

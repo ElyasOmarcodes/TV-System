@@ -219,11 +219,11 @@ class _EngineCard extends StatelessWidget {
             Text(
               switch (mode) {
                 EngineMode.auto =>
-                  'پښتو چینلونه: کلپونه (۳–۶ ثانیې ځنډ). دري، انګلیسي او نور: ژر (Gemini Live، شاوخوا ۱ ثانیه).',
+                  'سپارښتنه: ټول چینلونه په «ژر» (Gemini Live) لیکل کېږي. کلمې د خبرو سره ښکاري او هره ټوټه د وقفې نه شاوخوا نیمه ثانیه وروسته سمه کېږي. ژبه (پښتو، دري، اردو، انګلیسي) پخپله پېژني.',
                 EngineMode.live =>
-                  'Gemini Transcribe Live: تر ټولو چټک، کلمه په کلمه. پښتو یې په رسمي لېست کې نشته.',
+                  'Gemini Transcribe Live: کلمه په کلمه؛ وروستی متن د وقفې نه شاوخوا نیمه ثانیه وروسته. په وړیا کچه یې په دقیقه کې د غوښتنو حد نشته.',
                 EngineMode.clips =>
-                  'خبرې د وقفو پر ځای پرې کېږي او هره ټوټه Gemini ته ځي. پښتو ښه پېژني؛ ۳–۶ ثانیې ځنډ.',
+                  'خبرې د وقفو پر ځای پرې کېږي او هره ټوټه Gemini ته ځي؛ ۲–۸ ثانیې ځنډ. وړیا کچه: هر ماډل په دقیقه کې ۱۵ غوښتنې، چې ټول چینلونه یې سره وېشي.',
               },
               style: t.bodySmall,
             ),
@@ -459,7 +459,7 @@ class _About extends StatelessWidget {
       title: 'د اپ په اړه',
       icon: Icons.info_outline_rounded,
       children: [
-        Text('ټي وي سیستم 0.5 — افغان تلویزیونونه او راډیوګانې، د ژوندي متن سره.', style: t.bodyMedium),
+        Text('ټي وي سیستم 0.6 — افغان تلویزیونونه او راډیوګانې، د ژوندي متن سره.', style: t.bodyMedium),
         const SizedBox(height: 4),
         ListenableBuilder(
           listenable: app.catalog,

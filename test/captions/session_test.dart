@@ -5,6 +5,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tv_system/captions/capture/capture_api.dart';
 import 'package:tv_system/captions/engines/engine.dart';
+import 'package:tv_system/captions/engines/gemini_live.dart';
 import 'package:tv_system/captions/policy.dart';
 import 'package:tv_system/captions/session.dart';
 import 'package:tv_system/captions/types.dart';
@@ -149,16 +150,24 @@ void main() {
     });
   });
 
-  test('engine choice: Pashto uses clips, Dari streams', () {
+  test('engine choice: every language streams; clips when asked; no vocabulary for Live', () {
     const s = EngineSettings(apiKey: 'k');
-    expect(engineFor(const CaptionTarget(id: 'a', name: 'a', urls: [], langs: ['ps']), s), EngineMode.clips);
-    expect(engineFor(const CaptionTarget(id: 'b', name: 'b', urls: [], langs: ['fa']), s), EngineMode.live);
-    expect(engineFor(const CaptionTarget(id: 'c', name: 'c', urls: [], langs: ['ps', 'fa']), s), EngineMode.clips);
+    for (final langs in const [['ps'], ['fa'], ['ps', 'fa'], <String>[]]) {
+      expect(engineFor(CaptionTarget(id: 'a', name: 'a', urls: const [], langs: langs), s), EngineMode.live);
+    }
     expect(
         engineFor(const CaptionTarget(id: 'd', name: 'd', urls: [], langs: ['ps']),
-            const EngineSettings(apiKey: 'k', mode: EngineMode.live)),
-        EngineMode.live);
-    expect(liveLanguageCodes(['fa']), ['fa-IR']);
+            const EngineSettings(apiKey: 'k', mode: EngineMode.clips)),
+        EngineMode.clips);
+    // Afghan channels switch between Pashto and Dari: let the model detect.
+    expect(liveLanguageCodes(['fa']), isEmpty);
+    expect(liveLanguageCodes(['ps']), isEmpty);
     expect(liveLanguageCodes(['fa', 'ps']), isEmpty);
+    expect(liveLanguageCodes(['en']), ['en-US']);
+    final live = buildEngine(const CaptionTarget(id: 'r', name: 'RTA', urls: [], langs: ['ps']),
+        const EngineSettings(apiKey: 'k', transcribeMusic: true)) as GeminiLiveEngine;
+    expect(live.config.vocabulary, isEmpty);
+    expect(live.config.manualTurns, isTrue);
+    expect(live.config.transcribeMusic, isTrue);
   });
 }

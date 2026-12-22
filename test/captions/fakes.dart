@@ -10,7 +10,8 @@ import 'package:tv_system/captions/types.dart';
 class FakeSocket implements LiveSocket {
   final _in = StreamController<String>.broadcast();
 
-  /// Message kinds the client sent: setup, audio, audioStreamEnd.
+  /// Message kinds the client sent: setup, audio, audioStreamEnd,
+  /// activityStart, activityEnd.
   final List<String> kinds = [];
   Map<String, dynamic>? setup;
   String? lastAudio;
@@ -39,6 +40,10 @@ class FakeSocket implements LiveSocket {
         lastAudio = (r['audio'] as Map<String, dynamic>)['data'] as String;
       } else if (r['audioStreamEnd'] == true) {
         kinds.add('audioStreamEnd');
+      } else if (r.containsKey('activityStart')) {
+        kinds.add('activityStart');
+      } else if (r.containsKey('activityEnd')) {
+        kinds.add('activityEnd');
       }
     }
   }
@@ -92,8 +97,9 @@ class FakeEngine implements CaptionEngine {
 BlockInfo info({bool voiced = true, AudioScene scene = AudioScene.speech}) =>
     BlockInfo(db: voiced ? -20 : -70, voiced: voiced ? 1 : 0, scene: scene, speechScore: 0.8);
 
-AudioBlock block(int i, {bool voiced = true, DateTime? at}) => AudioBlock(
+AudioBlock block(int i, {bool voiced = true, DateTime? at, AudioScene scene = AudioScene.speech}) =>
+    AudioBlock(
       pcm: Int16List(kBlockSamples),
       startSample: i * kBlockSamples,
-      info: info(voiced: voiced),
+      info: info(voiced: voiced, scene: scene),
     )..releasedAt = at;

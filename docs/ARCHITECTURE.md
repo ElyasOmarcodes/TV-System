@@ -16,9 +16,9 @@
 |---|---|---|
 | ۰–۱۰ | څېړنه: د افغان چینلونو جریانونه، ژوندي کپشن سیستمونه، Gemini | ✅ |
 | ۱۰–۲۵ | د چینلونو لېست د ډېټا په بڼه، چې له انټرنېټه نوی کېږي. هر چینل څو سرچینې لري، او که یوه خرابه شي، بله پخپله چلېږي | ✅ |
-| ۲۵–۵۰ | د کپشن انجن: غږ اخیستل، تحلیل، ټوټه کول، دوه Gemini انجنونه، د متن جوړول، ۴ چینلونه | ✅ ۴۶ ازموینې |
+| ۲۵–۵۰ | د کپشن انجن: غږ اخیستل، تحلیل، ټوټه کول، دوه Gemini انجنونه، د متن جوړول، ۴ چینلونه | ✅ ۶۷ ازموینې |
 | ۵۰–۶۵ | سپک اپ: درې پاڼې، چټک حالت، د کپشن پاڼې، د کیلي ځای او ازموینه | ✅ |
-| ۶۵–۷۵ | د یوې ریښتینې کیلي سره ازموینه؛ د پرامپټ، حدونو او ځنډ سمول | ⏳ ستاسو کیلي ته اړتیا |
+| ۶۵–۷۵ | د یوې ریښتینې کیلي سره ازموینه؛ د ټوټو، پرامپټ، حدونو او ځنډ سمول | ✅ څلور چینلونه په یو وخت، شاوخوا ۰.۶ ث |
 | ۷۵–۸۵ | **د کپشن سرور:** همدا انجن (`dart compile exe`) هر چینل یو ځل په سرور کې متن کوي او ټولو کاروونکو ته یې لېږي. په اپ کې کیلي ته اړتیا نه پاتې کېږي (ephemeral tokens) | راتلونکی |
 | ۸۵–۹۵ | **خپل پښتو ماډل:** په GPU سرور کې Whisper یا Conformer د پښتو خبرونو پر غږ روزل کېږي، او په همدې انجن کې د یوه بل «engine» په توګه نښلي | راتلونکی |
 | ۹۵–۱۰۰ | ژباړه، په ټولو لیکنو کې لټون، د کلیدي کلمو خبرتیا، د کیفیت اندازه (Ofcom ډوله) | راتلونکی |
@@ -65,8 +65,8 @@
 ┌────────────────┐ ┌─────────────────────────┐
 │ Gemini Live    │ │ کلپونه: په وقفو پرې کول  │
 │ WebSocket      │ │ ۱.۶–۶.۵ ث → WAV →        │
-│ interim+final  │ │ generateContent          │
-│ ~۱ ث           │ │ ۳–۶ ث، پښتو ښه پېژني     │
+│ اپ ټوټې پرې کوي│ │ generateContent          │
+│ ~۰.۶ ث         │ │ ۲–۸ ث، یو انتخاب         │
 └───────┬────────┘ └────────────┬────────────┘
         └──────────┬────────────┘
                    ▼
@@ -95,8 +95,8 @@
 - هر چینل خپله «ناسته» (session) لري: خپل غږ اخیستونکی، تحلیل، انجن او متن.
 - **څلور چینلونه:** د موبایل انټرنېټ، CPU او د Gemini وړیا حد په پام کې دي.
 - یو چینل اورېدل کېږي. د هغه غږ له پلېیر سره همغږی ورکول کېږي. نور یوازې لوستل کېږي.
-- ازموینه: RTA ملي راډیو، ترنم او بي بي سي پښتو په یو وخت. په دې کې ټولې خبرې
-  کلپ شوې، او د ترنم سندرې پرېښودل شوې.
+- ازموینه د ریښتینې کیلي سره: څلور چینلونه په یو وخت (دوه پښتو، دوه دري). ټولې
+  خبرې راغلې، او هره ټوټه شاوخوا ۰.۶ ثانیې وروسته سمه شوه (۱۲ برخه).
 
 ## ۶. د غږ حالتونه
 
@@ -104,12 +104,12 @@
 |---|---|---|
 | ستوډیو او راپور | د غږ لوړتیا ډېره بدلېږي (dBstd ۸–۱۴) | عادي کپشن |
 | **د موبایل یا تلیفون زنګ** | د همغه چینل له خپل غږ سره پرتله، لوړې (> ۳.۶ kHz) او ټیټې (< ۲۵۰ Hz) څپې ورکېږي، لږ تر لږه ۳ ثانیې | 📞 نښه. انجن ته ویل کېږي چې دا تلیفون دی |
-| **موسیقي او سندرې** | ثابت غږ، لږې وقفې (dBstd ~۴) | ♪ نښه. په کلپ حالت کې نه لېږل کېږي |
+| **موسیقي او سندرې** | ثابت غږ، لږې وقفې (dBstd ~۴) | ♪ نښه. هېڅ انجن ته نه لېږل کېږي (Live ته ټوټه نه پرانیستل کېږي) |
 | خبرې د موسیقۍ پر سر | د کلپ خپل نمره (speech score) | لېږل کېږي: یوازې ښکاره موسیقي پرېښودل کېږي |
-| چوپتیا | لوړتیا < −۵۰ dBFS | هېڅ نه لېږل کېږي (کلپ) |
+| چوپتیا | لوړتیا < −۵۰ dBFS | هېڅ نه لېږل کېږي. Live ته هر ۱۵ ثانیې یوه ۱۰۰ ms ټوټه ځي، چې ناسته خلاصه پاتې شي |
 | هغه سټیشن چې ټول غږ یې تنګ (narrowband) دی | د چینل اساس هم تنګ وي | تلیفون نه ګڼل کېږي |
-| پښتو | — | کلپونه (Gemini Live پښتو نه لري) |
-| دري | — | Gemini Live، `fa-IR` |
+| پښتو | — | Gemini Live، ژبه پخپله پېژني (په ریښتیني غږ ازمویل شوې) |
+| دري | — | Gemini Live، ژبه پخپله پېژني: افغان چینلونه پښتو او دري سره ګډوي |
 | ګډې ژبې | — | ژبه پخپله پېژندل کېږي |
 
 حدونه په ریښتیني غږ ازمول شوي دي: RTA، ترنم، شریعت غږ، افغانستان انټرنشنل، RTA
@@ -121,18 +121,36 @@
    اخیستونکی له همغه ځایه پیلېږي، خو ژر مخکې ځي. نو انجن ته غږ لږ مخکې ورکول کېږي
    (Live ته ۰.۳ ث، کلپونو ته ۲ ث). په دې توګه متن له اورېدلو سره نږدې یو ځای راځي.
 2. **interim متن:** Gemini Live د خبرو په منځ کې اټکلي متن ورکوي، او بیا یې سموي.
-3. **لنډ کلپونه:** په طبیعي وقفو پرې کېږي (≥ ۳۰۰ ms)، او اوږدوالی یې ۳.۵ ث ته نږدې وي.
-4. **دوه غوښتنې په یو وخت:** ځوابونه بیا هم په خپل ترتیب ښودل کېږي.
-5. **له ۱۰ دقیقو مخکې نوې ناسته:** نوې ناسته لومړی جوړېږي، او بیا په یوه وقفه کې
-   کار ورته اوړي، نو کلمه نه پرې کېږي.
-6. **بیا نښلېدل:** تر ۱۵ ثانیو غږ ساتل کېږي، او له نښلېدو وروسته لېږل کېږي.
+3. **د خبرو ټوټې اپ پخپله پرې کوي** (`activityStart` / `activityEnd`). د سرور خپله
+   وقفه-پېژندنه روان ویناوال نه پرې کوي: په یوه ازموینه کې ۴۰ ثانیې خبرې یو ځای، یوه
+   اوږده پاراګراف راغله. اپ هره ټوټه له ۳ ثانیو وروسته په ۲۵۰ ms وقفه کې پرې کوي (تر
+   ټولو اوږده ۱۴ ث)، او وروستی متن ۰.۳–۰.۷ ثانیې وروسته راځي.
+   تر هغه چې سرور ټوټه پای ته ورسوي (`generationComplete`)، نوی غږ ساتل کېږي، او بیا
+   له نوې ټوټې سره لېږل کېږي. که داسې نه وای، هره دویمه ټوټه ورکېده (ازمویل شوي).
+4. **کلپونه (یو انتخاب):** په طبیعي وقفو پرې کېږي (≥ ۳۰۰ ms)، دوه غوښتنې په یو وخت،
+   او ځوابونه بیا هم په خپل ترتیب ښودل کېږي. Gemini 3 ته «لږ فکر» (`minimal`) ویل
+   کېږي: ۶ ثانیې → ۰.۴ ثانیې.
+5. **له ۱۰ دقیقو مخکې نوې ناسته:** نوې ناسته لومړی جوړېږي، او بیا د دوو ټوټو تر
+   منځ کار ورته اوړي، نو کلمه نه پرې کېږي.
+6. **بیا نښلېدل:** تر ۱۵ ثانیو غږ ساتل کېږي، او له نښلېدو وروسته لېږل کېږي. هغه
+   ټوټه چې ځواب یې نه و راغلی، بیا لېږل کېږي.
 
 اندازه: هره کرښه خپل ځنډ لري (د خبرو له پای څخه تر متن پورې). د سر په برخه کې
 «ځنډ» د وروستیو ۲۰ کرښو منځنی ځنډ ښيي.
 
 ## ۸. د تلویزیون چلونه: «ټرک» څه دی؟
 
-د ZAMA_TV په څېر اپونه دا چینلونه پرته له YouTube ښيي. د داسې اپونو معمول چل **د چینلونو یو ژوندی لېست** دی (د ZAMA_TV خپل کوډ مو نه دی لیدلی). دا اپ اوس همدا کار کوي:
+د Zama کوډ (`github.com/pashtopoetry/Zama`) مو ولوست. هلته کوم پټ چل نشته:
+
+- د تلویزیون ټول چینلونه درې د ازموینې (demo) جریانونه کاروي:
+  `test-streams.mux.dev/x36xhzz` (د Big Buck Bunny کارټون، د «RTA پښتو»، «اریانا»
+  او نورو په نوم)، د Sintel ډیمو (اوس 404)، او د Akamai د ازموینې جریان (اوس 403).
+- درې راډیوګانې (ارمان، ارزو، ملت) یو جریان لري، چې نوم یې «Lofi Music» دی.
+- لوګوګانې د Unsplash عکسونه دي. د لیدونکو شمېر او پروګرامونه جوړ شوي دي.
+- مدیر نوې پتې ورکولای شي، خو هغه یوازې د مدیر په خپل براوزر (localStorage) کې
+  ساتل کېږي. که چا هلته طلوع لیدلی وي، هغه پته مدیر یوازې په خپل براوزر کې ورکړې وه.
+
+نو اصلي چل **د چینلونو ژوندی لېست** دی، او دا اپ اوس همدا کار کوي:
 
 - `catalog/channels.json` په همدې repo کې دی. اپ دا لېست له ځان سره لري، او هر ځل
   چې پیلېږي، نوی لېست له GitHub څخه راوړي.
@@ -153,6 +171,9 @@
 | کلپونه (Flash-Lite) | ۳۲ token په ثانیه کې، یوازې د خبرو برخه | تر ۱۱۵٬۰۰۰ token، او موسیقي نه لېږل کېږي |
 
 - قیمت د Google له اوسني لېست سره سم دی: https://ai.google.dev/gemini-api/docs/pricing
+- وړیا کچه (د ریښتینې کیلي سره ولیدل شوه): Flash-Lite هر ماډل په دقیقه کې **۱۵
+  غوښتنې** لري، چې ټول چینلونه یې سره وېشي. Live د دقیقې د غوښتنو حد نه لري. د 429
+  ځواب وايي څومره انتظار وشي (لکه ۳۶ ث)، او اپ همغومره انتظار کوي.
 - وړیا کچه د ازموینې لپاره بسنه کوي. په دې کچه کې Google کېدای شي ډېټا د خپلو
   محصولاتو د ښه کولو لپاره وکاروي.
 
@@ -164,13 +185,36 @@
 
 ## ۱۱. پاتې کارونه، په رښتیا
 
-- Gemini پرته له کیلي نه شو ازمول کېدای. ټوله لار د ریښتیني WebSocket او HTTP د جعلي
-  سرور سره ازمول شوې ده، خو د Google ریښتیني ځوابونه لا نه دي لیدل شوي.
+- `customVocabulary`: کله چې لېست له ۵۴ لنډو نومونو (۳۳۹ توري) واوښت، سرور یوازې
+  اټکلي متن ورکاوه، وروستی متن یې هېڅ نه ورکاوه، او هېڅ تېروتنه یې نه ښوده. نو اپ اوس
+  Live ته هېڅ لېست نه لېږي. دا د Google له خوا ستونزه ښکاري.
 - Windows: Named pipe یې په CI کې ازمول کېږي، او اپ هلته جوړېږي. خو mpv چې په
   Windows کې pipe ته لیکي، دا لا په لاس نه دی ازمول شوی.
 - Android: APK جوړېږي. د غږ اخیستل په ریښتیني موبایل کې لا نه دي ازمول شوي.
 - د موبایل پرده چې بنده شي، Android کېدای شي شبکه ودروي. د اوږدې څارنې لپاره به
   foreground service ته اړتیا وي.
+
+## ۱۲. د ریښتینې کیلي ازموینه (۲۰۲۶-۱۲-۲۲)
+
+څلور ثبت شوي ژوندي چینلونه، هر یو ۶۰ ثانیې، په یو وخت، د اپ په بشپړه لار
+(`tool/caption_probe.dart`):
+
+| چینل | ژبه | کرښې | منځنی ځنډ |
+|---|---|---|---|
+| RTA راډیو | پښتو | ۱۱ | ۰.۶۵ ث |
+| تعلیم الاسلام راډیو | پښتو | ۱۳ | ۰.۶۹ ث |
+| اصلاح تلویزیون | دري | ۱۱ | ۰.۵۵ ث |
+| افغانستان انټرنشنل راډیو | دري | ۱۱ | ۰.۵۹ ث |
+
+بېلګې:
+- RTA: «پلار هم مطالعه کړي، زامن هم مطالعه کړي»؛ «چې په افغاني ټولنه کې حاکم دي.
+  دغه کله د دې باعث ګرځي.»
+- تعلیم الاسلام: «ټول یقیني دي، ټول موجود دي او د الله وعده حق ده.»
+- آزادي پښتو، سندره: «نه په غلجي نه دوراني نازېږم، فقط پښتون یمه په دا پوهېږم.»
+- بي بي سي، تلیفون: د غور اورېدونکي غږ په 📞 وپېژندل شو.
+
+دوه دقیقې موسیقي، بیا خبرې: د موسیقۍ پر مهال هېڅ متن نه و، ناسته خلاصه پاتې شوه،
+او چې خبرې پیل شوې، متن سمدستي راغی.
 
 ## سرچینې
 
@@ -179,6 +223,7 @@
 - Launch post: https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-transcribe-1/
 - Rate limits: https://aistudio.google.com/docs/rate-limits
 - Live API sessions: https://aistudio.google.com/docs/live-api/session-management
+- Live API voice activity detection, `activityStart` / `activityEnd`: https://ai.google.dev/gemini-api/docs/live-guide
 - iptv-org (public channel directory): https://iptv-org.github.io/ — Afghan streams: https://github.com/iptv-org/iptv/issues/41999
 - Streaming ASR policy (LocalAgreement, ~3.3 s): https://arxiv.org/abs/2307.14743
 - Broadcast speech/music segmentation: https://github.com/ina-foss/inaSpeechSegmenter
@@ -201,9 +246,9 @@ is a UI preview only (a browser cannot tap a stream's audio).
 |---|---|---|
 | 0–10 | Research: stream sources, live captioning systems, Gemini | done |
 | 10–25 | Channel directory as data, refreshed online; several sources per channel with failover | done |
-| 25–50 | Caption engine: capture, analysis, segmentation, two Gemini engines, assembler, 4-channel hub | done, 46 tests |
+| 25–50 | Caption engine: capture, analysis, segmentation, two Gemini engines, assembler, 4-channel hub | done, 67 tests |
 | 50–65 | Lean app: 3 places, fast state, caption UI, key field and test | done |
-| 65–75 | Tuning with a real key: prompt, thresholds, latency | needs the user's key |
+| 65–75 | Tuning with a real key: turns, prompt, thresholds, latency | done: four channels at once, about 0.6 s |
 | 75–85 | Caption server: the same engine (`dart compile exe`) captions each channel once and fans it out; no key in the app (ephemeral tokens) | next |
 | 85–95 | Own Pashto ASR (Whisper or Conformer fine-tuned on Pashto news) on a GPU, plugged in as one more engine | later |
 | 95–100 | Translation, transcript search, keyword alerts, quality metrics | later |
@@ -229,11 +274,15 @@ Android/Linux or a named pipe on Windows, 16 kHz mono s16) → 100 ms blocks
 channels as fast as audio arrives) → analyser (speech / music / phone /
 silence, voice activity) → engine:
 
-- **Gemini Live:** Transcribe Live over WebSocket. It gives interim and
-  final text, about 1 s behind, in 88 languages (not Pashto).
-- **Clips:** speech is cut at pauses into 1.6–6.5 s WAV clips and sent to
-  `generateContent` (Flash-Lite). Text is 3–6 s behind, and it handles
-  Pashto.
+- **Gemini Live** (the default, every language): Transcribe Live over
+  WebSocket. Interim text while words are said; the app ends each turn of
+  speech itself (`activityStart` / `activityEnd`) and each turn's final
+  text comes 0.3–0.7 s after the cut. The language is detected (Pashto and
+  Dari tested).
+- **Clips** (a choice in Settings): speech is cut at pauses into
+  1.6–6.5 s WAV clips and sent to `generateContent` (Flash-Lite, minimal
+  thinking). Text is 2–8 s behind; the free tier allows 15 requests a
+  minute per model, shared by all channels through one pacer.
 
 The engine's output then goes to the assembler (lines, junk filter,
 overlap trim, ♪ and 📞 markers), and from there to the UI and a daily
@@ -245,9 +294,9 @@ transcript file per channel.
 |---|---|---|
 | Studio speech, field reports | large loudness swings (dBstd 8–14 dB), many low-energy frames | caption |
 | Phone or mobile callers | relative to the channel's own studio sound: energy above 3.6 kHz and below 250 Hz drops, held for 3 s or more | 📞 marker; the clip prompt is told it is a phone line |
-| Music and songs | steady loudness (dBstd about 4 dB) | ♪ marker; not sent in clip mode |
+| Music and songs | steady loudness (dBstd about 4 dB) | ♪ marker; not sent to either engine (no Live turn is opened) |
 | Speech over a music bed | the clip's own speech score | sent; only clear music is skipped |
-| Silence | below −50 dBFS | nothing sent in clip mode |
+| Silence | below −50 dBFS | nothing sent; Live gets one 100 ms keep-alive block every 15 s so the session stays open |
 | A station that is narrowband throughout | its baseline is narrowband too | not taken for a phone call |
 
 Thresholds were calibrated on real captures: RTA, Taranum, Shariat,
@@ -260,16 +309,36 @@ They were then checked on three live stations at once.
    behind the live edge; the capture starts at the same place but quickly
    runs ahead, so the engine gets audio 0.3 s (live) or 2 s (clips) early.
 2. Interim text.
-3. Short clips cut at natural pauses.
-4. Two requests in flight, with results kept in spoken order.
-5. Make-before-break session rotation before the 10-minute limit, at a pause.
-6. Up to 15 s of audio is kept during a reconnect.
+3. **Turns cut by the app.** The server's own pause detection does not
+   cut a fluent speaker: in one test, 40 s of speech came back as one
+   paragraph. The app ends a turn at a 250 ms pause once it is 3 s long
+   (14 s at most); the final comes 0.3–0.7 s later. Audio is held until
+   the server finished the turn (`generationComplete`) and then sent with
+   the next `activityStart`: starting the next turn at once lost every
+   second turn in a test.
+4. Clips (the other engine): cut at natural pauses, two requests in
+   flight, results kept in spoken order, minimal thinking (6 s → 0.4 s).
+5. Make-before-break session rotation before the 10-minute limit, between
+   two turns.
+6. Up to 15 s of audio is kept during a reconnect, and a turn the server
+   did not answer is sent again.
 
 ## The TV "trick"
 
-Apps like ZAMA_TV show these channels without YouTube. The usual method
-is a live channel directory (we have not seen ZAMA_TV's own code),
-and this project now does the same:
+We read the code of Zama (`github.com/pashtopoetry/Zama`). There is no
+hidden trick there:
+
+- Every TV channel plays one of three public demo streams:
+  `test-streams.mux.dev/x36xhzz` (the Big Buck Bunny cartoon, labelled
+  "RTA Pashto", "Ariana" and others), the Sintel demo (now 404) and an
+  Akamai test stream (now 403).
+- Three radios (Arman, Arzu, Millat) share one stream named "Lofi Music".
+- Logos are Unsplash photos; viewer counts and programmes are made up.
+- An admin can add links, but they are kept only in that admin's own
+  browser (localStorage). If someone saw Tolo play there, the admin had
+  added that link in their own browser.
+
+The real method is a live channel directory, and this project does that:
 
 - `catalog/channels.json` ships inside the app and is refreshed from GitHub
   on every start. Fix a link once and every installed app picks it up.
@@ -285,6 +354,10 @@ and this project now does the same:
 - **Flash-Lite clips:** 32 tokens/s of speech only, at most about 115,000
   tokens per channel-hour; music is not sent.
 - For prices, see Google's current list: https://ai.google.dev/gemini-api/docs/pricing
+- Free tier, as seen with a real key: Flash-Lite allows **15 requests a
+  minute per model**, shared by every channel; Live has no requests-a-minute
+  limit. A 429 says how long to wait (e.g. 36 s), and the app waits that
+  long, on every channel using the model.
 - The free tier is enough to test. On the free tier, Google may use the
   data to improve its products.
 
@@ -296,9 +369,25 @@ and this project now does the same:
 
 ## Open items
 
-- Gemini has not been called with a real key. The full path is tested
-  against a local WebSocket server and a mock HTTP client.
+- `customVocabulary`: above 54 short terms (339 characters) the server sent
+  interim text but never a final, with no error. The app sends no list to
+  Live. This looks like a problem on Google's side.
 - On Windows, the named pipe is tested in CI and the app is built there, but
   mpv writing into the pipe is not yet tested by hand.
 - On Android, the APK builds, but capture is not yet tested on a real phone.
 - Long monitoring with the phone screen off will need a foreground service.
+
+## Tests with a real key (22 December 2026)
+
+Four recorded live channels, 60 s each, at the same time, through the
+whole app path (`tool/caption_probe.dart`):
+
+| Channel | Language | Lines | Median delay |
+|---|---|---|---|
+| RTA radio | Pashto | 11 | 0.65 s |
+| Taleem-ul-Islam radio | Pashto | 13 | 0.69 s |
+| Eslah TV | Dari | 11 | 0.55 s |
+| Afghanistan International radio | Dari | 11 | 0.59 s |
+
+Two minutes of music, then speech: no text during the music, the session
+stayed open, and captions started as soon as speech did.

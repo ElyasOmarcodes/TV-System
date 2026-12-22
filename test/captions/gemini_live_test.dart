@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:tv_system/captions/engines/engine.dart';
 import 'package:tv_system/captions/engines/gemini_live.dart';
+import 'package:tv_system/captions/types.dart';
 
 import 'fakes.dart';
 
@@ -35,26 +36,51 @@ void main() {
     now = DateTime(2026, 12, 22, 9);
   });
 
-  test('setup, then audio; audio before setupComplete is kept', () {
+  /// Opens the engine's link with one quiet block and completes setup.
+  FakeSocket open(GeminiLiveEngine e, FakeAsync async) {
+    e.add(block(-1, voiced: false, at: now));
+    async.flushMicrotasks();
+    final s = sockets.last..server({'setupComplete': {}});
+    async.flushMicrotasks();
+    return s;
+  }
+
+  /// Feeds [d] of audio in 100 ms blocks, moving the clock and timers.
+  void feed(GeminiLiveEngine e, FakeAsync async, Duration d,
+      {bool voiced = true, AudioScene scene = AudioScene.speech}) {
+    final end = now.add(d);
+    var i = 0;
+    while (now.isBefore(end)) {
+      e.add(block(i++, voiced: voiced, at: now, scene: scene));
+      now = now.add(kBlockDuration);
+      async.elapse(kBlockDuration);
+    }
+  }
+
+  test('connects with the first audio; turns from the app; audio before setupComplete is kept', () {
     fakeAsync((async) {
       final e = engine(
-          config: const GeminiLiveConfig(apiKey: 'KEY', languageCodes: ['fa-IR'], vocabulary: ['کابل']));
+          config: const GeminiLiveConfig(apiKey: 'KEY', languageCodes: ['en-US'], vocabulary: ['Kabul']));
       e.start();
+      async.flushMicrotasks();
+      expect(sockets, isEmpty); // no audio yet: no session
+      for (var i = 0; i < 5; i++) {
+        e.add(block(i, at: now));
+      }
       async.flushMicrotasks();
       final s = sockets.single;
       expect(s.kinds, ['setup']);
       expect(s.setup!['model'], 'models/gemini-transcribe-live-1');
       final t = s.setup!['inputAudioTranscription'] as Map<String, dynamic>;
-      expect(t['languageCodes'], ['fa-IR']);
-      expect(t['customVocabulary'], ['کابل']);
+      expect(t['languageCodes'], ['en-US']);
+      expect(t['customVocabulary'], ['Kabul']);
       expect(t['mode'], 'VERBATIM');
-      for (var i = 0; i < 5; i++) {
-        e.add(block(i, at: now));
-      }
-      expect(s.audioCount, 0);
+      expect(s.setup!['realtimeInputConfig'], {
+        'automaticActivityDetection': {'disabled': true},
+      });
       s.server({'setupComplete': {}});
       async.flushMicrotasks();
-      expect(s.audioCount, 5);
+      expect(s.kinds, ['setup', 'activityStart', 'audio', 'audio', 'audio', 'audio', 'audio']);
       e.add(block(5, at: now));
       expect(s.audioCount, 6);
       expect(base64Decode(s.lastAudio!).length, 3200);
@@ -66,9 +92,7 @@ void main() {
     fakeAsync((async) {
       final e = engine();
       e.start();
-      async.flushMicrotasks();
-      final s = sockets.single..server({'setupComplete': {}});
-      async.flushMicrotasks();
+      final s = open(e, async);
       e.add(block(0, at: now));
       now = now.add(const Duration(milliseconds: 100));
       e.add(block(1, voiced: false, at: now)); // speech ends here
@@ -92,14 +116,111 @@ void main() {
     });
   });
 
+  test('a turn is cut at a pause; audio is held until the server is done, then sent', () {
+    fakeAsync((async) {
+      final e = engine();
+      e.start();
+      final s = open(e, async);
+      feed(e, async, const Duration(milliseconds: 3500)); // speech
+      expect(s.kinds.where((k) => k == 'activityStart').length, 1);
+      expect(s.kinds, isNot(contains('activityEnd')));
+      feed(e, async, const Duration(milliseconds: 300), voiced: false); // a short pause
+      expect(s.kinds.last, 'activityEnd');
+      expect(e.turns, 1);
+      final cut = s.kinds.length;
+      feed(e, async, const Duration(milliseconds: 400)); // the next words, held
+      expect(s.kinds.length, cut);
+      s.server({
+        'serverContent': {
+          'inputTranscription': {'text': 'سلام ملګرو', 'languageCode': 'ps'},
+        },
+      });
+      s.server({
+        'serverContent': {'generationComplete': true},
+      });
+      async.flushMicrotasks();
+      expect(s.kinds.sublist(cut), ['activityStart', 'audio', 'audio', 'audio', 'audio']);
+      final f = events.whereType<FinalText>().single;
+      expect(f.text, 'سلام ملګرو');
+      // From the end of speech (the first quiet block) to the text.
+      expect(f.latency, const Duration(milliseconds: 700));
+    });
+  });
+
+  test('continuous speech is cut at the latest after 14 s; no answer: go on after 2.5 s', () {
+    fakeAsync((async) {
+      final e = engine();
+      e.start();
+      final s = open(e, async);
+      feed(e, async, const Duration(seconds: 14));
+      expect(s.kinds.last, 'activityEnd');
+      final cut = s.kinds.length;
+      feed(e, async, const Duration(seconds: 3));
+      expect(s.kinds[cut], 'activityStart'); // the server stayed silent
+      expect(s.audioCount, greaterThan(150));
+    });
+  });
+
+  test('silence ends the turn; no audio between turns but a keep-alive', () {
+    fakeAsync((async) {
+      final e = engine();
+      e.start();
+      final s = open(e, async);
+      feed(e, async, const Duration(seconds: 1));
+      feed(e, async, const Duration(seconds: 1), voiced: false);
+      expect(s.kinds.last, 'activityEnd'); // 1 s of silence, before minTurn
+      s.server({
+        'serverContent': {'generationComplete': true},
+      });
+      async.flushMicrotasks();
+      final audio = s.audioCount;
+      feed(e, async, const Duration(seconds: 30), voiced: false);
+      expect(s.audioCount, audio + 2); // one block every 15 s
+      expect(s.kinds.where((k) => k == 'activityStart').length, 1);
+    });
+  });
+
+  test('music opens no turn unless asked', () {
+    fakeAsync((async) {
+      final e = engine();
+      e.start();
+      final s = open(e, async);
+      feed(e, async, const Duration(seconds: 20), scene: AudioScene.music);
+      expect(s.kinds, isNot(contains('activityStart')));
+      expect(s.audioCount, 1); // the keep-alive
+      feed(e, async, const Duration(seconds: 1));
+      expect(s.kinds, contains('activityStart')); // someone talks
+
+      final m = engine(config: const GeminiLiveConfig(apiKey: 'KEY', transcribeMusic: true));
+      m.start();
+      final s2 = open(m, async);
+      feed(m, async, const Duration(seconds: 1), scene: AudioScene.music);
+      expect(s2.kinds, contains('activityStart'));
+    });
+  });
+
+  test('music in the middle of a turn ends it', () {
+    fakeAsync((async) {
+      final e = engine();
+      e.start();
+      final s = open(e, async);
+      feed(e, async, const Duration(seconds: 1));
+      feed(e, async, const Duration(milliseconds: 100), scene: AudioScene.music);
+      expect(s.kinds.last, 'activityEnd');
+    });
+  });
+
   test('a bad key stops it without retrying', () {
     fakeAsync((async) {
       final e = engine();
       e.start();
+      e.add(block(0, at: now));
       async.flushMicrotasks();
       sockets.single.serverClose(1007, 'API key not valid. Please pass a valid API key.');
       async.flushMicrotasks();
       async.elapse(const Duration(minutes: 2));
+      e.add(block(1, at: now));
+      async.flushMicrotasks();
       expect(sockets.length, 1);
       final failed = events.whereType<EngineStatus>().last;
       expect(failed.state, EngineState.failed);
@@ -107,14 +228,46 @@ void main() {
     });
   });
 
-  test('a dropped connection comes back, and no audio is lost', () {
+  test('a key Google blocked as leaked stops it, saying so', () {
     fakeAsync((async) {
       final e = engine();
       e.start();
-      async.flushMicrotasks();
-      sockets.first.server({'setupComplete': {}});
-      async.flushMicrotasks();
       e.add(block(0, at: now));
+      async.flushMicrotasks();
+      sockets.single.serverClose(1008, 'Your API key was reported as leaked. Please use another API key.');
+      async.flushMicrotasks();
+      final failed = events.whereType<EngineStatus>().last;
+      expect(failed.state, EngineState.failed);
+      expect(failed.message, contains('نوې کیلي'));
+    });
+  });
+
+  test('a minute without audio closes the session: not an error; audio opens a new one', () {
+    fakeAsync((async) {
+      final e = engine();
+      e.start();
+      open(e, async);
+      sockets.first.serverClose(1008, 'The operation was aborted.');
+      async.flushMicrotasks();
+      expect(events.whereType<EngineStatus>().last.state, EngineState.reconnecting);
+      now = now.add(const Duration(seconds: 30)); // no audio meanwhile
+      async.elapse(const Duration(seconds: 5));
+      expect(sockets.length, 1); // nothing to send: no new session yet
+      e.add(block(0, at: now));
+      async.flushMicrotasks();
+      expect(sockets.length, 2);
+      sockets[1].server({'setupComplete': {}});
+      async.flushMicrotasks();
+      expect(sockets[1].kinds, ['setup', 'activityStart', 'audio']);
+    });
+  });
+
+  test('a dropped connection comes back, and no audio is lost (the unanswered turn too)', () {
+    fakeAsync((async) {
+      final e = engine();
+      e.start();
+      open(e, async);
+      e.add(block(0, at: now)); // a turn starts
       sockets.first.serverClose(1011, 'Internal error encountered.');
       async.flushMicrotasks();
       expect(events.whereType<EngineStatus>().last.state, EngineState.reconnecting);
@@ -125,40 +278,49 @@ void main() {
       expect(sockets.length, 2);
       sockets[1].server({'setupComplete': {}});
       async.flushMicrotasks();
-      expect(sockets[1].audioCount, 8);
+      // The quiet block before the turn, the turn's first block, and the 8 since.
+      expect(sockets[1].kinds.take(2), ['setup', 'activityStart']);
+      expect(sockets[1].audioCount, 10);
     });
   });
 
-  test('a new session takes over before 10 minutes, at a pause', () {
+  test('a model that refuses turns from the app gets the server\'s pause detection', () {
     fakeAsync((async) {
       final e = engine();
       e.start();
+      open(e, async);
+      sockets.first.serverClose(1007, 'Invalid JSON payload received. Unknown name "activityStart" at realtime_input.');
       async.flushMicrotasks();
-      sockets.first.server({'setupComplete': {}});
+      expect(events.whereType<EngineStatus>().last.state, EngineState.reconnecting);
+      async.elapse(const Duration(seconds: 1));
+      expect(sockets.length, 2);
+      final detection = (sockets[1].setup!['realtimeInputConfig'] as Map<String, dynamic>)
+          ['automaticActivityDetection'] as Map<String, dynamic>;
+      expect(detection['silenceDurationMs'], 300);
+      sockets[1].server({'setupComplete': {}});
       async.flushMicrotasks();
-      var i = 0;
-      void feed(Duration d, {bool voiced = true}) {
-        final end = now.add(d);
-        while (now.isBefore(end)) {
-          e.add(block(i++, voiced: voiced, at: now));
-          now = now.add(const Duration(milliseconds: 100));
-        }
-        async.flushMicrotasks();
-      }
+      e.add(block(0, at: now));
+      expect(sockets[1].kinds, isNot(contains('activityStart')));
+      expect(sockets[1].audioCount, greaterThan(0));
+    });
+  });
 
-      feed(const Duration(minutes: 8, seconds: 5));
+  test('a new session takes over before 10 minutes, between turns', () {
+    fakeAsync((async) {
+      final e = engine();
+      e.start();
+      open(e, async);
+      feed(e, async, const Duration(minutes: 8, seconds: 5));
       expect(sockets.length, 1);
-      feed(const Duration(seconds: 10)); // 8:15: the spare connects early
+      feed(e, async, const Duration(seconds: 10)); // 8:15: the spare connects early
       expect(sockets.length, 2);
       sockets[1].server({'setupComplete': {}});
       async.flushMicrotasks();
-      feed(const Duration(seconds: 20)); // 8:35, still talking: no switch
+      feed(e, async, const Duration(seconds: 14)); // before 8:30: no switch
       expect(sockets[1].audioCount, 0);
-      feed(const Duration(milliseconds: 200), voiced: false); // a pause
-      expect(sockets.first.kinds.last, 'audioStreamEnd');
-      final before = sockets[1].audioCount;
-      feed(const Duration(seconds: 1));
-      expect(sockets[1].audioCount, greaterThan(before));
+      feed(e, async, const Duration(seconds: 20)); // the next break between turns
+      expect(sockets[1].kinds, contains('activityStart'));
+      expect(sockets[1].audioCount, greaterThan(0));
       async.elapse(const Duration(seconds: 6));
       expect(sockets.first.closed, isTrue);
     });
@@ -168,9 +330,7 @@ void main() {
     fakeAsync((async) {
       final e = engine();
       e.start();
-      async.flushMicrotasks();
-      sockets.first.server({'setupComplete': {}});
-      async.flushMicrotasks();
+      open(e, async);
       sockets.first.server({
         'goAway': {'timeLeft': '10s'},
       });
@@ -179,7 +339,8 @@ void main() {
       sockets[1].server({'setupComplete': {}});
       async.flushMicrotasks();
       e.add(block(0, at: now));
-      expect(sockets[1].audioCount, 1);
+      expect(sockets[1].kinds, contains('activityStart'));
+      expect(sockets[1].audioCount, greaterThan(0));
     });
   });
 
@@ -200,6 +361,7 @@ void main() {
       );
       e.events.listen(events.add);
       e.start();
+      e.add(block(0, at: now));
       async.flushMicrotasks();
       async.elapse(const Duration(seconds: 2));
       expect(asked.single.path, '/v1beta/models/gemini-transcribe-live-1');

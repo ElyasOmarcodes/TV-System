@@ -1,7 +1,16 @@
 // Runs the caption pipeline on live channels from the command line, several
 // at once, the way the app's monitor does:
 //
-//   dart run tool/caption_probe.dart [--seconds 60] [--key KEY] id [id ...]
+//   dart run tool/caption_probe.dart [--seconds 60] [--key KEY]
+//       [--mode auto|live|clips] [--live-model M] [--clip-model M] id [id ...]
+//
+// An id may also be file:PATH[:LANGS] for a raw 16 kHz mono s16 recording,
+// played at real-time pace, e.g. file:rta.raw:ps. --verbose prints every
+// engine message.
+//
+// When a channel's decoder is closed (a dead source, a retry), ffmpeg may
+// write its own log lines ("[hls @ …] Opening …") to stderr: run with
+// 2>/dev/null to hide them.
 //
 // Without a key it shows what the audio stage does (scene per second and
 // the clips it would send). With a Gemini key (or GEMINI_API_KEY) it runs
@@ -9,22 +18,35 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:tv_system/captions/capture/capture_api.dart';
 import 'package:tv_system/captions/dsp/segmenter.dart';
 import 'package:tv_system/captions/engines/engine.dart';
 import 'package:tv_system/captions/policy.dart';
 import 'package:tv_system/captions/session.dart';
 import 'package:tv_system/captions/types.dart';
 
-Future<void> main(List<String> args) async {
+Future<void> main(List<String> argv) async {
+  final args = [...argv];
   var seconds = 60;
   var key = Platform.environment['GEMINI_API_KEY'] ?? '';
+  var mode = EngineMode.auto;
+  final verbose = args.remove('--verbose');
+  String? liveModel;
+  String? clipModel;
   final ids = <String>[];
   for (var i = 0; i < args.length; i++) {
     if (args[i] == '--seconds') {
       seconds = int.parse(args[++i]);
     } else if (args[i] == '--key') {
       key = args[++i];
+    } else if (args[i] == '--mode') {
+      mode = EngineMode.values.byName(args[++i]);
+    } else if (args[i] == '--live-model') {
+      liveModel = args[++i];
+    } else if (args[i] == '--clip-model') {
+      clipModel = args[++i];
     } else {
       ids.add(args[i]);
     }
@@ -41,25 +63,42 @@ Future<void> main(List<String> args) async {
   final sessions = <CaptionSession>[];
   final started = DateTime.now();
   for (final id in ids) {
-    final c = channels[id];
-    if (c == null) {
+    final isFile = id.startsWith('file:');
+    final c = isFile ? null : channels[id];
+    if (c == null && !isFile) {
       stderr.writeln('unknown channel $id');
       exit(2);
     }
-    final target = CaptionTarget(
-      id: id,
-      name: c['name'] as String,
-      urls: [for (final s in (c['sources'] as List).cast<Map<String, dynamic>>()) s['url'] as String],
-      langs: (c['langs'] as List).cast<String>(),
-      isRadio: c['kind'] == 'radio',
+    final fileParts = isFile ? id.substring(5).split(':') : const <String>[];
+    final target = isFile
+        ? CaptionTarget(
+            id: id,
+            name: fileParts.first.split('/').last,
+            urls: [fileParts.first],
+            langs: fileParts.length > 1 ? fileParts[1].split('+') : const ['ps'],
+            isRadio: true,
+          )
+        : CaptionTarget(
+            id: id,
+            name: c!['name'] as String,
+            urls: [for (final s in (c['sources'] as List).cast<Map<String, dynamic>>()) s['url'] as String],
+            langs: (c['langs'] as List).cast<String>(),
+            isRadio: c['kind'] == 'radio',
+          );
+    final defaults = EngineSettings(apiKey: key);
+    final settings = EngineSettings(
+      apiKey: key,
+      mode: mode,
+      liveModel: liveModel ?? defaults.liveModel,
+      clipModel: clipModel ?? defaults.clipModel,
     );
-    final settings = EngineSettings(apiKey: key);
     final s = CaptionSession(
       target: target,
+      capture: isFile ? _fileCapture : null,
       engine: () => key.isEmpty ? _DryEngine(id) : buildEngine(target, settings),
     );
-    final mode = key.isEmpty ? 'audio only' : engineFor(target, settings).name;
-    stdout.writeln('▶ $id (${target.langs.join('+')}, $mode) ${target.urls.first}');
+    final kind = key.isEmpty ? 'audio only' : engineFor(target, settings).name;
+    stdout.writeln('▶ $id (${target.langs.join('+')}, $kind) ${target.urls.first}');
     var lines = 0;
     DateTime? firstAudio;
     s.addListener(() {
@@ -97,7 +136,7 @@ Future<void> main(List<String> args) async {
     stdout.writeln('■ ${s.target.id}: ${s.state.name} ${s.message ?? ''}\n'
         '  scenes ${scenes[s.target.id]}\n'
         '  latency ${s.captions.latency?.inMilliseconds ?? '-'} ms · lines ${s.captions.lines.length}');
-    for (final d in s.debug.where((d) => d.contains('capture') || d.contains('HTTP'))) {
+    for (final d in s.debug.where((d) => verbose || d.contains('capture') || d.contains('HTTP') || d.contains('closed') || d.contains('goAway') || d.contains('took over'))) {
       stdout.writeln('  · $d');
     }
   }
@@ -145,4 +184,23 @@ class _DryEngine implements CaptionEngine {
 
   @override
   Future<void> stop() async => _events.close();
+}
+
+/// Plays a raw 16 kHz mono s16 file as if it were a live stream.
+Stream<CaptureEvent> _fileCapture(String path, {String? userAgent}) async* {
+  final bytes = File(path).readAsBytesSync();
+  final pcm = Int16List.sublistView(bytes, 0, bytes.length ~/ 2 * 2);
+  yield const CaptureStatus(CaptureState.running);
+  final start = DateTime.now();
+  for (var i = 0, n = 0; i + kBlockSamples <= pcm.length; i += kBlockSamples, n++) {
+    final due = start.add(kBlockDuration * n);
+    final wait = due.difference(DateTime.now());
+    if (wait > Duration.zero) await Future<void>.delayed(wait);
+    yield CapturePcm(Int16List.fromList(pcm.sublist(i, i + kBlockSamples)));
+  }
+  // Keep the "stream" open (silence) so the engine can finish.
+  while (true) {
+    await Future<void>.delayed(kBlockDuration);
+    yield CapturePcm(Int16List(kBlockSamples));
+  }
 }

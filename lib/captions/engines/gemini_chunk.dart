@@ -17,6 +17,7 @@ class GeminiChunkConfig {
     this.languages = const [],
     this.vocabulary = const [],
     this.transcribeMusic = false,
+    this.requestsPerMinute = 15,
     this.host = 'generativelanguage.googleapis.com',
   });
 
@@ -33,24 +34,97 @@ class GeminiChunkConfig {
 
   /// Also send clips the analyser hears as music (songs, lyrics).
   final bool transcribeMusic;
+
+  /// Requests a minute for this model, shared by every channel: the free
+  /// tier allows 15 per model per project. Clips that wait are joined, so
+  /// fewer, longer requests carry all the speech.
+  final int requestsPerMinute;
   final String host;
 
   Uri get uri => Uri.https(host, '/v1beta/models/$model:generateContent');
+
+  /// Gemini 3 models think before answering unless told not to: 6 s for a
+  /// short clip by default, 0.4 s with the minimal level (measured).
+  bool get thinksByDefault => model.startsWith('gemini-3');
+}
+
+/// Request starts per model, shared by all channels in the app, so several
+/// channels on the free tier do not run into its per-minute limit; a
+/// quota error on one channel pauses them all.
+class RequestPacer {
+  RequestPacer(this.perMinute, {DateTime Function()? clock}) : _now = clock ?? DateTime.now;
+
+  static final _byModel = <String, RequestPacer>{};
+
+  /// The pacer every engine using [model] shares.
+  static RequestPacer of(String model, int perMinute) =>
+      _byModel.putIfAbsent(model, () => RequestPacer(perMinute))..perMinute = perMinute;
+
+  int perMinute;
+  final DateTime Function() _now;
+  final _starts = <DateTime>[];
+  DateTime? _pausedUntil;
+
+  /// Takes a request slot if one is free now.
+  bool tryTake() {
+    if (wait() > Duration.zero) return false;
+    _starts.add(_now());
+    return true;
+  }
+
+  /// How long until a slot is free.
+  Duration wait() {
+    final now = _now();
+    final paused = _pausedUntil;
+    if (paused != null && now.isBefore(paused)) return paused.difference(now);
+    _starts.removeWhere((t) => now.difference(t) >= const Duration(minutes: 1));
+    if (perMinute <= 0 || _starts.length < perMinute) return Duration.zero;
+    return const Duration(minutes: 1) - now.difference(_starts.first);
+  }
+
+  /// After a quota error: no request on this model until [until].
+  void pause(DateTime until) {
+    final p = _pausedUntil;
+    if (p == null || until.isAfter(p)) _pausedUntil = until;
+  }
+}
+
+/// The wait Google asks for in a quota error (RetryInfo, e.g. "36s").
+Duration? retryDelayOf(String body) {
+  try {
+    final details = ((jsonDecode(body) as Map<String, dynamic>)['error'] as Map<String, dynamic>)['details'];
+    for (final d in (details as List).cast<Map<String, dynamic>>()) {
+      final delay = d['retryDelay'];
+      if ('${d['@type']}'.endsWith('RetryInfo') && delay is String) {
+        final s = double.tryParse(delay.replaceAll('s', ''));
+        if (s != null) return Duration(milliseconds: (s * 1000).round());
+      }
+    }
+  } catch (_) {}
+  return null;
 }
 
 /// Clip-by-clip captions with a general Gemini audio model: speech is cut
 /// at pauses into 2-6 s clips ([Segmenter]) and each clip is sent to
 /// `generateContent` as a WAV file.
 ///
-/// Used for Pashto, which Gemini Transcribe Live does not list. Delay is
-/// about one clip plus the request (usually 3-6 s); clips the analyser
-/// hears as music are skipped, which saves money and stops the model from
-/// "hearing" words in songs.
+/// A choice in the settings (the streaming engine is the default). Delay
+/// is about one clip plus the request (2-8 s); clips the analyser hears as
+/// music are skipped, which saves money and stops the model from "hearing"
+/// words in songs.
 class GeminiChunkEngine implements CaptionEngine {
-  GeminiChunkEngine(this.config, {http.Client? client, DateTime Function()? clock})
+  GeminiChunkEngine(this.config, {http.Client? client, DateTime Function()? clock, RequestPacer? pacer})
       : _client = client ?? http.Client(),
         _ownsClient = client == null,
-        _now = clock ?? DateTime.now;
+        _now = clock ?? DateTime.now,
+        // An engine with its own clock (tests) gets its own pacer.
+        _pacer = pacer ??
+            (clock == null
+                ? RequestPacer.of(config.model, config.requestsPerMinute)
+                : RequestPacer(config.requestsPerMinute, clock: clock));
+
+  final RequestPacer _pacer;
+  Timer? _paceTimer;
 
   final GeminiChunkConfig config;
   final http.Client _client;
@@ -107,10 +181,16 @@ class GeminiChunkEngine implements CaptionEngine {
       _done[s1] = null; // nothing of its own to show
       _queue.insert(0, (s2, _join(a, b)));
     }
-    while (!cooling && _inFlight < 2 && _queue.isNotEmpty) {
+    while (!cooling && _inFlight < 2 && _queue.isNotEmpty && _pacer.tryTake()) {
       final (seq, seg) = _queue.removeAt(0);
       _inFlight++;
       _transcribe(seq, seg);
+    }
+    if (_queue.isNotEmpty && !cooling && _inFlight < 2 && (_paceTimer == null || !_paceTimer!.isActive)) {
+      // The minute's requests are used up: try again when a slot is free.
+      _paceTimer = Timer(_pacer.wait() + const Duration(milliseconds: 50), () {
+        if (!_stopped) _pump();
+      });
     }
     _emit(EnginePending(_inFlight + _queue.length));
   }
@@ -175,7 +255,12 @@ class GeminiChunkEngine implements CaptionEngine {
     if (status == 429 || status == 503) {
       // Back off and send longer clips so fewer requests are needed.
       _rateLimited++;
-      _coolDownUntil = _now().add(Duration(seconds: 2 << _rateLimited.clamp(0, 4)));
+      // Wait as long as Google asks (a quota error says so), else back off.
+      var wait = Duration(seconds: 2 << _rateLimited.clamp(0, 4));
+      final asked = retryDelayOf(body);
+      if (asked != null && asked > wait) wait = asked > const Duration(seconds: 90) ? const Duration(seconds: 90) : asked;
+      _coolDownUntil = _now().add(wait);
+      if (status == 429) _pacer.pause(_coolDownUntil!);
       _segmenter
         ..target = const Duration(milliseconds: 6000)
         ..max = const Duration(milliseconds: 9000);
@@ -203,10 +288,12 @@ class GeminiChunkEngine implements CaptionEngine {
 
   Map<String, Object?> _request(SpeechSegment seg) {
     final wav = wavBytes(seg.pcm);
-    final langs = config.languages.isEmpty ? 'Pashto or Dari' : config.languages.join(', ');
+    final langs = config.languages.isEmpty ? 'Pashto or Dari' : config.languages.join(' or ');
     final hints = [
       if (config.channelName.isNotEmpty) 'Channel: ${config.channelName}.',
-      'Expected language: $langs.',
+      // A hint, not an order: a forced language made the model write
+      // invented Pashto for an Uzbek programme on a Pashto channel.
+      'The channel mostly speaks $langs, but write the language actually spoken.',
       if (seg.phone) 'This clip is a caller on a telephone line.',
       if (config.vocabulary.isNotEmpty) 'Names and terms that may occur: ${config.vocabulary.take(80).join(', ')}.',
       if (_previous.isNotEmpty) 'The caption before this clip was: «${_tail(_previous)}». Do not repeat it.',
@@ -228,7 +315,11 @@ class GeminiChunkEngine implements CaptionEngine {
           ],
         },
       ],
-      'generationConfig': {'temperature': 0, 'maxOutputTokens': 512},
+      'generationConfig': {
+        'temperature': 0,
+        'maxOutputTokens': 512,
+        if (config.thinksByDefault) 'thinkingConfig': {'thinkingLevel': 'minimal'},
+      },
     };
   }
 
@@ -255,6 +346,7 @@ class GeminiChunkEngine implements CaptionEngine {
   @override
   Future<void> stop() async {
     _stopped = true;
+    _paceTimer?.cancel();
     _queue.clear();
     _emit(const EngineStatus(EngineState.stopped));
     await _events.close();

@@ -160,7 +160,7 @@ void _worker(_Args a) async {
           'demuxer-max-back-bytes': '0',
           'demuxer-readahead-secs': '4',
           'network-timeout': '15',
-          'user-agent': a.userAgent ?? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) TVSystem/0.5',
+          'user-agent': a.userAgent ?? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) TVSystem/0.6',
           'demuxer-lavf-o': 'seg_max_retry=5,allowed_extensions=ALL',
           'stream-lavf-o': 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=4',
           'idle': 'yes',

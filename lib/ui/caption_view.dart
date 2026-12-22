@@ -143,7 +143,7 @@ class _LiveLine extends StatelessWidget {
         TextSpan(children: [
           if (c.open.isNotEmpty) TextSpan(text: '${c.open} '),
           if (c.interim.isNotEmpty)
-            TextSpan(text: c.interim, style: TextStyle(color: scheme.onSurface.withValues(alpha: 0.55))),
+            TextSpan(text: c.interimShown, style: TextStyle(color: scheme.onSurface.withValues(alpha: 0.55))),
           if (c.pending > 0 && c.interim.isEmpty)
             TextSpan(text: ' …', style: TextStyle(color: scheme.primary, fontWeight: FontWeight.w800)),
         ]),

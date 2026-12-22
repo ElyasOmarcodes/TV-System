@@ -79,6 +79,11 @@ class CaptionAssembler {
 
     final now = _now();
     if (open.isNotEmpty && phone != _openPhone) _close();
+    // A cut between turns can fall inside a joined word (a zero-width
+    // non-joiner starts the piece: «بنیادی» + «‌ترین») or before a comma.
+    final joined = t.startsWith('\u200c');
+    t = t.replaceFirst(_leadingMarks, '');
+    if (t.isEmpty) return false;
     if (open.isEmpty) {
       _openStarted = now;
       _openPhone = phone;
@@ -86,13 +91,33 @@ class CaptionAssembler {
       _openLatency = latency;
       open = t;
     } else {
-      open = '$open $t';
+      open = joined ? '$open\u200c$t' : '$open $t';
       _openLang ??= lang;
     }
     _lastFinal = now;
-    if (_endsSentence(open) && open.length >= 24 || open.length > 110) _close();
+    // A long final (with the server's own turns, a fluent speaker can give
+    // a minute of text at once) becomes several lines.
+    while (open.length > maxLineChars) {
+      final cut = splitPoint(open, maxLineChars);
+      final rest = open.substring(cut).trim();
+      open = open.substring(0, cut).trim();
+      _close();
+      if (rest.isEmpty) break;
+      _openStarted = now;
+      _openPhone = phone;
+      _openLang = lang;
+      open = rest;
+    }
+    if (_endsSentence(open) && open.length >= 24) _close();
     return true;
   }
+
+  /// The longest caption line.
+  static const maxLineChars = 110;
+
+  /// The interim text as shown: a long guess is cut to its last words, so
+  /// the live line never covers the screen.
+  String get interimShown => tailOf(interim, 140);
 
   /// Call often (the session does every 100 ms): closes a line after a
   /// pause of 3.5 s.
@@ -167,6 +192,20 @@ class CaptionAssembler {
     onLine?.call(line);
   }
 
+  /// Where to cut [s] to at most [max] characters: after the last
+  /// sentence end, else the last comma, else the last space.
+  static int splitPoint(String s, int max) {
+    if (s.length <= max) return s.length;
+    final from = max * 2 ~/ 5;
+    for (final marks in const ['.!?؟۔…', '،,;؛:']) {
+      for (var i = max - 1; i >= from; i--) {
+        if (marks.contains(s[i]) && (i + 1 >= s.length || s[i + 1] == ' ')) return i + 1;
+      }
+    }
+    final space = s.lastIndexOf(' ', max);
+    return space > from ? space : max;
+  }
+
   static bool _endsSentence(String s) {
     if (s.isEmpty) return false;
     return '.!?؟۔…'.contains(s[s.length - 1]);
@@ -183,6 +222,8 @@ class CaptionAssembler {
     'subtitles by', 'subscribe', 'amara.org', 'captions by', 'translated by',
     'زیرنویس', 'سبسکرایب', 'سابسکرایب', 'مشترک شوید', 'ترجمه از', 'لایک کنید',
   ].map(normalizeForCompare).toList();
+
+  static final RegExp _leadingMarks = RegExp('^[\\s\u200c،,;؛]+');
 
   static final RegExp _twoLetters = RegExp(r'\p{L}{2,}', unicode: true);
 
@@ -277,3 +318,12 @@ String normalizeForCompare(String s) {
 }
 
 final RegExp _letterOrDigit = RegExp(r'[\p{L}\p{N}\p{M}]', unicode: true);
+
+/// The end of [text], at most [max] characters, starting at a word.
+String tailOf(String text, int max) {
+  if (text.length <= max) return text;
+  var start = text.length - max;
+  final space = text.indexOf(' ', start);
+  if (space >= 0 && space < text.length - 1) start = space + 1;
+  return '… ${text.substring(start)}';
+}

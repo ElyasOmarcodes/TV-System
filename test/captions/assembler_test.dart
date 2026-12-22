@@ -114,4 +114,46 @@ void main() {
     expect(normalizeForCompare('  «سلام»،  ملګرو!  '), 'سلام ملګرو');
     expect(normalizeForCompare('كتاب'), normalizeForCompare('کتاب'));
   });
+
+  test('a long final becomes several lines, cut after a sentence', () {
+    const long = 'د نبي کریم روش او طریقه په کور کې هغه مطالعه کړه که چیرته دغه مطالعه عامه شي. '
+        'او پلار هم مطالعه کړي، زامن هم مطالعه کړي، لورګانې هم مطالعه کړي او په کورنۍ کې '
+        'د دې مطالعې دود عام شي. یو یې مطالعه کړي، یو یې زده کړي، یو یې ووایي په کورنۍ کې '
+        'هغه بیا د نورو ته ښودلی شي';
+    a.addFinal(long);
+    a.flush();
+    expect(a.lines.length, greaterThan(2));
+    for (final l in a.lines) {
+      expect(l.text.length, lessThanOrEqualTo(CaptionAssembler.maxLineChars));
+    }
+    expect(a.lines.first.text.endsWith('.'), isTrue);
+    expect(a.lines.map((l) => l.text).join(' '), long);
+  });
+
+  test('split points: sentence end, then comma, then space', () {
+    expect(CaptionAssembler.splitPoint('${'a' * 50}. ${'b' * 80}', 110), 51);
+    expect(CaptionAssembler.splitPoint('${'a' * 50}، ${'b' * 80}', 110), 51);
+    expect(CaptionAssembler.splitPoint('a ' * 70, 110), 109);
+    expect(CaptionAssembler.splitPoint('x' * 200, 110), 110);
+  });
+
+  test('a long guess shows only its last words', () {
+    final words = List.generate(80, (i) => 'کلمه$i').join(' ');
+    a.setInterim(words);
+    expect(a.interim, words);
+    expect(a.interimShown.startsWith('… کلمه'), isTrue);
+    expect(a.interimShown.length, lessThanOrEqualTo(142));
+    expect(words.endsWith(a.interimShown.substring(2)), isTrue);
+    a.setInterim('لنډ');
+    expect(a.interimShown, 'لنډ');
+  });
+
+  test('a piece that starts with a comma, or inside a joined word, reads right', () {
+    a.addFinal('د ژوند د سوکالۍ');
+    a.addFinal('، دا یو بنیادی');
+    expect(a.open, 'د ژوند د سوکالۍ دا یو بنیادی');
+    a.addFinal('\u200cترین اصل دی');
+    expect(a.open, 'د ژوند د سوکالۍ دا یو بنیادی\u200cترین اصل دی');
+    expect(a.addFinal('، '), isFalse);
+  });
 }

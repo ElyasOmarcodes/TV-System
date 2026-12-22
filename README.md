@@ -8,14 +8,17 @@ Watch and listen to Afghan TV and radio, and read live captions of what is
 said, for up to four channels at once. Dart/Flutter: **Windows** is the main
 app; **Android** is for testing; the **web** build previews the interface.
 
-## حالت: v0.5 / Status
+## حالت: v0.6 / Status
 
-**پنځم پړاو: ژوندی متن، سپک اپ.**
+**شپږم پړاو: ژوندی متن د ریښتینې کیلي سره ازمویل شو او ګړندی شو.**
 
 - **ژوندی متن (CC):** هر چینل چې وغږېږي، متن یې لاندې راځي. موسیقي په ♪، او
   د تلیفون زنګ په 📞 ښودل کېږي.
-  - پښتو: کلپونه، شاوخوا ۳–۶ ثانیې وروسته.
-  - دري، انګلیسي او نورې ژبې: Gemini Live، شاوخوا ۱ ثانیه وروسته.
+  - ټولې ژبې (پښتو، دري، اردو، انګلیسي): Gemini Live. کلمې د خبرو سره
+    ښکاري، او هره ټوټه د وقفې نه **شاوخوا ۰٫۶ ثانیې** وروسته سمه کېږي.
+  - په څلورو چینلونو (دوه پښتو، دوه دري) په یو وخت کې ازمویل شو: هېڅ خبره
+    ورکه نه شوه.
+  - د موسیقۍ پر مهال هېڅ نه لېږل کېږي (پیسې نه لګېږي).
 - **ژوندی متن پاڼه:** تر ۴ چینلونو په یو وخت. یو یې اورئ، او د نورو متن
   لولئ. د بېلګې په توګه ملي راډیو، بي بي سي او ازادي.
 - **تنظیمات:**
@@ -33,11 +36,16 @@ app; **Android** is for testing; the **web** build previews the interface.
   - YouTube، WebView، ثبتول او نور اضافي شیان لرې شول.
 - **متن ساتل کېږي:** هر چینل د هرې ورځې لپاره یو `.txt` فایل لري.
 
-v0.5 in English:
+v0.6 in English:
 
-- Live captions under the player. Pashto is captioned in short clips, about
-  3–6 s behind; Dari, English and other languages use Gemini Transcribe Live,
-  about 1 s behind. ♪ marks music and 📞 marks phone callers.
+- Live captions under the player, for every language, with Gemini Transcribe
+  Live. Words appear as they are said; each piece is final about 0.6 s after
+  a pause. The app ends each turn of speech itself at short pauses, so a
+  fluent speaker comes out as short lines, not one paragraph a minute later.
+  Tested with a real key on four channels at once (two Pashto, two Dari):
+  nothing was lost. Music is not sent. ♪ marks music and 📞 marks phone
+  callers.
+- The clip engine stays as a choice in Settings.
 - A captions page with up to four channels at once: one is heard, the rest
   are read.
 - A Gemini API key field in Settings, with a key test and a one-tap demo on
