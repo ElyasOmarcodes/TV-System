@@ -1,3 +1,4 @@
+import 'capture/capture.dart';
 import 'observable.dart';
 import 'policy.dart';
 import 'session.dart';
@@ -17,6 +18,9 @@ class CaptionHub with Observable {
   /// Read when a session starts (so a new key applies to new sessions).
   EngineSettings Function() settings;
   String? transcriptDir;
+
+  /// Shares the player's download with the captions.
+  AudioRouter? router;
 
   final Map<String, CaptionSession> _sessions = {};
 
@@ -46,8 +50,9 @@ class CaptionHub with Observable {
       audible: audible,
       // Clip captions need a whole clip plus a request: feed them a little
       // ahead of the player so the text lands while the words are heard.
-      lead: kind == EngineMode.clips ? const Duration(seconds: 2) : const Duration(milliseconds: 300),
+      lead: kind == EngineMode.clips ? const Duration(seconds: 2) : const Duration(milliseconds: 1300),
       transcriptDir: transcriptDir,
+      router: router,
     );
     _sessions[target.id] = session;
     if (audible) setAudible(target.id);

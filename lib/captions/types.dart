@@ -71,6 +71,9 @@ class AudioBlock {
   final int startSample;
   final BlockInfo info;
 
+  /// The broadcast time of the first sample on the relay's clock.
+  double? streamTime;
+
   /// When the block was handed to the engine (set by the pacer).
   DateTime? releasedAt;
 
@@ -110,9 +113,15 @@ class CaptionLine {
     this.segments = const [],
     this.model,
     this.liveText,
+    this.from,
+    this.to,
   });
 
   final int id;
+
+  /// The speech of this line on the session's audio clock, in samples.
+  final int? from;
+  final int? to;
   final String text;
   final TextState state;
 
@@ -137,6 +146,8 @@ class CaptionLine {
         segments: segments,
         model: model ?? this.model,
         liveText: liveText ?? this.liveText,
+        from: from,
+        to: to,
       );
 
   /// Wall-clock time the line was finished.

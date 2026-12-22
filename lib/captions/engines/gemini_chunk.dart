@@ -84,6 +84,10 @@ class GeminiChunkEngine implements CaptionEngine {
   final DateTime Function() _now;
   late final ModelRouter _router;
 
+  /// A clip has to end before it can be sent.
+  @override
+  Duration? get textDelay => null;
+
   @override
   String get label => 'Gemini ${_lastModel ?? config.router?.models(ModelUse.clip).firstOrNull?.name ?? config.model}';
 
@@ -191,7 +195,7 @@ class GeminiChunkEngine implements CaptionEngine {
             if (looksLikeJunk(text, latinOk: config.latinOk)) text = '';
             if (text.isNotEmpty) {
               _previous = text;
-              _done[c.seq] = FinalText(text, latency: _now().difference(c.seg.endedAt), phone: c.seg.phone, model: model.name);
+              _done[c.seq] = FinalText(text, latency: _now().difference(c.seg.endedAt), phone: c.seg.phone, model: model.name, from: c.seg.startSample, to: c.seg.startSample + c.seg.pcm.length);
             } else {
               _done[c.seq] = null;
             }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -29,7 +30,8 @@ class GeminiLiveConfig {
     this.cutPause = const Duration(milliseconds: 250),
     this.endPause = const Duration(milliseconds: 1000),
     this.keepAlive = const Duration(seconds: 15),
-    this.finalWait = const Duration(milliseconds: 2500),
+    this.finalWait = const Duration(milliseconds: 2200),
+    this.maxSpeed = 3.5,
     this.stallAfter = const Duration(seconds: 20),
     this.transcribeMusic = true,
     this.latinOk = true,
@@ -102,6 +104,11 @@ class GeminiLiveConfig {
   /// interim text of the turn is kept as its text: words the viewer saw
   /// are never dropped.
   final Duration finalWait;
+
+  /// Waiting audio goes up at most this many times faster than speech.
+  /// Measured in December 2026: up to 4 times real time the text of a
+  /// turn came 0.3 s after its end; everything at once took 1.6 s.
+  final double maxSpeed;
 
   /// This much speech sent without any text back: the model is stuck, so
   /// the session moves to the next model.
@@ -192,7 +199,19 @@ class GeminiLiveEngine implements CaptionEngine {
   _Link? _active;
   _Link? _next;
   final _backlog = ListQueue<AudioBlock>();
-  static const _maxBacklog = 150; // 15 s
+
+  /// More than this waits only when Gemini cannot be reached for a while.
+  /// The oldest part then goes to the check as whole clips: nothing that
+  /// was said is thrown away.
+  static const _maxBacklog = 450; // 45 s
+  static const _clipBlocks = 120;
+
+  /// Sent audio whose words are not in the interim text yet (measured).
+  static const _textTrail = kSampleRate * 6 ~/ 10;
+  double _credit = 0;
+  DateTime? _creditAt;
+  Timer? _pumping;
+  final List<int> _firstTextMs = [];
   final _preRoll = ListQueue<AudioBlock>();
   static const _preRollBlocks = 3; // the start of the first word
   bool _stopped = false;
@@ -217,6 +236,18 @@ class GeminiLiveEngine implements CaptionEngine {
 
   /// Turns whose interim text was kept because no final came.
   int keptInterims = 0;
+
+  /// Turns (or waiting audio) with speech and no text: given to the check.
+  int unheard = 0;
+
+  /// From the first word of a turn to its first text, median of the last
+  /// turns: how far ahead of the player this engine wants its audio.
+  @override
+  Duration? get textDelay {
+    if (_firstTextMs.length < 3) return null;
+    final s = [..._firstTextMs]..sort();
+    return Duration(milliseconds: s[s.length ~/ 2]);
+  }
 
   /// Texts dropped as invented (code, markup, another script).
   int junkTexts = 0;
@@ -257,15 +288,47 @@ class GeminiLiveEngine implements CaptionEngine {
         _switchTo(next);
       }
     }
-    final target = _active;
-    if (target != null && target.ready) {
-      _feed(target, block);
-    } else {
-      _backlog.add(block);
-      while (_backlog.length > _maxBacklog) {
-        _backlog.removeFirst();
-      }
+    _backlog.add(block);
+    _pump();
+    if (_backlog.length > _maxBacklog) _overflow();
+  }
+
+  /// Feeds waiting audio to the session in use, no faster than the server
+  /// takes it. While a turn is being finished the audio waits.
+  void _pump() {
+    final now = _now();
+    final at = _creditAt;
+    const burst = 12.0;
+    _credit = at == null ? burst : (_credit + now.difference(at).inMicroseconds / 1e5 * config.maxSpeed).clamp(0, burst);
+    _creditAt = now;
+    while (_backlog.isNotEmpty && _credit >= 1) {
+      final link = _active;
+      if (link == null || !link.ready || link.closed || link.turn == _Turn.closing) return;
+      _credit -= 1;
+      _feed(link, _backlog.removeFirst());
     }
+    if (_backlog.isNotEmpty && _pumping == null && !_stopped) {
+      _pumping = Timer(const Duration(milliseconds: 60), () {
+        _pumping = null;
+        if (!_stopped) _pump();
+      });
+    }
+  }
+
+  /// The oldest waiting audio goes to the check as one clip.
+  void _overflow() {
+    final clip = [for (var i = 0; i < _clipBlocks; i++) _backlog.removeFirst()];
+    _emit(const EngineDebug('too much audio waiting: the oldest goes to the check'));
+    _giveUnheard(clip);
+  }
+
+  /// Speech that got no text: the check writes it from its audio.
+  bool _giveUnheard(List<AudioBlock> blocks) {
+    final voiced = blocks.where((b) => b.info.isVoiced && b.info.scene != AudioScene.music).length;
+    if (voiced < 8) return false;
+    unheard++;
+    _emit(FinalText(unheardMark, audio: _pcmOf(blocks), from: blocks.first.startSample, to: blocks.last.endSample));
+    return true;
   }
 
   /// Clear music only: no voice-like swings in the sound at all.
@@ -303,8 +366,7 @@ class GeminiLiveEngine implements CaptionEngine {
           _endTurn(link);
         }
       case _Turn.closing:
-        link.held.add(b);
-        if (link.held.length > 50) _turnDone(link); // the timer is late: do not wait more
+        _backlog.addFirst(b); // waits (see _pump)
     }
   }
 
@@ -344,12 +406,10 @@ class GeminiLiveEngine implements CaptionEngine {
     if (link != _active) return;
     final lost = [
       if (link.turn != _Turn.idle && !link.gotFinal) ...link.turnAudio,
-      ...link.held,
     ];
     link.replacing = true;
     _commitInterim(link);
     link.turnAudio.clear();
-    link.held.clear();
     link.turn = _Turn.idle;
     link.replaced = true;
     unawaited(link.close());
@@ -365,6 +425,7 @@ class GeminiLiveEngine implements CaptionEngine {
     link.turnAudio.clear();
     link.turnInterim = '';
     link.gotFinal = false;
+    link.startedAt = _now();
     for (final p in _preRoll) {
       _sendInTurn(link, p);
     }
@@ -394,22 +455,14 @@ class GeminiLiveEngine implements CaptionEngine {
     if (link.turn != _Turn.closing) return;
     link.turnTimer?.cancel();
     _commitInterim(link);
+    if (!link.gotFinal && _giveUnheard(link.turnAudio)) {
+      // Its text may still come late: the check has the turn already.
+      link.committed = '';
+      link.committedAt = _now();
+    }
     link.turn = _Turn.idle;
     link.turnAudio.clear();
-    final held = [...link.held];
-    link.held.clear();
-    for (final b in held.reversed) {
-      _backlog.addFirst(b);
-    }
-    final target = _active;
-    if (target != null && target.ready) _drainBacklog(target); // starts the next turn at the first voice
-  }
-
-  /// Feeds waiting audio to [link] while it stays the one in use.
-  void _drainBacklog(_Link link) {
-    while (_backlog.isNotEmpty && link == _active && link.ready && !link.closed) {
-      _feed(link, _backlog.removeFirst());
-    }
+    _pump(); // the next turn starts at the first voice
   }
 
   /// A turn ends without its final text: what the viewer read is kept.
@@ -436,6 +489,8 @@ class GeminiLiveEngine implements CaptionEngine {
       lang: lang,
       latency: lag != null && !lag.isNegative && lag < const Duration(seconds: 15) ? lag : null,
       audio: !own || link.turnAudio.isEmpty ? null : _pcmOf(link.turnAudio),
+      from: link.turnAudio.isEmpty ? null : link.turnAudio.first.startSample,
+      to: link.turnAudio.isEmpty ? null : link.turnAudio.last.endSample,
       model: link.model,
     ));
   }
@@ -470,15 +525,8 @@ class GeminiLiveEngine implements CaptionEngine {
     final old = _active;
     _active = next;
     _next = null;
-    if (old != null) {
-      final held = [...old.held];
-      old.held.clear();
-      _drain(old);
-      for (final b in held.reversed) {
-        _backlog.addFirst(b);
-      }
-      _drainBacklog(next);
-    }
+    if (old != null) _drain(old);
+    _pump();
     _emit(EngineDebug('session ${next.id} took over from ${old?.id}'));
   }
 
@@ -544,7 +592,7 @@ class GeminiLiveEngine implements CaptionEngine {
       _failures = 0;
       if (link == _active) {
         _emit(const EngineStatus(EngineState.ready));
-        _drainBacklog(link);
+        _pump();
       }
       return;
     }
@@ -589,8 +637,21 @@ class GeminiLiveEngine implements CaptionEngine {
           if (text.isNotEmpty) link.voicedSinceText = 0;
           // A new turn's text can start with the words of the turn before.
           text = stripRepeatedStart(_lastText, text);
-          if (link.turn != _Turn.idle && text.isNotEmpty) link.turnInterim = text;
-          _emit(InterimText(text));
+          if (link.turn != _Turn.idle && text.isNotEmpty) {
+            final began = link.startedAt;
+            if (link.turnInterim.isEmpty && began != null && link.turn == _Turn.open) {
+              _firstTextMs.add(_now().difference(began).inMilliseconds);
+              if (_firstTextMs.length > 9) _firstTextMs.removeAt(0);
+            }
+            link.turnInterim = text;
+          }
+          final a = link.turn == _Turn.idle ? const <AudioBlock>[] : link.turnAudio;
+          // The last words sent are not in the text yet.
+          _emit(a.isEmpty
+              ? InterimText(text)
+              : InterimText(text,
+                  from: a.first.startSample,
+                  to: math.max(a.first.startSample + kBlockSamples, a.last.endSample - _textTrail)));
         }
       }
       if (content['generationComplete'] == true || content['turnComplete'] == true) _turnDone(link);
@@ -640,20 +701,12 @@ class GeminiLiveEngine implements CaptionEngine {
     // The turn the server did not answer is sent again on the next link
     // (its interim text is kept in case the next link fails too).
     final resend = link.turn != _Turn.idle && !link.gotFinal;
-    final lost = [
-      if (resend) ...link.turnAudio,
-      ...link.held,
-    ];
+    final lost = [if (resend) ...link.turnAudio];
     link.turnAudio.clear();
-    link.held.clear();
     _preRoll.clear(); // it may be old by the time a new session is up
     for (final b in lost.reversed) {
       _backlog.addFirst(b);
     }
-    while (_backlog.length > _maxBacklog) {
-      _backlog.removeFirst();
-    }
-
     if (_manual && code == 1007 && (lower.contains('activity') || lower.contains('realtime'))) {
       // This model does not take turns from the app: use the server's.
       _manual = false;
@@ -674,7 +727,7 @@ class GeminiLiveEngine implements CaptionEngine {
     if (next != null && next.ready) {
       _active = next;
       _next = null;
-      _drainBacklog(next);
+      _pump();
       return;
     }
     _active = null;
@@ -730,6 +783,7 @@ class GeminiLiveEngine implements CaptionEngine {
   Future<void> stop() async {
     _stopped = true;
     _retry?.cancel();
+    _pumping?.cancel();
     for (final l in [_active, _next]) {
       if (l != null) _commitInterim(l);
       await l?.close();
@@ -791,8 +845,8 @@ class _Link {
   /// The latest interim text of the turn.
   String turnInterim = '';
 
-  /// Audio that came while the server finished a turn.
-  final held = <AudioBlock>[];
+  /// When the open turn began.
+  DateTime? startedAt;
 
   /// Unvoiced blocks in a row.
   int quiet = 0;

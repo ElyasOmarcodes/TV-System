@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
@@ -12,6 +13,8 @@ import 'app/scope.dart';
 import 'app/settings.dart';
 import 'captions/capture/capture.dart' as capture;
 import 'captions/hub.dart';
+import 'captions/spelling.dart';
+import 'media/relay.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
 
@@ -33,12 +36,25 @@ Future<void> main() async {
       quality: () => settings.quality.value,
       lastGood: settings.goodSource,
       onGood: settings.setGoodSource,
+      relay: createRelay(),
     ),
     hub: CaptionHub(settings: () => settings.engine, transcriptDir: transcripts),
     transcriptDir: transcripts,
   );
   runApp(TvSystemApp(services: services));
   unawaited(catalog.refresh(settings.prefs));
+  unawaited(_loadWords());
+}
+
+/// The Pashto word list, once the first screen stands.
+Future<void> _loadWords() async {
+  await Future<void>.delayed(const Duration(seconds: 2));
+  try {
+    final data = await rootBundle.load('assets/ps_lexicon.bin');
+    PashtoSpeller.shared = await compute(PashtoSpeller.parse, Uint8List.sublistView(data));
+  } catch (e) {
+    debugPrint('word list: $e');
+  }
 }
 
 /// Sets the capture pipe folder; returns the transcripts folder.

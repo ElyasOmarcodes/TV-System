@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../captions/capture/capture.dart';
 import '../captions/hub.dart';
+import '../media/relay.dart';
 import 'catalog.dart';
 import 'channel.dart';
 import 'player.dart';
@@ -15,6 +17,7 @@ class AppServices {
     required this.hub,
     this.transcriptDir,
   }) {
+    hub.router = _route;
     // Keep the heard caption session in step with the player.
     player.status.addListener(_syncCaptions);
     player.current.addListener(_syncCaptions);
@@ -33,6 +36,15 @@ class AppServices {
 
   /// Desktop: the channel list folded away, the player and text larger.
   final theatre = ValueNotifier<bool>(false);
+
+  /// Captions read the player's own download, so text and sound share one
+  /// clock.
+  Future<AudioRoute?> _route(String url, {double? Function()? from}) async {
+    final relay = player.relay;
+    if (relay == null || !relay.supported) return null;
+    final link = await relay.open(url, role: RelayRole.capture, maxBitrate: PlayerController.autoCap, from: from);
+    return link == null ? null : RelayRoute(link, player);
+  }
 
   void _syncCaptions() {
     final c = player.current.value;
@@ -63,6 +75,22 @@ class AppServices {
     );
     return null;
   }
+}
+
+class RelayRoute implements AudioRoute {
+  RelayRoute(this.link, this.player);
+
+  final RelayLink link;
+  final PlayerController player;
+
+  @override
+  String get url => link.url;
+  @override
+  double? get origin => link.origin;
+  @override
+  double? get heard => player.heardOn(link.source);
+  @override
+  void close() => link.close();
 }
 
 abstract final class CaptionHubLimits {

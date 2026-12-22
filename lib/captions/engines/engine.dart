@@ -22,6 +22,10 @@ abstract class CaptionEngine {
 
   Future<void> start();
 
+  /// How long after a word its text comes, as measured so far (null: not
+  /// known yet). The session hands audio over this much before it is heard.
+  Duration? get textDelay;
+
   /// Audio in real time, in order. Must not block.
   void add(AudioBlock block);
 
@@ -35,13 +39,17 @@ sealed class EngineEvent {
 /// Text heard so far in the current utterance; replaced by the next
 /// interim or by the final.
 class InterimText extends EngineEvent {
-  const InterimText(this.text);
+  const InterimText(this.text, {this.from, this.to});
   final String text;
+
+  /// The speech it covers so far, in samples of the session's clock.
+  final int? from;
+  final int? to;
 }
 
 /// A finished piece of caption text.
 class FinalText extends EngineEvent {
-  const FinalText(this.text, {this.lang, this.latency, this.phone = false, this.audio, this.model});
+  const FinalText(this.text, {this.lang, this.latency, this.phone = false, this.audio, this.from, this.to, this.model});
   final String text;
   final String? lang;
   final Duration? latency;
@@ -50,6 +58,10 @@ class FinalText extends EngineEvent {
   /// The speech this text was heard in (16 kHz mono), so the correction
   /// pass can transcribe it again with a stronger model.
   final Int16List? audio;
+
+  /// The place of that speech on the session's audio clock, in samples.
+  final int? from;
+  final int? to;
 
   /// The model that wrote the text.
   final String? model;

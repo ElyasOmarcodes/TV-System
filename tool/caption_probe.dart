@@ -206,6 +206,9 @@ class _DryEngine implements CaptionEngine {
   String get label => 'dry run';
 
   @override
+  Duration? get textDelay => null;
+
+  @override
   Stream<EngineEvent> get events => _events.stream;
 
   @override

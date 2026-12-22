@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import '../dsp/segmenter.dart' show wavBytes;
+import '../dsp/flac.dart';
 import 'model_router.dart';
 
 /// The rules every transcription request carries. Tested on Shariat Ghag,
@@ -91,7 +91,7 @@ Map<String, Object?> transcribeRequest(ModelInfo model, List<Int16List> clips, T
   for (var i = 0; i < clips.length; i++) {
     if (many) parts.add({'text': 'Clip ${i + 1}:'});
     parts.add({
-      'inlineData': {'mimeType': 'audio/wav', 'data': base64Encode(wavBytes(clips[i]))},
+      'inlineData': {'mimeType': 'audio/flac', 'data': base64Encode(flacBytes(clips[i]))},
     });
     if (withDrafts) parts.add({'text': '${many ? 'Draft of clip ${i + 1}' : 'Draft'}: «${drafts[i]}»'});
   }

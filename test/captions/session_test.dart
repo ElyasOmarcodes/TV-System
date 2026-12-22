@@ -86,6 +86,64 @@ void main() {
     });
   });
 
+  test('with a shared stream, the engine works ahead of the ear, never twice', () {
+    fakeAsync((async) {
+      final route = FakeRoute();
+      double? askedFrom;
+      final s = CaptionSession(
+        target: CaptionTarget(id: 'r1', name: 'Radio', urls: const ['http://a/1']),
+        engine: () => engine,
+        audible: true,
+        lead: const Duration(seconds: 1),
+        router: (url, {from}) async {
+          askedFrom = from?.call();
+          return route;
+        },
+        capture: (url, {userAgent}) {
+          opened.add(url);
+          final c = StreamController<CaptureEvent>();
+          captures.add(c);
+          return c.stream;
+        },
+        clock: () => now,
+      );
+      s.start();
+      async.flushMicrotasks();
+      expect(askedFrom, isNull);
+      expect(opened, ['http://127.0.0.1/x']);
+      // The capture begins at 96 s; the player is at 100 s.
+      route.origin = 96;
+      route.heard = 100;
+      captures.last.add(const CaptureStatus(CaptureState.opening));
+      push(120);
+      async.flushMicrotasks();
+      elapse(async, const Duration(milliseconds: 100));
+      // Everything that is there from what is heard now on (8 s).
+      expect(engine.blocks.length, inInclusiveRange(79, 81));
+      expect(engine.blocks.first.streamTime, closeTo(100, 0.11));
+      // The player is paused: at most 15 s are written in advance.
+      push(200);
+      async.flushMicrotasks();
+      elapse(async, const Duration(seconds: 3));
+      expect(engine.blocks.last.streamTime, closeTo(115, 0.15));
+      // The capture is opened again and repeats 2 s: they are not sent twice.
+      captures.last.add(const CaptureStatus(CaptureState.opening));
+      route.origin = 126;
+      route.heard = 120;
+      push(100);
+      async.flushMicrotasks();
+      elapse(async, const Duration(milliseconds: 100));
+      final times = [for (final b in engine.blocks) b.streamTime!];
+      for (var i = 1; i < times.length; i++) {
+        expect(times[i] - times[i - 1], closeTo(0.1, 0.02));
+      }
+      expect(times.last, closeTo(135, 0.15));
+      s.stop();
+      async.flushMicrotasks();
+      expect(route.closed, isTrue);
+    });
+  });
+
   test('a paused player holds the audio', () {
     fakeAsync((async) {
       final s = session(audible: true);
@@ -183,4 +241,16 @@ void main() {
     expect(buildRefiner(t, const EngineSettings(apiKey: 'k', mode: EngineMode.live), ignore), isNull);
     expect(buildRefiner(t, const EngineSettings(apiKey: 'k', mode: EngineMode.clips), ignore), isNull);
   });
+}
+
+class FakeRoute implements AudioRoute {
+  @override
+  String get url => 'http://127.0.0.1/x';
+  @override
+  double? origin;
+  @override
+  double? heard;
+  bool closed = false;
+  @override
+  void close() => closed = true;
 }

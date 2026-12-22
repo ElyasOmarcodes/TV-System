@@ -9,6 +9,9 @@ import 'engines/engine.dart';
 import 'engines/refiner.dart';
 import 'observable.dart';
 import 'policy.dart';
+import 'presenter.dart';
+import 'recent_audio.dart';
+import 'spelling.dart';
 import 'transcript.dart';
 import 'types.dart';
 
@@ -20,9 +23,13 @@ import 'types.dart';
 ///   each finished line with its audio → correction pass ([Refiner]) →
 ///   the line's checked text.
 ///
-/// The channel you are listening to is released at real-time speed, in
-/// step with the player, so text appears with the words. Channels you only
-/// read (the monitor) are released as fast as audio arrives.
+/// The channel you are listening to is released in step with the player:
+/// both read the same download ([AudioRoute]), so the session knows which
+/// moment of the broadcast is heard, and hands each block to the engine
+/// up to [lookAhead] early: the text is written, and mostly checked, before
+/// it is heard, and [view] lights it up with the voice. Without a shared
+/// download (web, unusual streams) a real-time clock is used. Channels you
+/// only read (the monitor) are released as fast as audio arrives.
 class CaptionSession with Observable {
   CaptionSession({
     required this.target,
@@ -31,6 +38,7 @@ class CaptionSession with Observable {
     this.checkWhenNotHeard = true,
     bool audible = false,
     this.lead = Duration.zero,
+    this.router,
     CaptureFactory? capture,
     String? transcriptDir,
     DateTime Function()? clock,
@@ -60,8 +68,55 @@ class CaptionSession with Observable {
 
   /// Audio is given to the engine this much ahead of the player, to make
   /// up for the engine's own delay (the capture decoder runs ahead of
-  /// playback, so this audio exists already).
+  /// playback, so this audio exists already). Used until the engine has
+  /// measured its delay.
   final Duration lead;
+
+  /// Shares one download with the player.
+  final AudioRouter? router;
+  AudioRoute? _route;
+  int _routing = 0;
+
+  /// The stream time of the next sample the capture will give, and of the
+  /// last one it gave before it was opened again.
+  double? _next;
+  bool _reopened = true;
+
+  /// How far ahead of the ear the engine may work.
+  static const lookAhead = Duration(seconds: 15);
+
+  final _presenter = CaptionPresenter();
+  CaptionView _view = CaptionView.empty;
+
+  /// What is on screen now: finished lines, and the words of the line that
+  /// is being spoken.
+  CaptionView get view => _view;
+
+  /// The sample that is heard now; null when nobody listens or the place
+  /// is not known.
+  int? get heardSample {
+    if (!_audible) return null;
+    final h = _route?.heard;
+    return h == null ? null : recent.sampleAt(h);
+  }
+
+  /// How long before it is heard the newest text was ready.
+  Duration? get ahead {
+    final at = heardSample, to = captions.openTo ?? captions.lines.lastOrNull?.to;
+    if (at == null || to == null || to <= at) return at == null ? null : Duration.zero;
+    return Duration(milliseconds: (to - at) * 1000 ~/ kSampleRate);
+  }
+
+  void _show() {
+    final v = _presenter.show(captions.lines,
+        open: captions.openText, openFrom: captions.openFrom, openTo: captions.openTo, at: heardSample);
+    if (v == _view) return;
+    _view = v;
+    notifySoon();
+  }
+
+  /// The last two minutes of sound: evidence for alerts.
+  final recent = RecentAudio();
 
   late final CaptionAssembler captions;
   late final TranscriptWriter _writer;
@@ -82,6 +137,9 @@ class CaptionSession with Observable {
   /// Loudness of the last block, dBFS.
   double level = -90;
   AudioScene scene = AudioScene.unknown;
+
+  /// The scene of the last block given to the engine.
+  AudioScene _fed = AudioScene.unknown;
   String engineLabel = '';
   int _urlIndex = 0;
   int _captureFailures = 0;
@@ -92,8 +150,8 @@ class CaptionSession with Observable {
   final debug = ListQueue<String>();
 
   // Jitter buffer.
-  final _queue = ListQueue<Int16List>();
-  static const _maxQueue = 300; // 30 s
+  final _queue = ListQueue<(Int16List, double?)>();
+  static const _maxQueue = 1200; // 2 minutes: the player was paused
   final _analyzer = AudioAnalyzer();
   DateTime? _due;
   int _samples = 0;
@@ -145,20 +203,75 @@ class CaptionSession with Observable {
       ..onClosed = _onLineClosed;
     _engineSub = engine.events.listen(_onEngine);
     await engine.start();
-    _startCapture();
     _ticker = Timer.periodic(const Duration(milliseconds: 50), (_) => _tick());
+    _startCapture();
   }
 
   void _startCapture() {
     _captureSub?.cancel();
+    _captureSub = null;
     _captureRunning = false;
-    _captureSub = _capture(url).listen(_onCapture);
+    _reopened = true;
+    final router = this.router;
+    final to = url;
+    if (router == null) {
+      _captureSub = _capture(to).listen(_onCapture);
+      return;
+    }
+    final n = ++_routing;
+    unawaited(() async {
+      AudioRoute? route;
+      try {
+        route = await router(to, from: _wanted);
+      } catch (e) {
+        _log('relay: $e');
+      }
+      if (n != _routing || _ticker == null) {
+        route?.close();
+        return;
+      }
+      _route?.close();
+      _route = route;
+      _next = null;
+      _captureSub = _capture(route?.url ?? to).listen(_onCapture);
+    }());
   }
+
+  /// Where in the broadcast the capture should begin: after the last sound
+  /// it gave, or with what is heard now.
+  double? _wanted() {
+    final heard = _audible ? _route?.heard : null;
+    final next = _next;
+    if (next == null) return heard;
+    return heard != null && heard - next > 30 ? heard : next;
+  }
+
+  /// The stream time of a new block; null when it was given already.
+  (double?, bool) _place(int samples) {
+    final route = _route;
+    if (_reopened) {
+      _reopened = false;
+      final origin = route?.origin;
+      if (origin == null) {
+        _next = null;
+        return (null, true);
+      }
+      _skipTo = _next ?? (_audible ? route?.heard : null) ?? origin;
+      _next = origin;
+    }
+    final at = _next;
+    if (at == null) return (null, true);
+    _next = at + samples / kSampleRate;
+    return (at, _next! > _skipTo + 0.02);
+  }
+
+  double _skipTo = 0;
 
   void _onCapture(CaptureEvent e) {
     switch (e) {
       case CapturePcm(:final pcm):
-        _queue.add(pcm);
+        final (at, fresh) = _place(pcm.length);
+        if (fresh) _queue.add((pcm, at));
         while (_queue.length > _maxQueue) {
           _queue.removeFirst();
         }
@@ -170,6 +283,7 @@ class CaptionSession with Observable {
         }
       case CaptureStatus(:final state, :final message):
         _log('capture ${state.name}${message == null ? '' : ': $message'}');
+        if (state == CaptureState.retrying || state == CaptureState.opening) _reopened = true;
         if (state == CaptureState.retrying) {
           _captureRunning = false;
           _captureFailures++;
@@ -189,10 +303,10 @@ class CaptionSession with Observable {
 
   void _onEngine(EngineEvent e) {
     switch (e) {
-      case InterimText(:final text):
-        captions.setInterim(text);
-        notifySoon();
-      case FinalText(:final text, :final lang, :final latency, :final phone, :final audio):
+      case InterimText(:final text, :final from, :final to):
+        captions.setInterim(_spell(text, sure: false), from: from, to: to);
+        _show();
+      case FinalText(:final text, :final lang, :final latency, :final phone, :final audio, :final from, :final to):
         int? piece;
         if (audio != null && _refiner != null) {
           piece = _pieceId++;
@@ -200,8 +314,13 @@ class CaptionSession with Observable {
           // Pieces that never made it into a line (dropped as repeats).
           if (_pieces.length > 40) _pieces.remove(_pieces.keys.first);
         }
-        final added = captions.addFinal(text,
-            lang: lang, latency: latency, phone: phone || scene == AudioScene.phone, segment: piece);
+        final added = captions.addFinal(_spell(text),
+            lang: lang,
+            latency: latency,
+            phone: phone || (from == null || to == null ? _fed == AudioScene.phone : recent.mostly(AudioScene.phone, from, to)),
+            segment: piece,
+            from: from,
+            to: to);
         if (!added && piece != null) _pieces.remove(piece);
         notifySoon();
       case EnginePending(:final count):
@@ -250,8 +369,9 @@ class CaptionSession with Observable {
     if (text == null) {
       captions.keep(lineId);
     } else {
-      captions.revise(lineId, text, model: model);
+      captions.revise(lineId, _spell(text), model: model);
     }
+    _show();
     notifySoon();
   }
 
@@ -261,6 +381,13 @@ class CaptionSession with Observable {
     if (engine != null && _queue.isNotEmpty) {
       if (!_audible) {
         while (_queue.isNotEmpty) {
+          _release(engine, now);
+        }
+        _due = now;
+      } else if (_route?.heard case final double heard) {
+        // What the player holds ready is written before it is heard.
+        final until = heard + lookAhead.inMilliseconds / 1000;
+        while (_queue.isNotEmpty && (_queue.first.$2 ?? 0) <= until) {
           _release(engine, now);
         }
         _due = now;
@@ -281,22 +408,40 @@ class CaptionSession with Observable {
     final rev = captions.revision;
     captions.tick();
     if (captions.revision != rev) notifySoon(); // a pause closed the line
+    _show();
+    _hear();
     if (++_levelTicks % 4 == 0) meter.notifySoon(); // level meter at 5 Hz
   }
 
   void _release(CaptionEngine engine, DateTime now) {
-    final pcm = _queue.removeFirst();
+    final (pcm, at) = _queue.removeFirst();
     final info = _analyzer.analyze(pcm);
-    final block = AudioBlock(pcm: pcm, startSample: _samples, info: info)..releasedAt = now;
+    final block = AudioBlock(pcm: pcm, startSample: _samples, info: info)
+      ..releasedAt = now
+      ..streamTime = at;
+    recent.add(block);
+    _presenter.voice.add(block);
     _samples += pcm.length;
-    level = info.db;
-    if (info.scene != scene) {
-      scene = info.scene;
+    if (info.scene != _fed) {
+      _fed = info.scene;
       final rev = captions.revision;
-      captions.setScene(scene);
+      captions.setScene(_fed, at: block.startSample);
       if (captions.revision != rev) notifySoon(); // a music or phone marker
     }
     engine.add(block);
+  }
+
+  /// Pashto written right, from the word list on the device.
+  String _spell(String text, {bool sure = true}) =>
+      target.afghan ? PashtoSpeller.shared?.fix(text, soundAlike: sure) ?? text : text;
+
+  /// Level and scene of what is heard now (or of the newest sound).
+  void _hear() {
+    final at = heardSample;
+    final i = (at == null ? null : recent.at(at)?.info) ?? recent.last?.info;
+    if (i == null) return;
+    level = i.db;
+    scene = i.scene;
   }
 
   void _set(SessionState s, String? msg) {
@@ -319,6 +464,9 @@ class CaptionSession with Observable {
   Future<void> stop() async {
     _ticker?.cancel();
     _ticker = null;
+    _routing++;
+    _route?.close();
+    _route = null;
     // The capture worker shuts down by itself; no need to wait for it.
     unawaited(_captureSub?.cancel());
     _captureSub = null;
@@ -331,6 +479,7 @@ class CaptionSession with Observable {
     _refiner?.stop();
     _refiner = null;
     captions.keepAll();
+    _view = CaptionView(lines: captions.lines.length);
     _pieces.clear();
     await _writer.close();
     _queue.clear();

@@ -51,6 +51,8 @@ class CaptionAssembler {
   final List<int> _latenciesMs = [];
   final List<int> _openSegments = [];
   bool _openNoAudio = false;
+  int? _openFrom;
+  int? _openTo;
   final Map<int, CaptionLine> _checking = {};
 
   /// Finished lines wait here until every earlier line is finished, so the
@@ -69,7 +71,18 @@ class CaptionAssembler {
     return Duration(milliseconds: s[s.length ~/ 2]);
   }
 
-  void setInterim(String text) {
+  int? _interimFrom;
+  int? _interimTo;
+
+  /// Finished pieces and the words being recognised, as one text, and the
+  /// speech it covers.
+  String get openText => interim.isEmpty ? open : (open.isEmpty ? interim : '$open $interim');
+  int? get openFrom => _openFrom ?? _interimFrom;
+  int? get openTo => interim.isEmpty ? _openTo : _interimTo;
+
+  void setInterim(String text, {int? from, int? to}) {
+    _interimFrom = from;
+    _interimTo = to;
     final t = _collapseLoops(text.trim());
     if (t == interim) return;
     interim = _isJunk(t) ? '' : t;
@@ -84,7 +97,7 @@ class CaptionAssembler {
 
   /// Adds finished text ([segment]: the engine piece it came from).
   /// Returns false when it was dropped as junk.
-  bool addFinal(String text, {String? lang, Duration? latency, bool phone = false, int? segment}) {
+  bool addFinal(String text, {String? lang, Duration? latency, bool phone = false, int? segment, int? from, int? to}) {
     interim = '';
     revision++;
     var t = _collapseLoops(text.trim());
@@ -132,6 +145,8 @@ class CaptionAssembler {
     } else {
       _openNoAudio = true; // part of the line has no known audio: not checked
     }
+    _openFrom ??= from;
+    _openTo = to ?? _openTo;
     _lastFinal = now;
     // A very long piece (with the server's own turns, a fluent speaker can
     // give a minute of text at once) becomes several lines; those are not
@@ -227,7 +242,7 @@ class CaptionAssembler {
   int _indexOf(int id) {
     for (var i = lines.length - 1; i >= 0; i--) {
       if (lines[i].id == id) return i;
-      if (lines[i].id < id) break;
+      if (lines[i].id < id - 4) break; // (a marker can stand after its line)
     }
     return -1;
   }
@@ -250,7 +265,10 @@ class CaptionAssembler {
   }
 
   /// The analyser's scene, to start music and phone markers.
-  void setScene(AudioScene s) {
+  ///
+  /// [at]: where it begins, in samples (engine text comes later than the
+  /// scene: lines spoken before it are put in front of the marker).
+  void setScene(AudioScene s, {int? at}) {
     if (s == _scene) return;
     final before = _scene;
     _scene = s;
@@ -258,10 +276,10 @@ class CaptionAssembler {
     if (s == AudioScene.music) {
       _close();
       interim = '';
-      _marker('♪ موسیقي', LineKind.music);
+      _marker('♪ موسیقي', LineKind.music, at);
     } else if (s == AudioScene.phone) {
       _close();
-      _marker('📞 تلیفوني اړیکه', LineKind.phone);
+      _marker('📞 تلیفوني اړیکه', LineKind.phone, at);
     } else if (before == AudioScene.phone && s == AudioScene.speech) {
       _close();
     }
@@ -285,10 +303,10 @@ class CaptionAssembler {
     revision++;
   }
 
-  void _marker(String text, LineKind kind) {
+  void _marker(String text, LineKind kind, [int? at]) {
     // One marker per episode: do not stack "♪" lines.
     if (lines.isNotEmpty && lines.last.kind == kind && lines.last.text == text) return;
-    _push(CaptionLine(id: _id++, text: text, at: _now(), kind: kind));
+    _push(CaptionLine(id: _id++, text: text, at: _now(), kind: kind, from: at, to: at));
   }
 
   void _close() {
@@ -315,7 +333,11 @@ class CaptionAssembler {
       kind: LineKind.speech,
       state: check ? TextState.checking : TextState.live,
       segments: List.unmodifiable(_openSegments),
+      from: _openFrom,
+      to: _openTo,
     );
+    _openFrom = null;
+    _openTo = null;
     open = '';
     _openLang = null;
     _openLatency = null;
@@ -331,7 +353,15 @@ class CaptionAssembler {
   }
 
   void _push(CaptionLine line, {bool finished = true}) {
-    lines.add(line);
+    // The words before a song can be written after the song was heard.
+    var i = lines.length;
+    final from = line.from;
+    if (from != null && line.kind == LineKind.speech) {
+      while (i > 0 && lines[i - 1].kind != LineKind.speech && (lines[i - 1].from ?? 0) > from) {
+        i--;
+      }
+    }
+    lines.insert(i, line);
     if (lines.length > maxLines) lines.removeRange(0, lines.length - maxLines);
     revision++;
     if (finished && _toWrite.isEmpty) {

@@ -46,7 +46,7 @@ void main() {
     }
   }
 
-  test('sends WAV clips with the prompt and shows the text', () {
+  test('sends FLAC clips with the prompt and shows the text', () {
     fakeAsync((async) {
       final bodies = <Map<String, dynamic>>[];
       final client = MockClient((req) async {
@@ -68,8 +68,8 @@ void main() {
       expect(bodies, isNotEmpty);
       final parts = (bodies.first['contents'] as List).first['parts'] as List;
       final inline = (parts.first as Map)['inlineData'] as Map;
-      expect(inline['mimeType'], 'audio/wav');
-      expect(utf8.decode(base64Decode(inline['data'] as String).sublist(0, 4)), 'RIFF');
+      expect(inline['mimeType'], 'audio/flac');
+      expect(utf8.decode(base64Decode(inline['data'] as String).sublist(0, 4)), 'fLaC');
       expect((parts.last as Map)['text'], contains('usually speaks Pashto; write the language actually spoken'));
       expect(jsonEncode(bodies.first['systemInstruction']), contains('Never complete'));
       // Gemini 3 thinks for seconds unless told not to.

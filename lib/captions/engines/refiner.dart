@@ -127,6 +127,8 @@ class Refiner {
     while (_inFlight < 2 && _queue.isNotEmpty) {
       final waited = now.difference(_queue.first.queuedAt);
       final audio = _queue.fold<Duration>(Duration.zero, (s, j) => s + j.length);
+      // The heard channel's text should be checked before it is heard.
+      final gather = watched ? this.gather * 0.4 : this.gather;
       if (_queue.length < _maxBatch && audio < const Duration(seconds: 10) && waited < gather) {
         _later(gather - waited);
         return;

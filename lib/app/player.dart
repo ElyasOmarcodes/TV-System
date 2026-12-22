@@ -4,7 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../media/relay.dart';
 import 'channel.dart';
+import 'play_clock.dart';
 import 'settings.dart';
 
 enum PlayerStatus { idle, loading, playing, buffering, paused, error }
@@ -21,6 +23,10 @@ enum PlayerStatus { idle, loading, playing, buffering, paused, error }
 ///   after a fixed 15 s.
 /// * The source that worked last for a channel is tried first next time.
 /// * HTTP streams reconnect by themselves after a dropped connection.
+///
+/// And made to feel light: a tap shows its result at once, whatever mpv
+/// is doing; the stream comes through the [StreamRelay], which has the
+/// playlist and the first piece on the way before mpv asks.
 class PlayerController {
   PlayerController({
     this.enabled = true,
@@ -28,6 +34,7 @@ class PlayerController {
     this.lastGood,
     this.onGood,
     this.clock = DateTime.now,
+    this.relay,
   }) : _quality = quality ?? (() => StreamQuality.auto);
 
   /// False in widget tests (no native player there).
@@ -38,6 +45,27 @@ class PlayerController {
   final String? Function(String id)? lastGood;
   final void Function(String id, String url)? onGood;
   final DateTime Function() clock;
+
+  /// One download shared with the captions; null: play addresses directly.
+  final StreamRelay? relay;
+  RelayLink? _link;
+  int _opening = 0;
+  late final _clock = PlayClock(clock);
+
+  /// The moment of [source] that is heard now, in seconds on its clock;
+  /// null when the player is not playing that very download.
+  double? heardOn(RelaySource source) {
+    final l = _link;
+    final o = l?.origin;
+    if (l == null || o == null || l.source != source || status.value == PlayerStatus.loading) return null;
+    return o + _clock.seconds;
+  }
+
+  /// What the user asked for last, until mpv reports the same.
+  bool? _want;
+  DateTime? _wantAt;
+  DateTime? _pausedAt;
+  final _sent = <String, String>{};
 
   final current = ValueNotifier<Channel?>(null);
   final status = ValueNotifier<PlayerStatus>(PlayerStatus.idle);
@@ -80,6 +108,7 @@ class PlayerController {
     );
     _subs
       ..add(p.stream.playing.listen((_) => _sync()))
+      ..add(p.stream.position.listen(_clock.report))
       ..add(p.stream.buffering.listen((_) => _sync()))
       ..add(p.stream.bufferingPercentage.listen((v) {
         buffered.value = v;
@@ -101,8 +130,28 @@ class PlayerController {
   /// Video output, made the first time a TV channel is shown.
   VideoController get video => _video ??= VideoController(_p);
 
+  /// The most bits per second to ask for.
+  int get _cap => switch (_quality()) {
+        StreamQuality.high => 1 << 40,
+        StreamQuality.low || StreamQuality.audio => 0,
+        StreamQuality.auto => _low ? 0 : autoCap,
+      };
+
+  bool _soundOnly(Channel c) => c.isRadio || _quality() == StreamQuality.audio;
+
+  /// A finger or the pointer is on [c]: get its stream ready.
+  void warm(Channel c) {
+    if (!enabled || current.value?.id == c.id || c.sources.isEmpty) return;
+    final good = lastGood?.call(c.id);
+    relay?.warm(good != null && c.sources.contains(good) ? good : c.sources.first,
+        maxBitrate: _quality() == StreamQuality.auto ? autoCap : _cap, soundOnly: _soundOnly(c));
+  }
+
   Future<void> play(Channel c) async {
+    final before = current.value;
     current.value = c;
+    // The old channel falls silent at once.
+    if (before != null && before.id != c.id && enabled) unawaited(_player?.pause());
     final good = lastGood?.call(c.id);
     _order = good != null && c.sources.contains(good) ? [good, ...c.sources.where((u) => u != good)] : c.sources;
     _source = 0;
@@ -114,7 +163,7 @@ class PlayerController {
 
   /// mpv settings for the chosen quality; set before each open.
   @visibleForTesting
-  Map<String, String> properties({required bool radio}) {
+  Map<String, String> properties({required bool radio, bool relayed = false, bool hls = false}) {
     final q = _quality();
     final bitrate = switch (q) {
       StreamQuality.high => 'max',
@@ -127,15 +176,22 @@ class PlayerController {
       // Wait at most 20 s for a server, then try again or move on.
       'network-timeout': '20',
       // Plain HTTP radio streams: come back after a dropped connection.
-      'stream-lavf-o': 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=4',
+      // Not for HLS: ffmpeg takes the end of every piece without a stated
+      // length for a lost connection and waits 1 to 4 s each time. The
+      // relay reconnects by itself.
+      'stream-lavf-o': relayed || hls
+          ? ''
+          : 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=4',
       // HLS: retry a lost segment instead of failing the stream.
-      'demuxer-lavf-o': 'seg_max_retry=4',
+      'demuxer-lavf-o': relayed ? 'seg_max_retry=4,live_start_index=0,allowed_extensions=ALL' : 'seg_max_retry=4',
+      // One quality only: a short look at the stream is enough.
+      'demuxer-lavf-analyzeduration': relayed ? '1.5' : '0',
       // Read ahead and start (or resume after a stall) only with 2 s in
       // hand, so a slow line plays steadily instead of stuttering.
       'cache': 'yes',
       'demuxer-readahead-secs': '20',
       'cache-pause-initial': 'yes',
-      'cache-pause-wait': '2',
+      'cache-pause-wait': relayed ? '1' : '2',
     };
   }
 
@@ -143,6 +199,9 @@ class PlayerController {
     final u = url;
     final c = current.value;
     if (u == null || c == null) return;
+    final n = ++_opening;
+    _want = null;
+    _pausedAt = null;
     status.value = PlayerStatus.loading;
     message.value = null;
     buffered.value = 0;
@@ -151,17 +210,36 @@ class PlayerController {
     _lastBuffer = Duration.zero;
     _arm(const Duration(seconds: 15));
     if (!enabled) return;
+    RelayLink? link;
+    try {
+      link = await relay?.open(u, role: RelayRole.player, maxBitrate: _cap, soundOnly: _soundOnly(c));
+    } on RelayRefused catch (e) {
+      if (n == _opening) _next('$e');
+      return;
+    } catch (e) {
+      debugPrint('relay: $e'); // mpv may still manage
+    }
+    if (n != _opening) {
+      link?.close();
+      return;
+    }
+    _link?.close();
+    _link = link;
+    _clock.reset();
     final p = _p;
-    if (p.platform case final NativePlayer n) {
-      for (final e in properties(radio: c.isRadio).entries) {
+    if (p.platform case final NativePlayer native) {
+      for (final e in properties(radio: c.isRadio, relayed: link != null, hls: u.contains('.m3u8')).entries) {
+        if (_sent[e.key] == e.value) continue;
+        _sent[e.key] = e.value;
         try {
-          await n.setProperty(e.key, e.value);
+          await native.setProperty(e.key, e.value);
         } catch (err) {
           debugPrint('mpv ${e.key}: $err');
         }
       }
     }
-    await p.open(Media(u), play: true);
+    if (n != _opening) return;
+    await p.open(Media(link?.url ?? u), play: true);
   }
 
   /// Gives up on a source only if nothing arrived for 15 s, or after a
@@ -212,6 +290,12 @@ class PlayerController {
     if (status.value == PlayerStatus.error) return;
     final s = p.state;
     final was = status.value;
+    final want = _want;
+    if (want != null) {
+      // mpv has not come to the user's last tap yet: keep showing it.
+      if (s.playing != want && clock().difference(_wantAt!) < const Duration(seconds: 3)) return;
+      _want = null;
+    }
     PlayerStatus next;
     if (s.buffering) {
       next = was == PlayerStatus.loading ? PlayerStatus.loading : PlayerStatus.buffering;
@@ -227,6 +311,7 @@ class PlayerController {
       next = was == PlayerStatus.loading ? PlayerStatus.loading : PlayerStatus.paused;
     }
     if (was == PlayerStatus.playing && next == PlayerStatus.buffering) _stalled();
+    _clock.running = next == PlayerStatus.playing;
     status.value = next;
   }
 
@@ -259,9 +344,37 @@ class PlayerController {
   }
 
   Future<void> toggle() async {
-    if (status.value == PlayerStatus.error) return retry();
-    if (enabled) await _p.playOrPause();
+    switch (status.value) {
+      case PlayerStatus.error:
+        return retry();
+      case PlayerStatus.idle:
+        return;
+      case PlayerStatus.loading:
+        return stop();
+      case PlayerStatus.playing:
+      case PlayerStatus.buffering:
+        _tap(false);
+        _pausedAt = clock();
+        if (enabled) await _p.pause();
+      case PlayerStatus.paused:
+        final since = _pausedAt;
+        // After a long pause the old sound is gone: go to what is on now.
+        if (since != null && clock().difference(since) > const Duration(seconds: 45)) return _open();
+        _tap(true);
+        if (enabled) await _p.play();
+    }
   }
+
+  /// Shows the result of a tap before mpv has done it.
+  void _tap(bool playing) {
+    _want = playing;
+    _wantAt = clock();
+    _clock.running = playing;
+    status.value = playing ? PlayerStatus.playing : PlayerStatus.paused;
+  }
+
+  /// Leaves the pause behind and plays what is on air now.
+  Future<void> goLive() => current.value == null ? Future.value() : _open();
 
   Future<void> retry() async {
     _source = 0;
@@ -280,9 +393,13 @@ class PlayerController {
 
   Future<void> stop() async {
     _watchdog?.cancel();
+    _opening++;
+    _want = null;
     current.value = null;
     status.value = PlayerStatus.idle;
     message.value = null;
+    _link?.close();
+    _link = null;
     await _player?.stop();
   }
 

@@ -74,6 +74,9 @@ class FakeEngine implements CaptionEngine {
   bool stopped = false;
 
   @override
+  Duration? textDelay;
+
+  @override
   String get label => 'fake';
 
   @override

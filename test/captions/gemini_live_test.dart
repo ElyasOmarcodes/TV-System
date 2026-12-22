@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:tv_system/captions/engines/engine.dart';
 import 'package:tv_system/captions/engines/gemini_live.dart';
+import 'package:tv_system/captions/text_fix.dart';
 import 'package:tv_system/captions/types.dart';
 
 import 'fakes.dart';
@@ -15,6 +16,7 @@ void main() {
   late List<FakeSocket> sockets;
   late List<EngineEvent> events;
   late DateTime now;
+  late int fed;
 
   GeminiLiveEngine engine({GeminiLiveConfig? config}) {
     final e = GeminiLiveEngine(
@@ -33,6 +35,7 @@ void main() {
   setUp(() {
     sockets = [];
     events = [];
+    fed = 0;
     now = DateTime(2026, 12, 22, 9);
   });
 
@@ -49,9 +52,8 @@ void main() {
   void feed(GeminiLiveEngine e, FakeAsync async, Duration d,
       {bool voiced = true, AudioScene scene = AudioScene.speech}) {
     final end = now.add(d);
-    var i = 0;
     while (now.isBefore(end)) {
-      e.add(block(i++, voiced: voiced, at: now, scene: scene));
+      e.add(block(fed++, voiced: voiced, at: now, scene: scene));
       now = now.add(kBlockDuration);
       async.elapse(kBlockDuration);
     }
@@ -355,7 +357,75 @@ void main() {
       expect(sockets, hasLength(2));
       final s2 = sockets.last..server({'setupComplete': {}});
       async.flushMicrotasks();
+      // It goes up faster than speech, but not all at once: the server
+      // answers a burst much later.
+      expect(s2.audioCount, lessThan(20));
+      feed(e, async, const Duration(seconds: 2), voiced: false);
       expect(s2.audioCount, greaterThanOrEqualTo(30));
+    });
+  });
+
+  test('a turn with speech and no text goes to the check with its audio', () {
+    fakeAsync((async) {
+      final e = engine(config: const GeminiLiveConfig(apiKey: 'KEY', refined: true));
+      e.start();
+      final s = open(e, async);
+      feed(e, async, const Duration(seconds: 3));
+      feed(e, async, const Duration(milliseconds: 1200), voiced: false);
+      s.server({
+        'serverContent': {'generationComplete': true},
+      });
+      async.flushMicrotasks();
+      final f = events.whereType<FinalText>().single;
+      expect(f.text, unheardMark);
+      expect(f.audio!.length, greaterThanOrEqualTo(3 * 16000));
+      expect(f.to! - f.from!, greaterThanOrEqualTo(3 * 16000 - 3 * kBlockSamples));
+      expect(e.unheard, 1);
+    });
+  });
+
+  test('nothing said is lost while Gemini cannot be reached: old audio goes to the check', () {
+    fakeAsync((async) {
+      final e = engine(config: const GeminiLiveConfig(apiKey: 'KEY', refined: true));
+      e.start();
+      feed(e, async, const Duration(seconds: 60)); // never ready
+      final given = events.whereType<FinalText>().toList();
+      expect(given, isNotEmpty);
+      final checked = given.fold<int>(0, (n, f) => n + f.audio!.length) ~/ kBlockSamples;
+      expect(checked, greaterThanOrEqualTo(600 - 450));
+      // Without a gap between the pieces.
+      for (var i = 1; i < given.length; i++) {
+        expect(given[i].from, given[i - 1].to);
+      }
+    });
+  });
+
+  test('measures how late text is', () {
+    fakeAsync((async) {
+      final e = engine();
+      e.start();
+      final s = open(e, async);
+      expect(e.textDelay, isNull);
+      for (var i = 0; i < 3; i++) {
+        feed(e, async, const Duration(milliseconds: 900));
+        s.server({
+          'serverContent': {
+            'interimInputTranscription': {'text': 'سلام $i'},
+          },
+        });
+        async.flushMicrotasks();
+        feed(e, async, const Duration(milliseconds: 2300));
+        feed(e, async, const Duration(milliseconds: 1200), voiced: false);
+        s.server({
+          'serverContent': {
+            'inputTranscription': {'text': 'سلام علیکم $i'},
+            'generationComplete': true,
+          },
+        });
+        async.flushMicrotasks();
+        feed(e, async, const Duration(seconds: 1), voiced: false);
+      }
+      expect(e.textDelay!.inMilliseconds, inInclusiveRange(800, 1000));
     });
   });
 
