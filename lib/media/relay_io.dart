@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'frame_clock.dart';
 import 'hls.dart';
+import 'mp4.dart';
 import 'relay_api.dart';
 
 StreamRelay createRelay() => IoRelay();
@@ -586,9 +587,25 @@ class _Source implements RelaySource {
     await list.refresh();
     final segs = [for (final s in list.segs) if (s.end > from && s.start < to) s];
     if (segs.isEmpty) return null;
+    final picture = await _joined(list, segs);
+    if (picture == null) return null;
+    final start = segs.first.start, end = segs.last.end;
+    if (segs.first.info.map == null) {
+      return MediaClip(picture, segs.first.ext == 'aac' ? 'aac' : 'ts', start, end);
+    }
+    Uint8List? sound;
+    final other = v.$2;
+    if (other != null) {
+      await other.refresh();
+      final heard = [for (final s in other.segs) if (s.end > start + 0.1 && s.start < end - 0.1) s];
+      if (heard.isNotEmpty) sound = await _joined(other, heard);
+    }
+    return MediaClip(joinMp4(picture, sound) ?? joinMp4(picture) ?? picture, 'mp4', start, end);
+  }
+
+  Future<Uint8List?> _joined(_Playlist list, List<_Seg> segs) async {
     final out = BytesBuilder(copy: false);
-    final map = segs.first.info.map;
-    if (map != null) {
+    if (segs.first.info.map != null) {
       final data = await list.mapOf(segs.first.info).load();
       if (data == null) return null;
       out.add(data);
@@ -597,9 +614,7 @@ class _Source implements RelaySource {
       final data = await s.load();
       if (data != null) out.add(data);
     }
-    if (out.isEmpty) return null;
-    final ext = map != null ? 'mp4' : segs.first.ext == 'aac' ? 'aac' : 'ts';
-    return MediaClip(out.takeBytes(), ext, segs.first.start, segs.last.end);
+    return out.isEmpty ? null : out.takeBytes();
   }
 
   void dispose() {

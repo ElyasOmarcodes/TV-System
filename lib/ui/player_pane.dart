@@ -265,15 +265,7 @@ class _RadioStage extends StatelessWidget {
     final app = AppScope.of(context);
     return Container(
       width: double.infinity,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        gradient: const LinearGradient(
-          begin: Alignment.topRight,
-          end: Alignment.bottomLeft,
-          colors: [Color(0xFF2F4FDD), AppColors.lapisDeep, AppColors.stage],
-          stops: [0, 0.55, 1],
-        ),
-      ),
+      decoration: const ColorField([Color(0xFF2F4FDD), AppColors.lapisDeep, AppColors.stage], stops: [0, 0.55, 1], radius: 24),
       child: LayoutBuilder(builder: (context, box) {
         final small = box.maxHeight < 260;
         return Stack(alignment: Alignment.center, children: [
@@ -324,18 +316,16 @@ class VoiceField extends StatelessWidget {
   Widget build(BuildContext context) {
     final hub = AppScope.of(context).hub;
     return RepaintBoundary(
-      child: ListenableBuilder(
+      child: LiveBuilder(
         listenable: ObservableListenable(hub),
         builder: (context, _) {
           final s = hub.sessionOf(id);
           if (s == null) return const CustomPaint(painter: _Rings(0.35));
-          return ListenableBuilder(
+          return LiveBuilder(
             listenable: ObservableListenable(s.meter),
-            builder: (context, _) => TweenAnimationBuilder<double>(
-              tween: Tween(end: ((s.level + 55) / 45).clamp(0.0, 1.0)),
-              duration: const Duration(milliseconds: 190),
-              builder: (context, v, _) => CustomPaint(painter: _Rings(v)),
-            ),
+            // (No tween: it would draw sixty frames a second for as long as
+            // a radio plays.)
+            builder: (context, _) => CustomPaint(painter: _Rings(((s.level + 55) / 45).clamp(0.0, 1.0))),
           );
         },
       ),
@@ -638,7 +628,7 @@ class CcButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    return ListenableBuilder(
+    return LiveBuilder(
       listenable: ObservableListenable(app.hub),
       builder: (context, _) {
         final on = app.hub.isOn(channel.id);
@@ -696,7 +686,7 @@ class _TextPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final body = ListenableBuilder(
+    final body = LiveBuilder(
       listenable: Listenable.merge([ObservableListenable(app.hub), app.settings.apiKey]),
       builder: (context, _) {
         final s = app.hub.sessionOf(channel.id);

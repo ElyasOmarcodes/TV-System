@@ -1,3 +1,4 @@
+// ignore_for_file: avoid_print
 // Asks the real judge about a few made-up passages:
 //   GEMINI_API_KEY=… dart run tool/judge_probe.dart
 import 'dart:io';

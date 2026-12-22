@@ -1,4 +1,4 @@
-# د ټي وي سیستم بنسټ — TV-System architecture
+# د غږلیک بنسټ — Ghaglik architecture
 
 > پښتو لومړی، English below.
 
@@ -273,6 +273,31 @@
 - اپ پخپله د یوه CPU core شاوخوا ۳۶٪ کاروي: main ۱۷٪ او raster ۱۱٪.
 - پاتې CPU د سافټویر رنډر (llvmpipe) و. په ریښتیني کمپیوټر کې دا کار GPU کوي.
 
+## ۱۴. اتم پړاو: v0.8
+
+**متن او غږ یو ساعت لري** (`lib/media/`).
+- لامل: پخوا لوبغاړي او لیکونکي هر یوه جلا جریان اخیسته. د دواړو ترمنځ واټن
+  بدلېده، او اپ د نیولو لپاره جملې غورځولې.
+- اوس یوه ریله (`relay_io.dart`) په `127.0.0.1` کې د جریان یوه کاپي اخلي او دواړو
+  ته یې ورکوي. لیکونکی مخکې ځي، لوبغاړی څو ثانیې وروسته؛ متن د لوبغاړي له ساعت
+  سره ښکاره کېږي (`lib/captions/presenter.dart`).
+- اندازه: بشپړ متن د اورېدو نه مخکې چمتو و، منځنی ۳٫۷ ثانیې (تلویزیون) او ۶٫۸
+  ثانیې (راډیو).
+
+**د غږ پېژندنه** (`lib/captions/dsp/scene_net.dart`). په جوړ شوي ازمایښتي غږ کې سم
+ځوابونه: خبرې ۹۸٪، موسیقي ۹۷٪، ټلیفون ۹۸٪. په ریښتیني خپرونه کې دا شمېرې ټیټې
+کېدای شي.
+
+**املا** (`lib/captions/spelling.dart`). د FLEURS پښتو معیار: د کلمو تېروتنه له ۳۴٫۵٪
+نه ۳۳٫۲٪ ته راټیټه شوه. لویه برخه یې د قوي ماډل بیا کتنه سموي.
+
+**اصول** (`lib/rules/`). کلمې او غږونه پر وسیله موندل کېږي. موضوع او احساس Gemini په
+هره نیمه دقیقه کې یو ځل ارزوي. ویډیو د ریلې له حافظې اخیستل کېږي، بیا نه کوډ
+کېږي، او له غږ سره په یوه MP4 کې یو ځای کېږي (`lib/media/mp4.dart`).
+
+**سپکوالی.** یوازې ښکاره پاڼه نوې کېږي، او ټول چینلونه پر یوه ټک رسمېږي
+(`lib/ui/listenable.dart`). ۸ چینلونه، پټ مخ: مخکې ۲۸۶٪، اوس ۲۰–۲۸٪ د یوې هستې.
+
 ## سرچینې
 
 - Gemini Live transcription: https://ai.google.dev/gemini-api/docs/live-api/live-transcribe
@@ -506,3 +531,30 @@ stayed open, and captions started as soon as speech did.
 - The app itself used about 36% of one CPU core: 17% main and 11% raster.
 - The rest was software rendering (llvmpipe), which a GPU does on a real
   computer.
+
+## v0.8
+
+**One clock for text and sound** (`lib/media/`).
+- Cause of the drift: player and captioner each opened the stream. The gap
+  between them changed, and sentences were dropped to catch up.
+- A relay on `127.0.0.1` now fetches the stream once and serves both. The
+  captioner runs ahead, the player a few seconds behind, and the text is shown
+  by the player's clock (`lib/captions/presenter.dart`).
+- Measured: the finished text was ready before it was heard, by 3.7 s (TV) and
+  6.8 s (radio) in the median.
+
+**Scene net** (`lib/captions/dsp/scene_net.dart`). On held-out synthetic
+audio: speech 98 %, music 97 %, phone 98 %. Real broadcasts can be lower.
+
+**Spelling** (`lib/captions/spelling.dart`). FLEURS Pashto word error rate of
+the live text: 34.5 % → 33.2 %. Most corrections still come from the later
+check by a stronger model.
+
+**Rules** (`lib/rules/`). Words and sounds are found on the device. Gemini
+judges topics and moods once every half minute. Video evidence is cut from the
+relay's memory without encoding it again, and joined with its sound into one
+MP4 (`lib/media/mp4.dart`).
+
+**Lightness** (`lib/ui/listenable.dart`). Only the visible page redraws, and
+all channels share one beat. Eight channels with their page hidden: 286 % of
+one core before, 20–28 % now.

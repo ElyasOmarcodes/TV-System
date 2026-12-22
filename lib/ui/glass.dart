@@ -66,7 +66,9 @@ class _Rim extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
+    // From the middle: far coordinates break gradients on some chips.
+    canvas.translate(size.width / 2, size.height / 2);
+    final rect = Rect.fromCenter(center: Offset.zero, width: size.width, height: size.height);
     final a = dark ? 0.34 : 0.95;
     canvas.drawRRect(
       RRect.fromRectAndRadius(rect.deflate(0.6), Radius.circular(radius - 0.6)),
@@ -330,11 +332,13 @@ class _Drop extends CustomPainter {
     // Fast: longer and flatter, like a drop that flows.
     final v = (at.velocity.abs() / 14).clamp(0.0, 1.0);
     final cx = 5 + (p + 0.5) * w;
-    final rect = Rect.fromCenter(
+    final here = Rect.fromCenter(
       center: Offset(rtl ? size.width - cx : cx, size.height / 2),
       width: w * (0.98 + 0.42 * v),
       height: (size.height - 10) * (1 - 0.16 * v),
     ).intersect(Rect.fromLTRB(4, 4, size.width - 4, size.height - 4));
+    canvas.translate(here.center.dx, here.center.dy);
+    final rect = here.shift(-here.center);
     final r = RRect.fromRectAndRadius(rect, Radius.circular(rect.height / 2));
     canvas.drawRRect(
       r,

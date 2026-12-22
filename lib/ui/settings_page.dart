@@ -71,7 +71,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             title: Text(x.title, style: t.titleSmall),
             subtitle: Text(x.text, style: t.bodySmall),
-            trailing: two ? null : const Icon(Icons.chevron_left_rounded),
+            trailing: two ? null : const Icon(Icons.chevron_right_rounded),
             onTap: () => two
                 ? setState(() => _open = i)
                 : Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => _TopicPage(x))),
@@ -242,7 +242,7 @@ class _CapacityCard extends StatelessWidget {
           ]),
         );
     return _Section(title: 'په یو وخت کې څو چینلونه؟', icon: Icons.speed_rounded, children: [
-      ListenableBuilder(
+      LiveBuilder(
         listenable: ObservableListenable(app.hub),
         builder: (context, _) {
           final n = app.hub.sessions.length;
@@ -260,8 +260,8 @@ class _CapacityCard extends StatelessWidget {
       row(Icons.volume_up_rounded, 'اورېدل: ۱ چینل', 'غږ د یوه چینل اورېدل کېږي، چې خبرې سره ګډې نه شي. نور یې یوازې لیکل کېږي.'),
       row(Icons.subtitles_rounded, 'لیکل: تر ${CaptionHub.maxSessions} چینلونو',
           'حد یې د Gemini وړیا کیلي ټاکي، نه ستاسو وسیله: په ازموینو کې یوې وړیا کیلي ۸ همغږي ژوندي لیکنې وساتلې، نهمه یې ونه منله.'),
-      row(Icons.network_check_rounded, 'انټرنېټ', 'هره راډیو ۰٫۰۵–۰٫۱۳ Mbit/s، هر تلویزیون یې چې یوازې لیکل کېږي تر ټولو ټیټ کیفیت راوړي.'),
-      row(Icons.memory_rounded, 'سپارښتنه', 'کمپیوټر: تر ۸ پورې. نوی موبایل: ۴. زوړ یا سست موبایل: ۱–۲.'),
+      row(Icons.network_check_rounded, 'انټرنېټ', 'هره راډیو ۰٫۰۵–۰٫۱۳ Mbit/s، هر تلویزیون چې یوازې لیکل کېږي، تر ټولو ټیټ کیفیت راوړي. اته چینلونه: شاوخوا ۱٫۱ Mbit/s.'),
+      row(Icons.memory_rounded, 'سپارښتنه', 'کمپیوټر: تر ۸ پورې (شاوخوا ۶۵۰ MB حافظه). نوی موبایل: ۴. زوړ یا سست موبایل: ۱–۲ (د موبایل شمېرې اټکل دي).'),
     ]);
   }
 }
@@ -528,7 +528,7 @@ class _ModelsCard extends StatelessWidget {
           );
         }
         final router = ModelRouter.forKey(key.trim());
-        return ListenableBuilder(
+        return LiveBuilder(
           listenable: ObservableListenable(router),
           builder: (context, _) => _Section(
             title: 'ماډلونه',

@@ -14,3 +14,7 @@ flutter create --platforms=android,windows,web \
 cp -rn "$tmp/scaffold/android/." android/ || true
 cp -rn "$tmp/scaffold/windows/." windows/ || true
 cp -rn "$tmp/scaffold/web/." web/ || true
+# Windows: our icon and name in place of the template's.
+cp -f tool/brand/app_icon.ico windows/runner/resources/app_icon.ico
+sed -i 's/L"tv_system"/L"\\u063A\\u0696\\u0644\\u06CC\\u06A9"/' windows/runner/main.cpp
+sed -i -E 's/(VALUE "(FileDescription|ProductName)", )"tv_system"/\1"Ghaglik"/' windows/runner/Runner.rc

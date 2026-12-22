@@ -57,7 +57,7 @@ class _SplashState extends State<Splash> with SingleTickerProviderStateMixin {
                 return Opacity(
                   opacity: 1 - out,
                   child: DecoratedBox(
-                    decoration: const BoxDecoration(gradient: _night),
+                    decoration: _night,
                     child: Center(
                       child: Transform.scale(
                         scale: 1 + out * 0.25,
@@ -91,12 +91,7 @@ class _SplashState extends State<Splash> with SingleTickerProviderStateMixin {
   }
 }
 
-const _night = LinearGradient(
-  begin: Alignment.topRight,
-  end: Alignment.bottomLeft,
-  colors: [Color(0xFF2C49D8), AppColors.lapisDeep, AppColors.stage],
-  stops: [0, 0.5, 1],
-);
+const _night = ColorField([Color(0xFF2C49D8), AppColors.lapisDeep, AppColors.stage], stops: [0, 0.5, 1]);
 
 /// What the app does, in five moving pictures drawn by code from what it
 /// really does, and the key at the end.
@@ -115,7 +110,7 @@ class _IntroState extends State<Intro> with SingleTickerProviderStateMixin {
   static const _slides = <(String, String, _Scene)>[
     ('هر غږ، سملاسي لیکنه', 'راډیو یا تلویزیون چلوئ؛ خبرې یې کلمه په کلمه، د غږ سره سم لیکل کېږي.', _Scene.voice),
     ('ټول چینلونه په یو ځای کې', 'د هېواد او بهر چینلونه، د FM څپو، سپوږمکیو او د جریان د پتو سره.', _Scene.channels),
-    ('هره جمله دوه ځله کتل کېږي', 'یو قوي موډل لیکنه بېرته له غږ سره پرتله کوي او غلطې کلمې سموي ✓', _Scene.check),
+    ('هره جمله دوه ځله کتل کېږي', 'یو قوي موډل لیکنه بېرته له غږ سره پرتله کوي او غلطې کلمې سموي.', _Scene.check),
     ('پوهېږي چې څه اوري', 'خبرې، موسیقي، د خبرونو تر شا موسیقي او ټلیفوني اړیکې یو له بله بېلوي.', _Scene.ear),
     ('تاسو اصول ټاکئ، دی څارنه کوي', 'کلمه، موضوع یا احساس وټاکئ؛ چې وویل شي، خبر مو کړي او غږ یې ثبت کړي.', _Scene.rules),
   ];
@@ -145,7 +140,7 @@ class _IntroState extends State<Intro> with SingleTickerProviderStateMixin {
       child: Scaffold(
         backgroundColor: AppColors.stage,
         body: DecoratedBox(
-          decoration: const BoxDecoration(gradient: _night),
+          decoration: _night,
           child: SafeArea(
             child: Column(children: [
               SizedBox(
@@ -236,9 +231,9 @@ class _IntroState extends State<Intro> with SingleTickerProviderStateMixin {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w900, height: 1.4)),
+          Text(title, style: TextStyle(color: Colors.white, fontSize: wide ? 38 : 28, fontWeight: FontWeight.w900, height: 1.4)),
           const SizedBox(height: 10),
-          Text(text, style: const TextStyle(color: Colors.white70, fontSize: 16, height: 1.8)),
+          Text(text, style: TextStyle(color: Colors.white70, fontSize: wide ? 19 : 16, height: 1.8)),
         ],
       );
       if (wide) {
@@ -270,6 +265,12 @@ class _ScenePainter extends CustomPainter {
   final bool on;
 
   static final _texts = <(String, double, Color, FontWeight), TextPainter>{};
+
+  double _width(String s, double size, Color color, FontWeight weight) => (TextPainter(
+        text: TextSpan(text: s, style: TextStyle(fontFamily: 'Vazirmatn', fontSize: size, color: color, fontWeight: weight)),
+        textDirection: TextDirection.rtl,
+      )..layout())
+          .width;
 
   /// Draws [s] with its right edge (or its middle) at [at]; returns its width.
   double _text(Canvas c, String s, Offset at, double size, Color color,
@@ -414,7 +415,7 @@ class _ScenePainter extends CustomPainter {
         c.drawRRect(box, Paint()..color = colors[n % 4]);
         _icon(c, icons[n], at - Offset(0, names[n].isEmpty ? 0 : 5), names[n].isEmpty ? 26 : 21, AppColors.lapisDeep);
         if (names[n].isNotEmpty) {
-          _text(c, names[n], at + const Offset(0, 14), 9, AppColors.lapisDeep, center: true, weight: FontWeight.w800);
+          _text(c, names[n], at + const Offset(0, 14), 8, AppColors.lapisDeep, center: true, weight: FontWeight.w800);
         }
       }
     }
@@ -547,7 +548,7 @@ class _ScenePainter extends CustomPainter {
       ..save()
       ..translate(180, 72)
       ..scale(pop);
-    final width = 74.0 + name.length * 9;
+    final width = 82 + _width(name, 18, AppColors.lapisDeep, FontWeight.w800);
     c.drawRRect(RRect.fromRectAndRadius(Rect.fromCenter(center: Offset.zero, width: width, height: 46), const Radius.circular(23)),
         Paint()..color = color);
     _icon(c, icon, Offset(width / 2 - 25, 0), 24, AppColors.lapisDeep);

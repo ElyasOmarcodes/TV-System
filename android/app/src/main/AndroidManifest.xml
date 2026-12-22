@@ -2,7 +2,7 @@
     <!-- Needed to play live TV and radio streams. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
-        android:label="ټي وي سیستم"
+        android:label="غږلیک"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

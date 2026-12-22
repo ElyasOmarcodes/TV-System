@@ -76,13 +76,22 @@ Future<String?> _folders() async {
   if (kIsWeb) return null;
   try {
     capture.captureTempDir = (await getTemporaryDirectory()).path;
-    final base = defaultTargetPlatform == TargetPlatform.android
-        ? (await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory())
-        : await getApplicationDocumentsDirectory();
-    return '${base.path}${_sep}TV-System';
+    final base = await _documents();
+    return '$base${_sep}TV-System';
   } catch (_) {
     return null;
   }
+}
+
+/// Where the user can find the files; else the app's own folder.
+Future<String> _documents() async {
+  try {
+    final d = defaultTargetPlatform == TargetPlatform.android
+        ? await getExternalStorageDirectory()
+        : await getApplicationDocumentsDirectory();
+    if (d != null) return d.path;
+  } catch (_) {} // this system names no such folder
+  return (await getApplicationSupportDirectory()).path;
 }
 
 class TvSystemApp extends StatelessWidget {

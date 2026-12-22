@@ -1,11 +1,11 @@
 {
-    "name": "tv_system",
-    "short_name": "tv_system",
+    "name": "غږلیک",
+    "short_name": "غږلیک",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "Online TV and radio streaming system (UI sample)",
+    "background_color": "#131F6B",
+    "theme_color": "#2340C9",
+    "description": "Afghan TV and radio with live Pashto and Dari captions and warnings by your own rules.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
@@ -31,5 +31,7 @@
             "type": "image/png",
             "purpose": "maskable"
         }
-    ]
+    ],
+    "lang": "ps",
+    "dir": "rtl"
 }

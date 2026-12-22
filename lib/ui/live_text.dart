@@ -29,7 +29,7 @@ class LiveText extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = AppScope.of(context).settings;
     return RepaintBoundary(
-      child: ListenableBuilder(
+      child: LiveBuilder(
         listenable: Listenable.merge([s.captionSize, s.showAhead, ObservableListenable(session)]),
         builder: (context, _) => _Lines(
           session,
@@ -241,8 +241,8 @@ class _Line extends StatelessWidget {
           // A corrected line lights up softly once.
           TweenAnimationBuilder<double>(
             key: ValueKey(line.text),
-            tween: Tween(begin: revised ? 1.0 : 0.0, end: 0.0),
-            duration: const Duration(milliseconds: 1800),
+            tween: Tween(begin: revised && fresh ? 1.0 : 0.0, end: 0.0),
+            duration: const Duration(milliseconds: 900),
             curve: Curves.easeOutCubic,
             builder: (context, t, child) => DecoratedBox(
               decoration: BoxDecoration(
@@ -319,7 +319,7 @@ class LiveTextHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return ListenableBuilder(
+    return LiveBuilder(
       listenable: ObservableListenable(session),
       builder: (context, _) {
         final ahead = session.view.timed ? session.ahead : null;
@@ -336,7 +336,7 @@ class LiveTextHeader extends StatelessWidget {
                 ],
                 Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   if (session.state != SessionState.listening) StatePill(session.state, dense: true),
-                  ListenableBuilder(
+                  LiveBuilder(
                     listenable: ObservableListenable(session.meter),
                     builder: (context, _) => SceneChip(session.scene),
                   ),
@@ -346,7 +346,8 @@ class LiveTextHeader extends StatelessWidget {
                         icon: Icons.fast_forward_rounded, tooltip: 'متن ${ahead.inSeconds} ثانیې مخکې له دې چې واورېدل شي، چمتو دی')
                   else if (ahead == null && lat != null)
                     Tag(seconds(lat), icon: Icons.timer_outlined, tooltip: 'له خبرو تر متن پورې ځنډ'),
-                  if (session.checked > 0)
+                  // (With a title and buttons beside it, there is no room.)
+                  if (session.checked > 0 && (title == null || MediaQuery.sizeOf(context).width >= 760))
                     Tag('${session.checked}',
                         icon: Icons.verified_rounded,
                         color: AppColors.ok,

@@ -131,14 +131,9 @@ class _Big extends StatelessWidget {
       child: Container(
         height: 112,
         padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
-          color: scheme.surface,
-          gradient: filled
-              ? const LinearGradient(
-                  begin: Alignment.topRight, end: Alignment.bottomLeft, colors: [Color(0xFF3B5BEF), AppColors.lapis, AppColors.lapisDeep])
-              : null,
-        ),
+        decoration: filled
+            ? const ColorField([Color(0xFF3B5BEF), AppColors.lapis, AppColors.lapisDeep], radius: 24)
+            : BoxDecoration(borderRadius: BorderRadius.circular(24), color: scheme.surface),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Icon(icon, color: filled ? AppColors.saffron : scheme.primary, size: 26),
           const Spacer(),
@@ -503,7 +498,7 @@ class _RuleEditorState extends State<RuleEditor> {
           subtitle: Text(_r.channels.isEmpty
               ? 'ټول هغه چې ژوندی متن یې روان وي'
               : _r.channels.map((id) => _app.catalog.byId(id)?.name ?? id).join('، ')),
-          trailing: const Icon(Icons.chevron_left_rounded),
+          trailing: const Icon(Icons.chevron_right_rounded),
           onTap: _pickChannels,
         ),
         SwitchListTile(
@@ -530,7 +525,7 @@ class _RuleEditorState extends State<RuleEditor> {
             final not = findWords(_try.text, _r.exclude);
             final ok = hits.isNotEmpty && not.isEmpty;
             return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              MarkedText(_try.text, [for (final h in hits) _try.text.substring(h.start, h.end)]),
+              MarkedText(_try.text, [for (final h in hits) _try.text.substring(h.start, h.end)], whole: true),
               const SizedBox(height: 4),
               Text(ok ? '✓ خبرداری به جوړ شي' : (not.isNotEmpty ? 'استثنا وموندل شوه؛ خبرداری نه جوړېږي' : 'کلمه ونه موندل شوه'),
                   style: t.labelMedium?.copyWith(color: ok ? AppColors.ok : AppColors.warn)),

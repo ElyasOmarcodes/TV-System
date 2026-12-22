@@ -78,7 +78,7 @@ class _AlertsPageState extends State<AlertsPage> {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    return ListenableBuilder(
+    return LiveBuilder(
       listenable: Listenable.merge([ObservableListenable(app.alerts), app.settings.rules]),
       builder: (context, _) {
         final all = app.alerts.all;
@@ -304,7 +304,7 @@ class _AlertCard extends StatelessWidget {
                 ]),
                 if (a.text.isNotEmpty) ...[
                   const SizedBox(height: 8),
-                  SelectionArea(child: MarkedText(a.text, a.found, style: t.bodyLarge?.copyWith(height: 1.7, fontSize: 15.5))),
+                  SelectionArea(child: MarkedText(a.text, a.found, whole: true, style: t.bodyLarge?.copyWith(height: 1.7, fontSize: 15.5))),
                 ] else if (a.sound case final s?) ...[
                   const SizedBox(height: 6),
                   Text(soundName(s), style: t.bodyMedium),

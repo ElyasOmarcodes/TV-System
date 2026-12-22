@@ -163,7 +163,7 @@ class _ChannelBrowserState extends State<ChannelBrowser> {
             sliver: SliverGrid.builder(
               gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                 maxCrossAxisExtent: 128,
-                mainAxisExtent: 132,
+                mainAxisExtent: 124,
                 crossAxisSpacing: 8,
                 mainAxisSpacing: 8,
               ),
@@ -356,14 +356,7 @@ class _NowCard extends StatelessWidget {
             onTap: () => _openOnPhone(context, c),
             child: Container(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(26),
-                gradient: const LinearGradient(
-                  begin: Alignment.topRight,
-                  end: Alignment.bottomLeft,
-                  colors: [Color(0xFF3B5BEF), AppColors.lapis, AppColors.lapisDeep],
-                ),
-              ),
+              decoration: const ColorField([Color(0xFF3B5BEF), AppColors.lapis, AppColors.lapisDeep], radius: 26),
               child: Row(children: [
                 ChannelAvatar(c, size: 64),
                 const SizedBox(width: 14),
@@ -413,12 +406,12 @@ class _Saying extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     const style = TextStyle(color: Colors.white, fontSize: 13.5, height: 1.55);
-    return ListenableBuilder(
+    return LiveBuilder(
       listenable: Listenable.merge([ObservableListenable(app.hub), app.player.status]),
       builder: (context, _) {
         final s = app.hub.sessionOf(id);
         if (s == null) return Text(statusText(app.player.status.value), style: style);
-        return ListenableBuilder(
+        return LiveBuilder(
           listenable: ObservableListenable(s),
           builder: (context, _) => Text(
             lastWords(s, 74) ?? statusText(app.player.status.value),
@@ -455,8 +448,7 @@ class _Tile extends StatelessWidget {
     final app = AppScope.of(context);
     final t = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
-    final tile = Column(children: [
-      const SizedBox(height: 10),
+    final tile = Column(mainAxisAlignment: MainAxisAlignment.center, children: [
       Stack(clipBehavior: Clip.none, children: [
         ChannelAvatar(c, size: 60),
         PositionedDirectional(bottom: -4, end: -4, child: _CaptionMark(c.id)),
@@ -574,7 +566,7 @@ class _CaptionMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hub = AppScope.of(context).hub;
-    return ListenableBuilder(
+    return LiveBuilder(
       listenable: ObservableListenable(hub),
       builder: (context, _) => !hub.isOn(id)
           ? const SizedBox.shrink()

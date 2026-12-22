@@ -28,7 +28,7 @@ class _LivePageState extends State<LivePage> {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    return ListenableBuilder(
+    return LiveBuilder(
       listenable: ObservableListenable(app.hub),
       builder: (context, _) {
         final sessions = app.hub.sessions;
@@ -126,7 +126,7 @@ Future<void> addChannels(BuildContext context) async {
           padding: const EdgeInsetsDirectional.fromSTEB(18, 14, 10, 0),
           child: Row(children: [
             Expanded(child: Text('کوم چینلونه ولیکل شي؟', style: Theme.of(sheet).textTheme.titleMedium)),
-            ListenableBuilder(
+            LiveBuilder(
               listenable: ObservableListenable(app.hub),
               builder: (_, _) => Tag('${app.hub.sessions.length} / ${CaptionHub.maxSessions}', latin: true),
             ),

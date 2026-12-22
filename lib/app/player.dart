@@ -86,6 +86,9 @@ class PlayerController {
   final List<StreamSubscription<Object?>> _subs = [];
   List<String> _order = const [];
   int _source = 0;
+
+  /// The addresses are being tried for the second time.
+  bool _again = false;
   Timer? _watchdog;
   DateTime? _openedAt;
   Duration _lastBuffer = Duration.zero;
@@ -155,6 +158,7 @@ class PlayerController {
     final good = lastGood?.call(c.id);
     _order = good != null && c.sources.contains(good) ? [good, ...c.sources.where((u) => u != good)] : c.sources;
     _source = 0;
+    _again = false;
     _low = _quality() == StreamQuality.low;
     stepped.value = false;
     _stalls.clear();
@@ -262,11 +266,20 @@ class PlayerController {
   }
 
   void _onError(String e) {
-    if (status.value == PlayerStatus.loading || status.value == PlayerStatus.buffering) {
+    // mpv also reports what it gets over by itself (a picture decoder this
+    // machine does not have, a broken frame). Only a stream that did not
+    // open is given up at once; for the rest there is the watchdog.
+    final dead = isFatal(e);
+    if (dead && (status.value == PlayerStatus.loading || status.value == PlayerStatus.buffering)) {
       _next(e);
     } else {
       debugPrint('player: $e');
     }
+  }
+
+  static bool isFatal(String e) {
+    final s = e.toLowerCase();
+    return s.contains('failed to open http') || s.contains('failed to recognize') || s.contains('no video or audio streams');
   }
 
   void _next(String why) {
@@ -276,6 +289,14 @@ class PlayerController {
     if (_source + 1 < _order.length) {
       _source++;
       _open();
+    } else if (!_again) {
+      // Every address failed once: a short break in the line, most often.
+      _again = true;
+      _source = 0;
+      _watchdog?.cancel();
+      _watchdog = Timer(const Duration(milliseconds: 1500), () {
+        if (current.value?.id == c.id && status.value != PlayerStatus.idle) _open();
+      });
     } else {
       _watchdog?.cancel();
       status.value = PlayerStatus.error;
@@ -303,6 +324,7 @@ class PlayerController {
       next = PlayerStatus.playing;
       if (was == PlayerStatus.loading) {
         _watchdog?.cancel();
+        _again = false;
         message.value = null;
         final u = url;
         if (u != null) onGood?.call(c.id, u);
@@ -378,6 +400,7 @@ class PlayerController {
 
   Future<void> retry() async {
     _source = 0;
+    _again = false;
     await _open();
   }
 

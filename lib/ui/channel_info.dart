@@ -14,6 +14,7 @@ import 'widgets.dart';
 /// province, satellites and how to tune them, languages, website.
 Future<void> showChannelInfo(BuildContext context, Channel c) {
   if (MediaQuery.sizeOf(context).width >= 760) {
+    Tooltip.dismissAllToolTips();
     return showDialog<void>(
       context: context,
       builder: (d) => Dialog(
@@ -138,7 +139,7 @@ class _Info extends StatelessWidget {
               ),
             ),
           ]),
-        ListenableBuilder(
+        LiveBuilder(
           listenable: ObservableListenable(app.hub),
           builder: (context, _) {
             final s = app.hub.sessionOf(c.id);

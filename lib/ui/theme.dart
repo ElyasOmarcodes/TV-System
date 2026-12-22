@@ -331,3 +331,46 @@ Color pastelInkFor(String id, bool dark) {
   final i = id.hashCode.abs() % AppColors.pastels.length;
   return dark ? AppColors.pastels[i] : AppColors.pastelInks[i];
 }
+
+/// A colour field from the top right to the bottom left.
+///
+/// Drawn on a small canvas and scaled up: on some graphics chips the
+/// gradient of a large surface breaks off after 256 px, because the
+/// shader counts in half precision.
+class ColorField extends Decoration {
+  const ColorField(this.colors, {this.stops, this.radius = 0});
+
+  final List<Color> colors;
+  final List<double>? stops;
+  final double radius;
+
+  @override
+  Path getClipPath(Rect rect, TextDirection textDirection) =>
+      Path()..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)));
+
+  @override
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) => _ColorFieldPainter(this);
+}
+
+class _ColorFieldPainter extends BoxPainter {
+  _ColorFieldPainter(this.d);
+  final ColorField d;
+
+  static const _unit = Rect.fromLTWH(0, 0, 100, 100);
+  late final _paint = Paint()
+    ..shader = LinearGradient(begin: Alignment.topRight, end: Alignment.bottomLeft, colors: d.colors, stops: d.stops)
+        .createShader(_unit);
+
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
+    final size = configuration.size!;
+    if (size.isEmpty) return;
+    final kx = size.width / 100, ky = size.height / 100;
+    canvas
+      ..save()
+      ..translate(offset.dx, offset.dy)
+      ..scale(kx, ky)
+      ..drawRRect(RRect.fromRectAndRadius(_unit, Radius.elliptical(d.radius / kx, d.radius / ky)), _paint)
+      ..restore();
+  }
+}

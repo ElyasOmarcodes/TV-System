@@ -23,8 +23,28 @@ final _items = <BarItem>[
 
 /// Five places: channels, live text of several channels, warnings, rules,
 /// settings. A side bar on desktop, a floating glass bar on phones.
-class AppShell extends StatelessWidget {
+class AppShell extends StatefulWidget {
   const AppShell({super.key});
+
+  @override
+  State<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends State<AppShell> {
+  late final _tab = AppScope.of(context).tab;
+
+  @override
+  void initState() {
+    super.initState();
+    // A page left behind stops its clock: its open hint would stay.
+    _tab.addListener(Tooltip.dismissAllToolTips);
+  }
+
+  @override
+  void dispose() {
+    _tab.removeListener(Tooltip.dismissAllToolTips);
+    super.dispose();
+  }
 
   static const _pages = [ChannelsPage(), LivePage(), AlertsPage(), RulesPage(), SettingsPage()];
 
@@ -290,7 +310,7 @@ class _LiveBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hub = AppScope.of(context).hub;
-    return ListenableBuilder(
+    return LiveBuilder(
       listenable: ObservableListenable(hub),
       builder: (context, _) => _count(context, hub.sessions.length, AppColors.turquoise, child),
     );
@@ -306,7 +326,7 @@ class _AlertBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final alerts = AppScope.of(context).alerts;
-    return ListenableBuilder(
+    return LiveBuilder(
       listenable: ObservableListenable(alerts),
       builder: (context, _) => _count(context, alerts.unseen, AppColors.live, child),
     );

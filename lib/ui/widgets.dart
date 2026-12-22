@@ -36,12 +36,17 @@ class ChannelAvatar extends StatelessWidget {
     if (logo == null || logo.isEmpty) return letter;
     // Decoded at the size shown: a 900 px logo would cost 3 MB.
     final px = (size * MediaQuery.devicePixelRatioOf(context)).round();
-    Widget fail(_, _, _) => letter;
-    final image = logo.startsWith('assets/')
-        ? Image.asset(logo,
-            width: size, height: size, cacheWidth: px, fit: BoxFit.cover, gaplessPlayback: true, filterQuality: FilterQuality.medium, errorBuilder: fail)
-        : Image.network(logo,
-            width: size, height: size, cacheWidth: px, fit: BoxFit.contain, gaplessPlayback: true, filterQuality: FilterQuality.medium, errorBuilder: fail);
+    Widget net(String url) => Image.network(url,
+        width: size, height: size, cacheWidth: px, fit: BoxFit.cover, gaplessPlayback: true, filterQuality: FilterQuality.medium,
+        errorBuilder: (_, _, _) => letter);
+    // The directory's own logos ship with the app: no waiting, no network.
+    // One added to the directory after this version comes from its address.
+    final own = logo.indexOf('assets/logos/');
+    final image = own >= 0
+        ? Image.asset(logo.substring(own),
+            width: size, height: size, cacheWidth: px, fit: BoxFit.cover, gaplessPlayback: true, filterQuality: FilterQuality.medium,
+            errorBuilder: (_, _, _) => own > 0 ? net(logo) : letter)
+        : net(logo);
     return DecoratedBox(
       position: DecorationPosition.foreground,
       decoration: BoxDecoration(borderRadius: r, border: Border.all(color: Palette.of(context).border)),
@@ -194,13 +199,18 @@ class SceneChip extends StatelessWidget {
 }
 
 /// Text with some of its words marked.
+const _letter = r'[\p{L}\p{M}\p{N}\u200c]';
+
 class MarkedText extends StatelessWidget {
-  const MarkedText(this.text, this.words, {super.key, this.style, this.maxLines});
+  const MarkedText(this.text, this.words, {super.key, this.style, this.maxLines, this.whole = false});
 
   final String text;
   final List<String> words;
   final TextStyle? style;
   final int? maxLines;
+
+  /// Marks whole words only, not letters inside another word.
+  final bool whole;
 
   @override
   Widget build(BuildContext context) {
@@ -213,7 +223,7 @@ class MarkedText extends StatelessWidget {
         backgroundColor: AppColors.saffron.withValues(alpha: Palette.of(context).dark ? 0.32 : 0.36),
         fontWeight: FontWeight.w800,
       );
-      for (final m in RegExp(parts.join('|')).allMatches(text)) {
+      for (final m in RegExp(whole ? '(?<!$_letter)(?:${parts.join('|')})(?!$_letter)' : parts.join('|'), unicode: true).allMatches(text)) {
         if (m.start > at) spans.add(TextSpan(text: text.substring(at, m.start)));
         spans.add(TextSpan(text: m[0], style: mark));
         at = m.end;
@@ -242,7 +252,7 @@ class LevelMeter extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final off = Palette.of(context).border;
     return RepaintBoundary(
-      child: ListenableBuilder(
+      child: LiveBuilder(
         listenable: ObservableListenable(session.meter),
         builder: (context, _) {
           final v = ((session.level + 60) / 54).clamp(0.0, 1.0);
@@ -369,9 +379,16 @@ class PageTitle extends StatelessWidget {
 
 /// A short message at the bottom of the screen.
 void toast(BuildContext context, String text) {
+  final wide = MediaQuery.sizeOf(context).width >= 760;
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 3)));
+    ..showSnackBar(SnackBar(
+      content: Text(text),
+      duration: const Duration(seconds: 3),
+      width: wide ? 420 : null,
+      // Above the bar at the bottom.
+      margin: wide ? null : EdgeInsets.fromLTRB(14, 0, 14, MediaQuery.paddingOf(context).bottom + 8),
+    ));
 }
 
 String seconds(Duration d) {
