@@ -2,8 +2,11 @@
 // real time: both ears, voices, telephone, songs, the Quran.
 //
 //   GEMINI_API_KEY=… dart run tool/hear.dart rec.raw [--langs ps+fa]
-//       [--from S] [--to S] [--lead 30] [--first finals.json] [--md]
-//       [--first-only] [--cache DIR]
+//       [--from S] [--to S] [--lead 30] [--first finals.json] [--first-only]
+//       [--cache DIR] [--file | --md]
+//
+// Prints the lines as they stand on the page at the end; with --file those
+// of the text file, with --md the Markdown file.
 //
 // rec.raw is 16 kHz mono s16. With --first, the first ear's text is read
 // from the file, or made (through Gemini Live, at 3.5 times real time) and
@@ -40,6 +43,7 @@ Future<void> main(List<String> argv) async {
   }
 
   final md = args.remove('--md'), quiet = args.remove('--quiet'), firstOnly = args.remove('--first-only');
+  final file = args.remove('--file');
   final langs = (option('--langs') ?? 'ps+fa').split('+');
   final lead = double.parse(option('--lead') ?? '30');
   final from = double.parse(option('--from') ?? '0'), to = double.parse(option('--to') ?? '1e9');
@@ -93,7 +97,7 @@ Future<void> main(List<String> argv) async {
   final speller = PashtoSpeller.shared!;
   final scribe = Scribe(recent, spell: speller.fix, quran: () => Quran.shared);
   final written = <CaptionLine>[];
-  final captions = CaptionAssembler(onLine: written.add, refine: true, clock: () => clock)
+  final captions = CaptionAssembler(onLine: written.add, refine: true, clock: () => clock, maxLines: 100000)
     ..byTime = true
     ..clockAt = ((s) => begin.add(Duration(milliseconds: s * 1000 ~/ kSampleRate)));
   final passages = <String>[];
@@ -114,6 +118,9 @@ Future<void> main(List<String> argv) async {
         for (final l in captions.lines)
           if (l.kind == LineKind.speech && l.to! > h.from && l.from! < h.to) l,
       ]), sure: h.doubt ?? h.sure);
+      for (final n in scribe.callers) {
+        captions.overPhone(n, 0);
+      }
     },
     onMissed: (a, b) {
       stdout.writeln('missed ${a / kSampleRate}–${b / kSampleRate}');
@@ -140,7 +147,7 @@ Future<void> main(List<String> argv) async {
   if (md) {
     stdout.write(MarkdownScript.document(target.name, written));
   } else {
-    for (final l in written) {
+    for (final l in file ? written : captions.lines) {
       final f = l.from == null ? 0.0 : l.from! / kSampleRate + from, t = l.to == null ? 0.0 : l.to! / kSampleRate + from;
       stdout.writeln('${f.toStringAsFixed(1).padLeft(7)}–${t.toStringAsFixed(1).padLeft(6)} '
           '${l.state == TextState.kept ? '¹' : ' '}${l.phone ? '📞' : ''}${l.kind != LineKind.speech ? '' : l.manner == Manner.talk ? '[${l.speaker ?? '-'}]' : l.manner.name} ${l.text}'

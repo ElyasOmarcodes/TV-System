@@ -61,9 +61,9 @@ class CaptionAssembler {
   final List<int> _latenciesMs = [];
   final Map<int, CaptionLine> _checking = {};
 
-  /// How many of [lines] are in the transcript file. A line waits until
-  /// every earlier one is finished, so the file is written in order.
-  int _written = 0;
+  /// The ids of the [lines] that are in the transcript file. A line waits
+  /// until every earlier one is finished, so the file is written in order.
+  final _written = <int>{};
 
   /// A second ear hears the sound along the clock ([replace], [release]):
   /// everything after [_settled] waits for it.
@@ -282,6 +282,21 @@ class CaptionAssembler {
   void replace(int from, int to, List<CaptionLine> made, {int? sure}) {
     if (to <= _settled) return;
     _sure = sure ?? to;
+    // The file goes this far: what is in it is not written twice, and all
+    // that is said after it goes in.
+    var end = 0;
+    int? cut;
+    // A line that began before keeps the words it had until then.
+    for (final (i, l) in lines.indexed) {
+      final a = l.from, b = l.to, times = l.times;
+      if (a == null || b == null || times == null || a >= from || b <= from) continue;
+      final words = l.text.split(' ');
+      final n = times.where((t) => t < from).length;
+      if (n == 0 || times.length != words.length) continue;
+      lines[i] = l.copyWith(text: words.take(n).join(' '), to: from, times: times.sublist(0, n));
+      if (_written.contains(l.id)) end = b;
+      cut = i;
+    }
     bool inside(CaptionLine l) {
       final a = l.from;
       if (a == null) return false;
@@ -309,14 +324,34 @@ class CaptionAssembler {
     for (final l in made) {
       now.add(l.copyWith(id: ids.isEmpty ? _id++ : ids.removeAt(0), at: _timeOf(l.from, l.at.year < 2000 ? null : l.at)));
     }
+    // …and the last word or two of its sentence, heard anew.
+    if (cut != null && now.isNotEmpty) {
+      final a = lines[cut], b = now.first;
+      if (b.kind == LineKind.speech &&
+          (b.speaker, b.manner, b.phone) == (a.speaker, a.manner, a.phone) &&
+          b.times != null &&
+          b.from! - a.to! < kSampleRate &&
+          (b.to! < end + kSampleRate ~/ 2 || !_written.contains(a.id)) &&
+          a.text.length + b.text.length < 110 &&
+          !_endsSentence(a.text)) {
+        final line = a.copyWith(text: '${a.text} ${b.text}', to: b.to, times: [...a.times!, ...b.times!]);
+        final at = old.indexOf(a);
+        if (at >= 0) old[at] = line;
+        lines[cut] = line;
+        now.removeAt(0);
+      }
+    }
     final others = [for (final l in old) if (!inside(l)) l];
     lines.replaceRange(first, last, [...others, ...now]);
-    // What was in the file already is not written twice.
-    if (_written > first) {
-      _written = _written >= last ? _written - old.length + others.length + now.length : first + others.length + now.length;
-    }
     for (final l in old) {
-      if (inside(l)) _checking.remove(l.id);
+      if (!inside(l)) continue;
+      _checking.remove(l.id);
+      if (_written.contains(l.id) && (l.to ?? l.from!) > end) end = l.to ?? l.from!;
+      if (!crossing.contains(l)) _written.remove(l.id);
+    }
+    for (final l in now) {
+      final a = l.from ?? from;
+      if ((a + (l.to ?? a)) ~/ 2 < end) _written.add(l.id);
     }
     // (Their words are compared with the new lines, which stand there now.)
     _settled = to;
@@ -324,9 +359,7 @@ class CaptionAssembler {
       final rest = _after(l.text, l.from!, l.to!, to);
       if (rest.isEmpty || _isJunk(rest)) continue;
       final tail = l.copyWith(text: rest, from: to, at: _timeOf(to, l.at));
-      final at = first + others.length + now.length;
-      lines.insert(at, tail);
-      if (at < _written) _written++;
+      lines.insert(first + others.length + now.length, tail);
       if (l.state == TextState.checking) _checking[l.id] = tail;
     }
     // The line that is not closed yet.
@@ -344,6 +377,44 @@ class CaptionAssembler {
     _join();
     if (_interimFrom != null && _interimFrom! < to) setInterim(interim, from: _interimFrom, to: _interimTo);
     revision++;
+    _write();
+  }
+
+  /// [speaker] turns out to be on the telephone: so were the words this
+  /// voice said (since [from]) before anybody could tell. The mark goes
+  /// where the call begins.
+  void overPhone(int speaker, int from) {
+    var first = -1;
+    for (var i = lines.length - 1; i >= 0 && (lines[i].from ?? from) >= from; i--) {
+      final l = lines[i];
+      if (l.speaker != speaker || l.phone || l.kind != LineKind.speech) continue;
+      lines[i] = l.copyWith(phone: true);
+      if (_checking.containsKey(l.id)) _checking[l.id] = lines[i];
+      first = i;
+    }
+    if (first < 0) return;
+    revision++;
+    const near = kSampleRate * 60;
+    bool goesOn(int i) {
+      final at = lines[i].from ?? 0;
+      for (var k = i - 1; k >= 0 && at - (lines[k].to ?? at) < near; k--) {
+        if (lines[k].phone) return true;
+      }
+      return false;
+    }
+
+    // (What is in the file stays there.)
+    var written = true;
+    for (var i = first + 1; i < lines.length; i++) {
+      if (lines[i].kind != LineKind.phone || !goesOn(i)) continue;
+      written = _written.remove(lines[i].id);
+      lines.removeAt(i--);
+    }
+    if (goesOn(first) || first > 0 && lines[first - 1].kind == LineKind.phone) return;
+    final l = lines[first];
+    final mark = CaptionLine(id: _id++, text: phoneMark, at: l.at, kind: LineKind.phone, state: TextState.verified, from: l.from, to: l.from);
+    lines.insert(first, mark);
+    if (written) _written.add(mark.id);
     _write();
   }
 
@@ -420,7 +491,6 @@ class CaptionAssembler {
     }
     if (i >= 0) {
       lines.replaceRange(i, i + 1, done);
-      if (i < _written) _written += done.length - 1;
       // «♪» between two verses or two lines of a song says nothing.
       if (done.isNotEmpty && done.first.manner != Manner.talk) i = _dropMark(i);
     }
@@ -431,8 +501,7 @@ class CaptionAssembler {
   /// Removes a music mark before the sung or recited line at [i].
   int _dropMark(int i) {
     if (i < 1 || lines[i - 1].kind != LineKind.music) return i;
-    lines.removeAt(i - 1);
-    if (i <= _written) _written--;
+    _written.remove(lines.removeAt(i - 1).id);
     return i - 1;
   }
 
@@ -499,22 +568,20 @@ class CaptionAssembler {
   }
 
   void _remove(int i) {
-    if (i >= 0) {
-      lines.removeAt(i);
-      if (i < _written) _written--;
-    }
+    if (i >= 0) _written.remove(lines.removeAt(i).id);
     revision++;
     _write();
   }
 
   /// Gives out the lines that are finished, in order.
   void _write() {
-    while (_written < lines.length) {
-      final l = lines[_written];
+    for (var i = 0; i < lines.length; i++) {
+      final l = lines[i];
+      if (_written.contains(l.id)) continue;
       if (_checking.containsKey(l.id)) return;
       // It may still change while the second ear listens.
       if (byTime && (l.from ?? 0) >= _sure) return;
-      _written++;
+      _written.add(l.id);
       onLine?.call(l);
     }
   }
@@ -566,7 +633,7 @@ class CaptionAssembler {
       _marker('♪ موسیقي', LineKind.music, at);
     } else if (s == AudioScene.phone) {
       _close();
-      _marker('📞 ټلیفوني اړیکه', LineKind.phone, at);
+      _marker(phoneMark, LineKind.phone, at);
     } else if (before == AudioScene.phone && s.hasSpeech) {
       _close();
     }
@@ -582,7 +649,7 @@ class CaptionAssembler {
 
   void clear() {
     lines.clear();
-    _written = 0;
+    _written.clear();
     _checking.clear();
     _open.clear();
     _join();
@@ -660,17 +727,12 @@ class CaptionAssembler {
       lines[k] = lines[k].copyWith(at: line.at);
     }
     lines.insert(i, line);
-    if (i < _written) {
-      // Late: it goes into the file where the file ends.
-      _written++;
-      onLine?.call(line);
+    _write(); // (a late one goes where the file ends)
+    var spare = 0;
+    while (lines.length - spare > maxLines && _written.remove(lines[spare].id)) {
+      spare++;
     }
-    _write();
-    final spare = lines.length - maxLines < _written ? lines.length - maxLines : _written;
-    if (spare > 0) {
-      lines.removeRange(0, spare);
-      _written -= spare;
-    }
+    lines.removeRange(0, spare);
     revision++;
   }
 

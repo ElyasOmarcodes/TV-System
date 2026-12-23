@@ -102,6 +102,9 @@ class AudioBlock {
 /// Kinds of caption lines.
 enum LineKind { speech, music, phone, info }
 
+/// The line that stands where a call begins.
+const phoneMark = '📞 ټلیفوني اړیکه';
+
 /// Where a speech line's text stands.
 enum TextState {
   /// The streaming model's text; not going to be checked.
@@ -202,6 +205,7 @@ class CaptionLine {
     String? who,
     String? place,
     List<int>? times,
+    bool? phone,
   }) =>
       CaptionLine(
         id: id ?? this.id,
@@ -210,7 +214,7 @@ class CaptionLine {
         kind: kind,
         lang: lang,
         latency: latency,
-        phone: phone,
+        phone: phone ?? this.phone,
         state: state ?? this.state,
         segments: segments,
         model: model ?? this.model,

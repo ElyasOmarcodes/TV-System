@@ -312,26 +312,13 @@ class SecondEar {
   Future<void> _hear(int from, int to) async {
     _busy = true;
     try {
-      var (answer, start) = await _ask(math.max(recent.start, from - before), math.min(recent.end, to + after));
+      final (answer, start) = await _ask(math.max(recent.start, from - before), math.min(recent.end, to + after));
+      if (_stopped || answer == null) return; // (tries again, or gave up)
+      final all = await _mended(answer.parts, math.max(start, math.min(_doubtful ?? from, from)), to);
       if (_stopped) return;
-      if (answer == null) return; // (tries again, or gave up)
-      final talk = _talk(from, to);
-      if (talk > 6 && _heardOf(answer.parts, from, to) < talk * 0.35) {
-        // It understood little, with somebody speaking all the time: once
-        // more, with other edges. (Three words for 38 s of a caller; with
-        // 5 s before instead of 15 it had them all.)
-        empty++;
-        log?.call('second ear: little understood, once more');
-        final (again, begin) = await _ask(math.max(recent.start, from - before ~/ 3), math.min(recent.end, to + after ~/ 2));
-        if (_stopped) return;
-        if (again == null && answer.parts.isEmpty) return;
-        if (again != null && clip(again.parts, from, to).fold(0, (n, p) => n + p.words.length) > clip(answer.parts, from, to).fold(0, (n, p) => n + p.words.length)) {
-          (answer, start) = (again, begin);
-        }
-      }
       _tries = 0;
       answers++;
-      var (known, fresh) = split(answer.parts, from, _tail);
+      var (known, fresh) = split(all, from, _tail);
       var begin = from;
       if (missedFrom(_tail, known, from) case final at?) {
         // The passage before understood little of what this one has words
@@ -339,7 +326,7 @@ class SecondEar {
         log?.call('second ear: ${((from - at) / _s).toStringAsFixed(0)} s before are understood now');
         begin = math.max(at, start);
         _tail = [for (final w in _tail) if (w.mid < at) w];
-        (known, fresh) = split(answer.parts, begin, _tail);
+        (known, fresh) = split(all, begin, _tail);
       }
       final parts = await _sameTongue(clip(fresh, begin, to), begin, to);
       if (_stopped) return;
@@ -349,7 +336,8 @@ class SecondEar {
         for (final w in [..._tail, for (final p in parts) ...p.words])
           if (w.from < sure && w.to > sure - before) w,
       ];
-      onHeard(Hearing(from: begin, to: to, sure: sure, doubt: _doubt(parts, begin, sure), start: start, before: known, parts: parts, model: model));
+      _doubtful = _doubt(parts, begin, sure);
+      onHeard(Hearing(from: begin, to: to, sure: sure, doubt: _doubtful, start: start, before: known, parts: parts, model: model));
     } finally {
       _busy = false;
     }
@@ -357,6 +345,104 @@ class SecondEar {
 
   /// The last words written before the place where the next passage begins.
   var _tail = const <HeardWord>[];
+
+  /// The [Hearing.doubt] of the passage before.
+  int? _doubtful;
+
+  /// Second questions in a row that brought nothing new.
+  int _vain = 0;
+
+  /// [parts] with the words of the longest stretch between [from] and [to]
+  /// that they miss, if another question has them.
+  ///
+  /// With a caller on a bad line this model now and then stops early, or
+  /// writes only the «بله، بله» of the studio. It does so with one cut of
+  /// the sound and not with the next: 3 words for half a minute, and 50 when
+  /// the question began ten seconds later. (The same cut always gives the
+  /// same answer.) So the hole is asked for with other edges: with a little
+  /// around it, and then from inside it, after the worst part, in the
+  /// language spoken there. The fuller answer counts.
+  Future<List<HeardPart>> _mended(List<HeardPart> parts, int from, int to) async {
+    final gap = _hole(parts, from, to);
+    // (A station where it never helps does not get its requests twice.)
+    if (gap == null || _scarce(220) || _vain >= 3 && answers % 8 != 0) return parts;
+    final (a, b) = gap;
+    // The next passage hears it again, and has more of what follows.
+    if (b - a <= before && recent.end - b < 8 * _s) return parts;
+    empty++;
+    final words = [for (final p in parts) ...p.words];
+    final later = words.where((w) => w.mid >= b).toList();
+    final earlier = [
+      for (final w in _tail) if (words.isEmpty || w.to <= words.first.from) w,
+      for (final w in words) if (w.mid < a) w,
+    ];
+    final tongue = tongueOf([...earlier.reversed.take(60), ...later.take(60)].map((w) => w.text).join(' '));
+    final alone = [for (final c in languageCodes) if (tongue != null && c.startsWith(tongue)) c];
+    final inside = recent.between(a, b);
+    int missing(List<HeardPart> x) {
+      final heard = _heardIn(inside, x);
+      return Iterable<int>.generate(inside.length).where((i) => _isTalk(inside[i]) && !heard[i]).length;
+    }
+
+    var best = parts;
+    final talk = missing(const []);
+    var least = missing(parts) - 15;
+    for (final (start, end, codes) in [
+      (math.max(recent.start, a - 5 * _s), math.min(recent.end, b + 3 * _s), languageCodes),
+      (cutPlace(inside, (b - a) * 9 ~/ 20, (b - a) ~/ 2), math.min(recent.end, b + 16 * _s), alone.isEmpty ? languageCodes : alone),
+    ]) {
+      log?.call('second ear: ${(talk / 10).toStringAsFixed(0)} s of talk not understood, asked again');
+      final (again, at) = await _ask(start, end, codes: codes);
+      if (again == null || _stopped) break;
+      final lo = math.max(a, at);
+      final fresh = at < a ? split(again.parts, a, earlier).$2 : again.parts;
+      final now = [
+        ...clip(parts, 0, lo),
+        // (The voices of another answer have their own names.)
+        for (final p in _first(fresh, meets([for (final p in fresh) ...p.words], later, b))) HeardPart('$at ${p.voice}', p.words),
+        ...clip(parts, b, 1 << 52),
+      ];
+      final left = missing(now);
+      if (left >= least) continue;
+      best = now;
+      least = left;
+      if (left * 10 < talk * 4) break;
+    }
+    _vain = identical(best, parts) ? _vain + 1 : 0;
+    return best;
+  }
+
+  /// The first [n] words of [parts].
+  static List<HeardPart> _first(List<HeardPart> parts, int n) {
+    final out = <HeardPart>[];
+    for (final p in parts) {
+      if (n <= 0) break;
+      out.add(HeardPart(p.voice, p.words.take(n).toList()));
+      n -= p.words.length;
+    }
+    return out;
+  }
+
+  /// The longest stretch in which somebody goes on talking and [parts] have
+  /// next to no words (a stray one here and there does not count). Null
+  /// when there is none of six seconds.
+  (int, int)? _hole(List<HeardPart> parts, int from, int to) {
+    final blocks = recent.between(from, to);
+    final heard = _heardIn(blocks, parts);
+    var most = 59, sum = 0, first = 0;
+    (int, int)? hole;
+    for (final (i, b) in blocks.indexed) {
+      sum += heard[i] ? -2 : (_isTalk(b) ? 1 : 0);
+      if (sum <= 0) {
+        sum = 0;
+        first = i + 1;
+      } else if (sum > most) {
+        most = sum;
+        hole = (blocks[first].startSample, b.endSample);
+      }
+    }
+    return hole;
+  }
 
   /// Where the passage before (its last words are [tail]) began to miss what
   /// this one has words for ([known], before [from]). Null when it did not.
@@ -423,11 +509,40 @@ class SecondEar {
     return at;
   }
 
+  /// Which of [words] is the first of [next], the words that stand already
+  /// from [to] on. (The counterpart of [joint].)
+  static int meets(List<HeardWord> words, List<HeardWord> next, int to) {
+    var byTime = words.indexWhere((w) => w.mid >= to);
+    if (byTime < 0) byTime = words.length;
+    final first = _beginning([for (final w in next.take(14)) w.text]);
+    if (first.length < 6) return byTime;
+    var best = 0.62;
+    var at = byTime;
+    for (var i = 0; i < words.length; i++) {
+      final off = (words[i].from - next.first.from).abs() / _s;
+      if (off > 4) continue;
+      final here = _beginning([for (final w in words.skip(i).take(14)) w.text]);
+      final n = math.min(first.length, here.length);
+      if (n < 6) continue;
+      final like = 1 - _distance(first.substring(0, n), here.substring(0, n)) / n;
+      if (like - 0.05 * off > best) {
+        best = like - 0.05 * off;
+        at = i;
+      }
+    }
+    return at;
+  }
+
   /// The last letters of [words], without spaces: two answers may join
   /// words differently.
   static String _ending(List<String> words) {
     final all = words.map(foldWord).join();
     return all.length <= 26 ? all : all.substring(all.length - 26);
+  }
+
+  static String _beginning(List<String> words) {
+    final all = words.map(foldWord).join();
+    return all.length <= 26 ? all : all.substring(0, 26);
   }
 
   static int _distance(String a, String b) {
@@ -471,33 +586,36 @@ class SecondEar {
     return comma ?? (to - words.last.$1.to < _s ~/ 2 ? breath : null) ?? to;
   }
 
-  /// Seconds with a voice in them.
-  double _talk(int from, int to) =>
-      recent.between(from, to).where((b) => b.info.isVoiced && b.scene != AudioScene.music).length / 10;
+  static bool _isTalk(AudioBlock b) => b.info.isVoiced && b.scene != AudioScene.music;
+
+  /// Which [blocks] with a voice in them [parts] have words for.
+  static List<bool> _heardIn(List<AudioBlock> blocks, List<HeardPart> parts) {
+    final words = [for (final p in parts) ...p.words]..sort((a, b) => a.from.compareTo(b.from));
+    var i = 0;
+    return [
+      for (final b in blocks)
+        () {
+          while (i < words.length - 1 && words[i].to + _s ~/ 3 < b.startSample) {
+            i++;
+          }
+          return words.isNotEmpty && b.info.isVoiced && b.endSample > words[i].from - _s ~/ 3 && b.startSample < words[i].to + _s ~/ 3;
+        }(),
+    ];
+  }
 
   /// See [Hearing.doubt].
   int? _doubt(List<HeardPart> parts, int from, int sure) {
-    final begin = math.max(from, sure - before + _s);
-    for (final at in [begin, for (final p in parts) for (final w in p.words) if (w.to > begin && w.to < sure) w.to]) {
-      final talk = _talk(at, sure);
-      if (talk < 4) return null;
-      if (_heardOf(parts, at, sure) < talk * 0.35) return at;
+    final blocks = recent.between(math.max(from, sure - before + _s), sure);
+    final heard = _heardIn(blocks, parts);
+    // (From the end back, as far as the voice has too few words.)
+    int? at;
+    var talk = 0, known = 0;
+    for (var i = blocks.length - 1; i >= 0; i--) {
+      if (_isTalk(blocks[i])) talk++;
+      if (heard[i]) known++;
+      if (talk >= 40 && !heard[i] && known * 100 < talk * 35) at = blocks[i].startSample;
     }
-    return null;
-  }
-
-  /// How many of them [parts] have words for.
-  double _heardOf(List<HeardPart> parts, int from, int to) {
-    final words = [for (final p in clip(parts, from, to)) ...p.words];
-    if (words.isEmpty) return 0;
-    var i = 0, n = 0;
-    for (final b in recent.between(from, to)) {
-      while (i < words.length - 1 && words[i].to + _s ~/ 3 < b.startSample) {
-        i++;
-      }
-      if (b.info.isVoiced && b.endSample > words[i].from - _s ~/ 3 && b.startSample < words[i].to + _s ~/ 3) n++;
-    }
-    return n / 10;
+    return at;
   }
 
   /// The words whose middle lies between [from] and [to].
@@ -507,7 +625,7 @@ class SecondEar {
       ];
 
   /// One question. Null when there is no answer (yet).
-  Future<(EarAnswer?, int)> _ask(int from, int to) async {
+  Future<(EarAnswer?, int)> _ask(int from, int to, {List<String>? codes}) async {
     final m = router.pick(ModelUse.ear);
     if (m == null) {
       final wait = router.untilReady(ModelUse.ear);
@@ -520,7 +638,7 @@ class SecondEar {
     requests++;
     final began = _now();
     try {
-      final body = await _pack(pcm, languageCodes);
+      final body = await _pack(pcm, codes ?? languageCodes);
       final res = await _client
           .post(
             Uri.https('generativelanguage.googleapis.com', '/v1beta/models/${m.name}:generateContent'),

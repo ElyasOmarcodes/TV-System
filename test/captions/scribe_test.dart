@@ -85,6 +85,18 @@ void main() {
       expect(book.voices, hasLength(2));
     });
 
+    test('a caller over music is one, too: no ground tone comes with the words', () {
+      final music = sound.musicLike(10, level: 0.012);
+      ToneEdge edge(Int16List pcm) => ToneEdge()..add(sketch(sound.mixed(pcm, music)));
+      final caller = edge(sound.speechLike(10, seed: 11, phone: true, level: 0.5)), presenter = edge(sound.speechLike(10, level: 0.5));
+      expect(caller.lift!.share, lessThan(0.2));
+      expect(caller.telephone(), isNot(PhoneSign.none));
+      expect(presenter.telephone(), PhoneSign.none);
+      // Nothing at both ends needs no answer.
+      expect((ToneEdge()..add(sketch(sound.speechLike(20, phone: true)))).certain, isTrue);
+      expect((ToneEdge()..add(sketch(sound.speechLike(20)))).certain, isFalse);
+    });
+
     test('a telephone has no high tones', () {
       PhoneSign? phone(Int16List pcm) => (ToneEdge()..add(sketch(pcm))).telephone();
       expect(phone(sound.speechLike(8)), PhoneSign.none);
@@ -118,6 +130,34 @@ void main() {
     expect(lines.indexOf(marks.single), lines.indexWhere((l) => l.phone) - 1);
   });
 
+  test('a call that goes on when somebody tunes in: the first voice is a caller, before anybody answers', () {
+    final call = heard([sound.speechLike(16, seed: 11, phone: true), sound.speechLike(8, seed: 3)]);
+    final lines = Scribe(call).write(
+        Hearing(from: 0, to: 16 * s, parts: [say('spk:0', 'نو زما پوښتنه همدا وه چې که څوک په سفر کې وي او اوبه ونه مومي، څه به کوي؟', 0.5, 15.5)]), const []);
+    expect(lines.first.kind, LineKind.phone);
+    expect(speech(lines).every((l) => l.phone), isTrue);
+  });
+
+  test('somebody whose voice was not known for a call: what they said before is told as well', () {
+    final recent = heard([
+      sound.speechLike(12, seed: 3), //
+      sound.speechLike(9, seed: 11, phone: true),
+      sound.speechLike(5, seed: 11, phone: true),
+      sound.speechLike(8, seed: 3),
+    ]);
+    final scribe = Scribe(recent);
+    scribe.write(Hearing(from: 0, to: 12 * s, parts: [say('spk:0', 'درنو اورېدونکو زموږ خپرونې ته ښه راغلاست.', 0.5, 11.5)]), const []);
+    expect(scribe.callers, isEmpty);
+    final lines = scribe.write(
+        Hearing(from: 12 * s, to: 34 * s, parts: [
+          say('spk:0', 'زما پوښتنه دا ده چې د سفر لمونځ څنګه ادا کېږي؟', 12.5, 25.5),
+          say('spk:1', 'وعلیکم السلام، پوښتنه مو واورېدل شوه.', 26.5, 33),
+        ]),
+        const []);
+    expect(speech(lines).where((l) => l.phone).map((l) => l.speaker), everyElement(2));
+    expect(scribe.callers, [2]);
+  });
+
   test('one person in the studio, and a dull recording nobody answers, are no calls', () {
     final studio = heard([sound.speechLike(20, seed: 3)]);
     expect(Scribe(studio).write(Hearing(from: 0, to: 20 * s, parts: [say('spk:0', 'سلام، دا زموږ د ټلیفون شمېره ده.', 1, 19)]), const []).any((l) => l.phone), isFalse);
@@ -138,6 +178,43 @@ void main() {
     final news = Scribe(analysed(30, music: 0.7));
     final talk = news.write(Hearing(from: 0, to: 30 * s, parts: [say('spk:0', 'د کابل راډیو خبرونه اورئ، لومړی د خبرونو سرټکي وړاندې کوو.', 1, 6)]), const []);
     expect(speech(talk).single.manner, Manner.talk);
+  });
+
+  test('slow questions over music are no nasheed: the pauses are in the words', () {
+    // Five words a breath, and a pause of a second and a half after it.
+    HeardPart ask(String voice, String text, double from) {
+      var at = from;
+      var i = 0;
+      return HeardPart(voice, [
+        for (final w in text.split(' '))
+          () {
+            final a = at;
+            at += w.length * 0.08 + (++i % 5 == 0 ? 1.5 : 0);
+            return HeardWord(w, (a * s).round(), (at * s).round());
+          }(),
+      ]);
+    }
+
+    final lines = speech(Scribe(analysed(40, music: 0.95)).write(
+      Hearing(from: 0, to: 40 * s, parts: [
+        ask('spk:0', 'ښه ته راته ووایه هغه نبي څوک وو چې د ابو الانبیا لقب ورکول شوی وو؟', 1),
+        say('spk:1', 'زما نبي؟', 18, 19.6),
+        ask('spk:0', 'هو د هغه نبي نوم څه دی ادریس علیه السلام که ابراهیم علیه السلام؟', 20),
+        say('spk:1', 'ابراهیم علیه السلام.', 33, 36),
+      ]),
+      const [],
+    ));
+    expect({for (final l in lines) l.manner}, {Manner.talk});
+    // Few words between sung ones are sung.
+    final song = speech(Scribe(analysed(40, music: 0.95)).write(
+      Hearing(from: 0, to: 40 * s, parts: [
+        say('spk:0', 'زموږ د زړه سرودونه د وطن په لور ځي', 1, 9),
+        say('spk:1', 'د وطن په لور', 12, 14.5),
+        say('spk:0', 'زموږ د زړه سرودونه د وطن په لور ځي', 17, 25),
+      ]),
+      const [],
+    ));
+    expect({for (final l in song) l.manner}, {Manner.nasheed});
   });
 
   test('a recited verse stands as in the Quran, with its place; a quoted one stays with its speaker', () {
@@ -179,6 +256,28 @@ void main() {
     ));
     expect(lines.map((l) => l.text), ['دا لومړۍ جمله ده.', 'یوازې لومړي غوږ دا خبره واورېدله.', 'دا وروستۍ جمله ده.']);
     expect(lines[1].state, TextState.kept);
+  });
+
+  test('the words of a caller that only the first ear has carry the mark of the call, too', () {
+    CaptionLine first(String text, double a, double b) =>
+        CaptionLine(id: 7, text: text, at: DateTime(2026), from: (a * s).round(), to: (b * s).round(), state: TextState.checking);
+    final call = heard([
+      sound.speechLike(9, seed: 3),
+      sound.speechLike(30, seed: 11, phone: true),
+      sound.speechLike(8, seed: 3),
+    ]);
+    final hearing = Hearing(from: 0, to: 47 * s, parts: [
+      say('spk:0', 'بریم طرف یک تماس، السلام علیکم بفرمایید.', 0.5, 8.5),
+      say('spk:1', 'علیکم السلام من از کابل هستم و از شما یک سوال دارم.', 9.5, 19),
+      say('spk:0', 'تشکر از شما که با ما تماس گرفتید.', 39.5, 46),
+    ]);
+    final lines = speech(Scribe(call).write(hearing, [first('در خانه ما برق نیست و کسی به ما جواب نمی‌دهد.', 22, 36)]));
+    final kept = lines.singleWhere((l) => l.state == TextState.kept);
+    expect(kept.phone, isTrue);
+    expect(kept.speaker, 2);
+    // Pashto in the middle of all this Dari: made up.
+    final made = speech(Scribe(call).write(hearing, [first('وګړي چې د قران او سنتو په رڼا کې د ژوندون په اړه خبرې کوي', 22, 36)]));
+    expect(made.any((l) => l.state == TextState.kept), isFalse);
   });
 
   test('long speech is cut where it can breathe', () {

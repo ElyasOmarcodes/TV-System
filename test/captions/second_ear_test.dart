@@ -213,13 +213,13 @@ void main() {
       expect(heard, hasLength(1));
     });
 
-    test('an answer without words is asked for once more, then the first ear stands', () async {
+    test('an answer without words is asked for again, with other edges; then the first ear stands', () async {
       final e = ear();
-      answers = [ok(const []), ok(const [])];
+      answers = [ok(const []), ok(const []), ok(const [])];
       sound(0, 30);
       e.tick(heard: 0);
       await settle();
-      expect(asked, hasLength(2));
+      expect(asked, hasLength(3));
       expect(heard.single.parts, isEmpty);
       expect(e.empty, 1);
     });
@@ -237,14 +237,14 @@ void main() {
       e.tick(heard: 0);
       await settle();
       expect(asked, hasLength(2));
-      expect(heard.single.parts.single.words, hasLength(24));
-      expect(heard.single.parts.single.text, isNot(contains('ایران')));
+      expect(heard.single.parts.map((p) => p.words.length), [3, 24]);
 
-      // The second answer is no better: the first one stands.
+      // The other answers are no better: the first one stands.
       answers = [
         ok([
           ('spk:0', [('یو', 16, 16.4), ('دوه', 17, 17.4), ('درې.', 18, 18.4)]),
         ]),
+        ok(const []),
         ok(const []),
       ];
       sound(30, 60);
@@ -254,10 +254,54 @@ void main() {
       expect(heard.last.parts.single.text, 'یو دوه درې.');
     });
 
+    test('a hole in the middle of a voice is asked for again, with other edges', () async {
+      List<(String, double, double)> say(String text, double at) => [for (final (i, x) in text.split(' ').indexed) (x, at + i * 0.6, at + i * 0.6 + 0.5)];
+      const before = 'من از شما برادرها خواهش می‌کنم که این گپ ما را بشنوید', after = 'و باز این جنجال پیدا شد که شما خبر ندارید.';
+      const lost = 'به خانه ما آمدند و باز موترها ره می‌بردن به زور از پیش ما';
+      final holed = ok([
+        ('spk:0', [...say(before, 1), ...say(after, 18.6)]),
+      ]);
+      Map<dynamic, dynamic> config(Map<String, dynamic> body) => (body['generationConfig'] as Map)['audioTranscriptionConfig'] as Map;
+
+      // The first other cut has it: it begins five seconds before, and the
+      // words that stand already come half a second late.
+      var e = ear();
+      answers = [
+        holed,
+        ok([
+          ('spk:1', [...say('این گپ ما را بشنوید', 1.6), ...say(lost, 6), ...say(after, 16.4)]),
+        ]),
+      ];
+      sound(0, 32);
+      e.tick(heard: 0);
+      await settle();
+      expect(asked, hasLength(2));
+      expect(heard.single.parts.map((p) => p.text), [before, lost, after]);
+      expect(heard.single.parts.map((p) => p.voice).toSet(), hasLength(2), reason: 'the voices of two answers have names of their own');
+
+      // Only the last has: it begins inside the hole, in the language there.
+      e = ear();
+      heard.clear();
+      asked.clear();
+      answers = [
+        holed,
+        ok(const []),
+        ok([
+          ('spk:0', [...say('موترها ره می‌بردن به زور از پیش ما هر روز', 0.5), ...say(after, 10.2)]),
+        ]),
+      ];
+      e.tick(heard: 0);
+      await settle();
+      expect(asked, hasLength(3));
+      expect(config(asked[1])['languageCodes'], ['ps-AF', 'fa-AF']);
+      expect(config(asked[2])['languageCodes'], ['fa-AF']);
+      expect(heard.single.parts.map((p) => p.text), [before, 'موترها ره می‌بردن به زور از پیش ما هر روز', after]);
+    });
+
     test('half a minute that was not understood is heard with the next passage', () async {
       final e = ear();
       final all = [for (var i = 0; i < 44; i++) ('کلمه$i', 1.0 + i, 1.7 + i)];
-      answers = [ok(const []), ok(const []), ok([('spk:0', all)])];
+      answers = [ok(const []), ok(const []), ok(const []), ok([('spk:0', all)])];
       sound(0, 30);
       e.tick(heard: 0);
       await settle();

@@ -195,10 +195,19 @@ enum PhoneSign {
 ///   ground tone is 12 to 30 dB under the middle of the voice; with those
 ///   who answered them, in the studio, it is 0 to 10 dB over it. In 25 hours
 ///   of 16 stations nothing else that was spoken had both this and weak
-///   high tones; a mandarin farmer recorded in his field came near.
+///   high tones; a mandarin farmer recorded in his field came near;
+/// - words without a ground tone of their own ([lift]). Under many calls
+///   music plays, and brings the low and the high tones back. But they come
+///   and go with the music: when a caller speaks, only the middle rises.
+///   (Callers of a quiz with music: 0 to 3 % of the rise is in the ground
+///   tone, with its two presenters 55 to 85 %.)
 class ToneEdge {
   final _count = Uint32List(Sketch.bands * 256);
   int frames = 0;
+
+  // The middle and the ground tone, in the pauses (0, 2) and in the words
+  // (1, 3).
+  final _moves = [for (var i = 0; i < 4; i++) Uint32List(256)];
 
   static const _bass = 3; // 60–270 Hz
   static const _mid = (4, 23); // 300–2600 Hz
@@ -207,15 +216,16 @@ class ToneEdge {
   void add(Uint8List sketch) {
     final n = sketch.length ~/ Sketch.bands;
     if (n < 10) return;
+    List<int> loudest(int from, int to) => List.generate(n, (i) {
+          var m = 0;
+          for (var b = from; b < to; b++) {
+            final v = sketch[i * Sketch.bands + b];
+            if (v > m) m = v;
+          }
+          return m;
+        });
     // Voice: at most 20 dB under the loudest, clearly over the pauses.
-    final level = List<int>.generate(n, (i) {
-      var m = 0;
-      for (var b = 0; b < Sketch.bands; b++) {
-        final v = sketch[i * Sketch.bands + b];
-        if (v > m) m = v;
-      }
-      return m;
-    });
+    final level = loudest(0, Sketch.bands);
     final s = [...level]..sort();
     final floor = math.max(s[(n - 1) * 95 ~/ 100] - 40, s[(n - 1) ~/ 10] + 12);
     final low = s[(n - 1) * 4 ~/ 10];
@@ -226,13 +236,35 @@ class ToneEdge {
         _count[b * 256 + sketch[i * Sketch.bands + b]]++;
       }
     }
+    final mid = loudest(_mid.$1, _mid.$2 + 1), bass = loudest(0, _bass);
+    final m = [...mid]..sort();
+    final pause = m[(n - 1) * 30 ~/ 100], word = m[(n - 1) * 55 ~/ 100];
+    for (var i = 0; i < n; i++) {
+      if (mid[i] > pause && mid[i] < word) continue;
+      final k = mid[i] >= word ? 1 : 0;
+      _moves[k][mid[i]]++;
+      _moves[2 + k][bass[i]]++;
+    }
   }
 
-  void merge(ToneEdge o) {
-    frames += o.frames;
-    for (var i = 0; i < _count.length; i++) {
-      _count[i] += o._count[i];
+  /// How much of the rise from the pauses to the words is in the ground
+  /// tone (0: nothing), and how far that stays under the voice, in dB. Null
+  /// when too little was heard, or the voice hardly rises.
+  ({double share, double bass})? get lift {
+    final n = _moves[1].fold(0, (s, x) => s + x);
+    if (n < 45) return null;
+    double median(Uint32List l) {
+      var left = l.fold(0, (s, x) => s + x) / 2;
+      for (var v = 0; v < 256; v++) {
+        left -= l[v];
+        if (left < 0) return Sketch.db(v);
+      }
+      return Sketch.db(255);
     }
+
+    final m = [for (final l in _moves) median(l)];
+    final rise = m[1] - m[0];
+    return rise < 14 ? null : (share: (m[3] - m[2]) / rise, bass: m[3] - m[1]);
   }
 
   double _at(int band, double share) {
@@ -281,10 +313,27 @@ class ToneEdge {
         : m.fall >= 23 && m.best <= -43.5 && m.best - m.top <= 20;
     if (dull) return PhoneSign.dull;
     // (A flute or a small loudspeaker has no bass either, but is bright.)
+    // Music under a call brings some bass back, but nothing of the voice.
     final thin = before == PhoneSign.thin
-        ? m.bass <= -8 && m.top <= -29
+        ? m.bass <= -8 && m.top <= -29 || m.bass <= -4 && m.top <= -55
         : m.bass <= -12 && m.top <= -32 && m.bass + m.top <= -52;
-    return thin ? PhoneSign.thin : PhoneSign.none;
+    if (thin) return PhoneSign.thin;
+    final l = lift;
+    final bare = l != null &&
+        (before == PhoneSign.thin //
+            ? l.share <= 0.4 && l.bass <= -10 && m.top <= -20
+            : l.share <= 0.2 && l.bass <= -14 && m.top <= -24);
+    return bare ? PhoneSign.thin : PhoneSign.none;
+  }
+
+  /// Eight seconds and more of a voice with next to nothing at both ends:
+  /// a telephone, whoever it talks with. (In 26 hours of 16 stations every
+  /// one of these was a caller; without the high end, an advertisement from
+  /// a bad tape was among them.)
+  bool get certain {
+    if (frames < 400) return false;
+    final m = measure;
+    return m.bass <= -14 && m.top <= -45;
   }
 }
 
@@ -295,6 +344,12 @@ class KnownVoice {
   final int number;
   final VoicePrint print;
   PhoneSign phone = PhoneSign.none;
+
+  /// A telephone without doubt.
+  bool certain = false;
+
+  /// Seconds it was heard with all its tones.
+  double clear = 0;
 
   /// Where it was heard last, in samples.
   int last = 0;
@@ -347,6 +402,33 @@ class VoiceBook {
     if (l.length > 40) l.removeAt(0);
   }
 
+  /// The known voice that [print] is a piece of, and how far it is from it.
+  (int, double)? _nearest(VoicePrint print, Set<int> taken) {
+    final d = [
+      for (final v in voices)
+        if (!taken.contains(v.number)) (v.number, print.to(v.print)),
+    ]..sort((a, b) => a.$2.compareTo(b.$2));
+    if (d.isEmpty) return null;
+    final near = d.first.$2;
+    final second = d.length > 1 ? d[1].$2 : near + 0.5;
+    final limit = _limit + (print.seconds < 3 ? 0.25 : 0);
+    final same = near < limit && (second - near > 0.2 || near < limit * 0.7) || near < limit + 0.9 && second - near > 1;
+    return same ? d.first : null;
+  }
+
+  /// The voice [from] was [to] all the time.
+  void join(int from, int to) {
+    final a = voice(from), b = voice(to);
+    if (a == null || b == null) return;
+    b.print.add(a.print);
+    b.last = math.max(a.last, b.last);
+    b.certain |= a.certain;
+    voices.remove(a);
+  }
+
+  /// Whose voice this is, if it is a known one. (Nothing is learnt of it.)
+  int? whose(VoicePrint print) => print.seconds < 1.5 ? null : _nearest(print, const {})?.$1;
+
   /// Gives every voice of an answer its number; null for a voice too short
   /// to be told, or a new one that is not in [known] (it will be heard once
   /// more). [at]: where the passage ends.
@@ -381,17 +463,8 @@ class VoiceBook {
       (String, int, double)? best;
       for (final e in heard.entries) {
         if (out.containsKey(e.key)) continue;
-        final d = [
-          for (final v in voices)
-            if (!taken.contains(v.number)) (v.number, e.value.print.to(v.print)),
-        ]..sort((a, b) => a.$2.compareTo(b.$2));
-        if (d.isEmpty) continue;
-        final near = d.first.$2;
-        final second = d.length > 1 ? d[1].$2 : near + 0.5;
-        final limit = _limit + (e.value.print.seconds < 3 ? 0.25 : 0);
-        if (near < limit && (second - near > 0.2 || near < limit * 0.7) || near < limit + 0.9 && second - near > 1) {
-          if (best == null || near < best.$3) best = (e.key, d.first.$1, near);
-        }
+        final v = _nearest(e.value.print, taken);
+        if (v != null && (best == null || v.$2 < best.$3)) best = (e.key, v.$1, v.$2);
       }
       if (best == null) break;
       out[best.$1] = best.$2;
@@ -418,7 +491,11 @@ class VoiceBook {
       // a little of it does not turn the decision.
       final now = h.edge.telephone(before: v.phone);
       if (now != null) v.phone = now;
-      if (now == PhoneSign.none) wide = true;
+      v.certain = v.phone != PhoneSign.none && (v.certain || h.edge.certain);
+      if (now == PhoneSign.none) {
+        wide = true;
+        v.clear += h.edge.frames / 50;
+      }
     }
     if (voices.length > 24) {
       voices.sort((a, b) => b.last.compareTo(a.last));

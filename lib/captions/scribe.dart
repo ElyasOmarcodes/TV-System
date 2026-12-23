@@ -42,9 +42,17 @@ class Scribe {
   bool _marked = false;
   final _refrains = <(int, List<String>)>[];
 
+  /// The last words of the second ear.
+  var _lately = const <HeardWord>[];
+
   /// Voices known to call in: when they spoke last.
   final _callers = <int, int>{};
+  final _found = <int>{};
   int _studioTo = -1 << 30;
+
+  /// The speakers that the last passage found to be on the telephone. What
+  /// they said before that came over the line as well.
+  Iterable<int> get callers => _found.map((n) => _numbers[n]).nonNulls;
 
   static const _s = kSampleRate;
 
@@ -55,6 +63,7 @@ class Scribe {
     // What was heard after the last whole sentence is heard again now.
     _said.removeWhere((s) => s.$1 >= h.from);
     _refrains.removeWhere((r) => r.$1 >= h.from);
+    _lately = [for (final w in _lately) if (w.from < h.from) w];
     final runs = _runsOf(h.parts);
     for (final r in runs) {
       _measure(r);
@@ -67,6 +76,10 @@ class Scribe {
       for (final r in runs) ..._linesOf(r, h),
       ..._holes(h, runs, first),
     ]..sort((a, b) => a.from!.compareTo(b.from!));
+    _lately = [
+      for (final w in [..._lately, for (final r in runs) ...r.words]) if (w.from < h.sure) w,
+    ];
+    if (_lately.length > 60) _lately = _lately.sublist(_lately.length - 60);
     return _marks(h, made);
   }
 
@@ -126,6 +139,12 @@ class Scribe {
       time += math.min(w.to - w.from, 2 * _s);
     }
     r.pace = letters == 0 ? 0 : time / _s / letters;
+    final slow = [for (final w in r.words) (math.min(w.to - w.from, 2 * _s) / _s / math.max(w.text.length, 1), w.text.length)]
+      ..sort((a, b) => a.$1.compareTo(b.$1));
+    for (final (pace, n) in slow) {
+      r.drawn = pace;
+      if ((letters -= 2 * n) <= 0) break;
+    }
     // The net looks back over three seconds.
     const late = _s * 6 ~/ 5;
     var n = 0, music = 0.0;
@@ -140,11 +159,18 @@ class Scribe {
   // ---- sung ----
 
   /// Sung words are drawn out, and there is a melody; a speaker over music
-  /// speaks at the usual pace. (Measured: sung 0.13–0.32 s for a letter,
-  /// spoken 0.08–0.13, over music or not.)
+  /// speaks at the usual pace, but makes pauses. A word lasts until the next
+  /// one here, so what counts is how long the word in the middle takes, not
+  /// the mean. (Measured on nasheeds of three stations: 0.14–0.29 s for a
+  /// letter; a quiz with music, slow questions and long pauses: 0.05–0.11,
+  /// while its mean goes up to 0.19.)
   void _findSung(List<_Run> runs, int sure) {
+    final short = runs.every((r) => r.few);
+    final all = short && runs.isNotEmpty ? _Run('', [for (final r in runs) ...r.words]) : null;
+    if (all != null) _measure(all);
     for (final r in runs) {
-      r.sung = r.music >= 0.6 && r.pace >= 0.13 || r.music >= 0.85 && r.pace >= 0.115;
+      // Few words say little: «ښه…» lasts as long as a sung one.
+      r.sung = all != null ? !all.few && all.music >= 0.8 && all.drawn >= 0.14 : !r.few && r.music >= 0.6 && r.drawn >= 0.125;
       final keys = [for (final w in r.words) foldWord(w.text)];
       if (!r.sung && r.music >= 0.3 && keys.length >= 3) {
         r.sung = r.refrain = _refrains.any((k) => _same(k.$2, keys));
@@ -168,7 +194,7 @@ class Scribe {
       final r = runs[i];
       final before = i > 0 ? runs[i - 1].sung && near(i - 1, i) : r.from - _sungTo < 7 * _s;
       final next = i + 1 < runs.length ? (near(i, i + 1) ? runs[i + 1].sung : null) : null;
-      if (!r.sung && before && (next ?? r.music >= 0.6) && r.music >= 0.45 && r.pace >= 0.112) {
+      if (!r.sung && before && (next ?? r.music >= 0.6) && r.music >= 0.45 && r.drawn >= 0.112) {
         r.sung = true;
       } else if (r.sung && !r.refrain && !before && next != true && (r.to - r.from < 5 * _s || r.words.length < 5) && (i > 0 || runs.length > 1)) {
         r.sung = false; // a jingle's few words, or one drawn-out sentence
@@ -220,10 +246,11 @@ class Scribe {
   // ---- voices ----
 
   void _voices(Hearing h, List<_Run> runs) {
-    // Another question's voices have names of their own.
-    for (final group in {for (final r in runs) r.voice.split(' ').length > 1}) {
+    // The voices of another question have names of their own («alone spk:0»).
+    String question(_Run r) => r.voice.contains(' ') ? r.voice.split(' ').first : '';
+    for (final group in {for (final r in runs) question(r)}) {
       final heard = <String, HeardVoice>{};
-      for (final label in {for (final r in runs) if (r.talk && (r.voice.split(' ').length > 1) == group) r.voice}) {
+      for (final label in {for (final r in runs) if (r.talk && question(r) == group) r.voice}) {
         final sound = BytesBuilder(copy: false);
         final shared = <int, double>{};
         for (final p in h.before) {
@@ -247,7 +274,16 @@ class Scribe {
         heard[label] = HeardVoice(VoicePrint.of(sound.takeBytes()), ToneEdge()..add(edge.takeBytes()), shared: shared);
       }
       if (heard.isEmpty) continue;
+      final had = {for (final v in book.voices) v.number};
       final who = book.meet(heard, h.to, known: {for (final r in runs) if (r.from < h.sure) r.voice});
+      for (final label in [...who.keys]) {
+        final n = who[label];
+        if (n == null || had.contains(n) || book.voice(n)!.phone == PhoneSign.none) continue;
+        final caller = _sameCall(runs, label, n, {...who.values});
+        if (caller == null) continue;
+        book.join(n, caller);
+        who[label] = caller;
+      }
       for (final r in runs) {
         if (r.talk && who.containsKey(r.voice)) r.speaker = who[r.voice];
       }
@@ -259,6 +295,26 @@ class Scribe {
       if (r.from < h.sure) _numbers.putIfAbsent(r.speaker!, () => _numbers.length + 1);
     }
   }
+
+  /// The caller that the new voice [n] on the telephone belongs to: one
+  /// who spoke a moment ago, when nobody said hello or goodbye since. (A bad
+  /// line, or music under it, changes how somebody sounds.)
+  int? _sameCall(List<_Run> runs, String label, int n, Set<int?> here) {
+    final first = runs.firstWhere((r) => r.talk && r.voice == label);
+    int? last;
+    for (final e in _callers.entries) {
+      if (here.contains(e.key) || first.from - e.value > 60 * _s || book.voice(e.key) == null) continue;
+      if (last == null || e.value > _callers[last]!) last = e.key;
+    }
+    if (last == null || book.voice(n)!.print.to(book.voice(last)!.print) > 3) return null;
+    final since = [
+      for (final w in [..._lately, for (final r in runs) ...r.words])
+        if (w.from >= _callers[last]! && w.from < first.from + 8 * _s) w.text,
+    ].join(' ');
+    return _hello.hasMatch(since) ? null : last;
+  }
+
+  static final _hello = RegExp(r'(^|\s)(سلام|سلامونه|السلام|علیکم|وعلیکم|الو|هلو|هېلو|پامان|پاماني|حافظ|خداحافظ|نگهدار|خدانگهدار|بعدي|بعدی|بل اور\S*|بل دوست|بله اړیکه)(?=[\s،.!؟]|$)');
 
   void _soundOf(List<HeardWord> words, BytesBuilder out) {
     if (words.isEmpty) return;
@@ -274,43 +330,71 @@ class Scribe {
   static final _greeting = RegExp(
       r'(^|\s)(سلام|سلامونه|السلام|علیکم|وعلیکم|الو|هلو|هېلو|ټلیفون|ټیلیفون|ټېلېفون|تلیفون|تلفون|تلفن|ټلیفوني|تلیفونی|تلفنی|لیکه|کرښه|کرښې|لاین|لین|زنګ|زنگ|تماس|اړیکه|اړیکې|ارتباط|بفرمایید|بفرمایین|وروره)(?=[\s،.!؟]|$)');
 
+  bool _calling(int? speaker, int at) => at - (_callers[speaker] ?? -1 << 40) < 300 * _s;
+
   /// A voice without high (or without low) tones is a caller when somebody
-  /// in the studio talks with it, or it is greeted. (An old tape or a poor recording of
-  /// an advertisement has the same sound, but nobody answers it.)
+  /// in the studio talks with it, or it is greeted. (An old tape or a poor
+  /// recording of an advertisement has the same sound, but nobody answers
+  /// it.) Without both it needs no answer: whoever turns on the radio in the
+  /// middle of a long question sees at once that it is one.
   void _phones(List<_Run> runs, int sure) {
-    if (!book.wide) return;
-    final talk = [for (final r in runs) if (r.talk) r];
-    bool dull(_Run r) => switch (r.speaker == null ? null : book.voice(r.speaker!)?.phone) {
-          PhoneSign.dull => r.music < 0.45,
-          PhoneSign.thin => r.music < 0.7,
-          _ => false,
-        };
-    var studio = _studioTo;
+    _found.clear();
+    // (A station that sends everything like this has no callers. But when
+    // the first voice of all is one, a call was going on.)
+    if (!book.wide && _callers.isEmpty && (book.voices.length > 1 || !book.voices.any((v) => v.certain))) return;
+    final talk = [for (final r in runs) if (r.talk && r.speaker != null) r];
+    bool studio(_Run r) => book.voice(r.speaker!)!.phone == PhoneSign.none;
+    bool narrow(_Run r) {
+      final v = book.voice(r.speaker!)!;
+      if (v.phone == PhoneSign.none) return false;
+      // Old songs sound like this, too: over music it has to be a voice that
+      // speaks, or greets. A caller stays one.
+      return r.music < (v.phone == PhoneSign.dull ? 0.45 : 0.7) ||
+          _calling(v.number, r.from) ||
+          (r.few ? _greeting.hasMatch(r.words.map((w) => w.text).join(' ')) : r.drawn < 0.12);
+    }
+
+    // It speaks, the studio does, it speaks again.
+    bool converses(int n) {
+      var step = 0;
+      for (final o in talk) {
+        if (step.isEven ? o.speaker == n : studio(o)) step++;
+        if (step > 2) return true;
+      }
+      return false;
+    }
+
+    var heard = _studioTo;
     for (var i = 0; i < talk.length; i++) {
       final r = talk[i];
-      if (!dull(r)) {
-        if (r.speaker != null) {
-          studio = r.to;
-          if (r.from < sure) _studioTo = r.to;
-        }
-        continue;
+      if (studio(r)) {
+        heard = r.to;
+        if (r.from < sure) _studioTo = r.to;
       }
+      if (!narrow(r)) continue;
       final n = r.speaker!;
-      final known = _callers[n];
-      var call = known != null && r.from - known < 300 * _s;
+      final voice = book.voice(n)!;
+      final known = _calling(n, r.from);
+      var call = known || voice.certain;
       if (!call) {
         final before = i > 0 ? talk[i - 1] : null;
-        final head = r.words.take(16).map((w) => w.text).join(' ');
-        final asked = before == null || dull(before) || r.from - before.to > 8 * _s
+        final asked = before == null || !studio(before) || r.from - before.to > 8 * _s
             ? ''
             : before.words.skip(math.max(0, before.words.length - 24)).map((w) => w.text).join(' ');
-        // Right after the studio, or before it: an answer.
-        final answers = r.from - studio < 4 * _s;
-        final answered = talk.skip(i + 1).any((o) => !dull(o) && o.speaker != null && o.from - r.to < 4 * _s);
-        call = answers || answered || _greeting.hasMatch(head) || r.from - studio < 45 * _s && _greeting.hasMatch(asked);
+        call = _greeting.hasMatch(r.words.take(16).map((w) => w.text).join(' ')) ||
+            // (An advertisement with music follows the studio, too, and the
+            // studio goes on after it.)
+            (r.music >= 0.7
+                ? converses(n)
+                : r.from - heard < 4 * _s ||
+                    talk.skip(i + 1).any((o) => studio(o) && o.from - r.to < 4 * _s) ||
+                    r.from - heard < 45 * _s && _greeting.hasMatch(asked));
       }
       if (!call) continue;
-      if (r.from < sure) _callers[n] = r.to;
+      if (r.from < sure) {
+        if (!known && voice.clear < 5) _found.add(n);
+        _callers[n] = r.to;
+      }
       r.phone = true;
       // What this caller said before the greeting, in the same passage.
       for (final o in talk.take(i)) {
@@ -502,6 +586,13 @@ class Scribe {
         // (Or the second ear's own, from the time before.)
         final own = l.state == TextState.verified;
         if (own && !whole) continue;
+        // One language all around, and the first ear has another: with a
+        // voice that is hard to understand, it makes that up.
+        final tongue = own ? null : tongueOf(text);
+        final around = tongue == null ? null : tongueOf([..._lately, for (final r in runs) ...r.words].map((w) => w.text).join(' '));
+        if (around != null && around != tongue) continue;
+        final sung = !own && (music || (from - _sungTo).abs() < 3 * _s && runs.any((r) => r.sung));
+        final who = own || sung ? null : _whose(blocks);
         out.add(CaptionLine(
           id: -1,
           text: text,
@@ -512,15 +603,24 @@ class Scribe {
           from: whole ? from : lo,
           to: whole ? to : hi,
           times: own ? l.times : null,
-          manner: !own && (music || (from - _sungTo).abs() < 3 * _s && runs.any((r) => r.sung)) ? Manner.nasheed : l.manner,
-          speaker: own ? l.speaker : null,
-          phone: own && l.phone,
+          manner: sung ? Manner.nasheed : l.manner,
+          speaker: own ? l.speaker : _numbers[who],
+          phone: own ? l.phone : who != null && _calling(who, from),
           place: whole ? l.place : null,
           verse: whole ? l.verse : null,
         ));
       }
     }
     return out;
+  }
+
+  /// The known voice that speaks in [blocks].
+  int? _whose(List<AudioBlock> blocks) {
+    final sound = BytesBuilder(copy: false);
+    for (final b in blocks) {
+      if (b.info.sketch case final s? when b.info.isVoiced) sound.add(s);
+    }
+    return book.whose(VoicePrint.of(sound.takeBytes()));
   }
 
   // ---- marks ----
@@ -546,7 +646,7 @@ class Scribe {
     for (final l in lines) {
       music(at, l.from!, l);
       if (l.phone) {
-        if (l.from! - phone > 60 * _s) out.add(mark(LineKind.phone, '📞 ټلیفوني اړیکه', l.from!));
+        if (l.from! - phone > 60 * _s) out.add(mark(LineKind.phone, phoneMark, l.from!));
         phone = l.to!;
         if (l.from! < h.sure) _phoneTo = phone;
       }
@@ -569,8 +669,11 @@ class _Run {
   final String voice;
   List<HeardWord> words;
 
-  /// Seconds for a letter, and how much music there is (0–1).
+  /// Seconds for a letter: the mean, and in the middle of the words.
   double pace = 0;
+  double drawn = 0;
+
+  /// How much music there is (0–1).
   double music = 0;
 
   bool sung = false;
@@ -583,6 +686,7 @@ class _Run {
   QuranText? verses;
 
   bool get talk => !sung && !recited;
+  bool get few => words.length < 6;
   int get from => words.first.from;
   int get to => words.last.to;
 }

@@ -114,6 +114,46 @@ void main() {
       expect(written, hasLength(3));
     });
 
+    test('a passage that sets the one before right as well: the file goes on after it', () {
+      a.replace(0, 26 * s, [made('سلام علیکم.', 0, 3), made('زه د زنګ وهونکي په توګه', 4, 7)]);
+      expect(written, hasLength(2));
+      // Heard again from 5 s on, with all that was missed.
+      a.replace(5 * s, 50 * s, [made('پوښتم چې حکم یې څه دی؟', 5, 9), made('دا مې پوښتنه وه.', 10, 20), made('مننه.', 40, 44), made('بله خبره', 47, 50)], sure: 46 * s);
+      expect(written.skip(2).map((l) => l.text), ['پوښتم چې حکم یې څه دی؟', 'دا مې پوښتنه وه.', 'مننه.']);
+      a.replace(46 * s, 70 * s, [made('بله خبره دا ده.', 47, 55)]);
+      a.replace(70 * s, 90 * s, [made('پای.', 71, 73)]);
+      expect(written.skip(5).map((l) => l.text), ['بله خبره دا ده.', 'پای.']);
+      expect(a.lines.map((l) => l.text), containsAllInOrder(['سلام علیکم.', 'دا مې پوښتنه وه.', 'مننه.', 'بله خبره دا ده.', 'پای.']));
+    });
+
+    test('a passage that begins inside a line leaves the words before', () {
+      CaptionLine line(String text, List<double> at, double to) => made(text, at.first, to).copyWith(times: [for (final t in at) (t * s).round()], speaker: 3);
+      a.replace(0, 26 * s, [line('ښه صبر وکړه بښنه غواړم مننه', [15, 15.4, 15.8, 16.3, 17, 17.4], 18)]);
+      expect(written, hasLength(1));
+      a.replace(17 * s, 50 * s, [line('مننه', [17.4], 18), line('یو ځای تللي وو', [20, 20.4, 21, 21.5], 22)]);
+      // The last word is heard twice, but stands once, in its sentence.
+      expect(a.lines.map((l) => l.text), ['ښه صبر وکړه بښنه مننه', 'یو ځای تللي وو']);
+      expect(a.lines.first.times, hasLength(5));
+      expect(written.map((l) => l.text), ['ښه صبر وکړه بښنه غواړم مننه', 'یو ځای تللي وو']);
+    });
+
+    test('a voice that turns out to be a caller has the mark from its first word', () {
+      CaptionLine of(int speaker, String text, double from, double to, {bool phone = false}) => made(text, from, to).copyWith(speaker: speaker, phone: phone);
+      final mark = CaptionLine(id: -1, text: phoneMark, at: DateTime(1970), kind: LineKind.phone, state: TextState.verified, from: 30 * s, to: 30 * s);
+      a.replace(0, 26 * s, [of(1, 'بل اورېدونکی لرو.', 0, 4), of(2, 'السلام علیکم.', 5, 6), of(1, 'وعلیکم السلام.', 7, 9), of(2, 'زه له کندهاره یم.', 10, 14)]);
+      a.replace(26 * s, 50 * s, [mark, of(2, 'پوښتنه لرم.', 30, 34, phone: true), of(1, 'مهرباني.', 35, 36)]);
+      a.overPhone(2, 0);
+      expect(a.lines.map((l) => l.kind == LineKind.phone ? '📞' : '${l.speaker}${l.phone ? ' phone' : ''}'),
+          ['1', '📞', '2 phone', '1', '2 phone', '2 phone', '1']);
+      // The file keeps its order, and has the mark once.
+      expect(written.where((l) => l.kind == LineKind.phone), hasLength(1));
+      expect(written, hasLength(7));
+      // Said again, it changes nothing.
+      final before = a.revision;
+      a.overPhone(2, 0);
+      expect(a.revision, before);
+    });
+
     test('late words of the first ear do not come back', () {
       a.replace(0, 26 * s, [made('د کابل په ښار کې نن هوا ښه وه.', 1, 25)]);
       expect(a.addFinal('د کابل په ښار کې هوا', from: 2 * s, to: 20 * s), isFalse);
