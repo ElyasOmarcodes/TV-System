@@ -9,14 +9,23 @@ import 'frame_clock.dart';
 import 'hls.dart';
 import 'mp4.dart';
 import 'relay_api.dart';
+import 'splice.dart';
 
 StreamRelay createRelay() => IoRelay();
 
 /// See [StreamRelay].
 class IoRelay implements StreamRelay {
-  IoRelay({this.userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) TVSystem/0.8', this.log});
+  IoRelay({
+    this.userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) TVSystem/1.0',
+    this.log,
+    this.silentAfter = const Duration(seconds: 5),
+  });
 
   final String userAgent;
+
+  /// How long a silent radio connection is waited for before a second one is
+  /// opened beside it. A station sends sound several times a second.
+  final Duration silentAfter;
   final void Function(String)? log;
 
   @override
@@ -92,12 +101,13 @@ class IoRelay implements StreamRelay {
     int maxBitrate = 1 << 40,
     bool soundOnly = false,
     double? Function()? from,
+    double behind = 14,
   }) async {
     if (_closed || !(url.startsWith('http') || url.startsWith('fm://'))) return null;
     await _serve();
     final s = await _source(url);
     if (s.kind == _Kind.other) return null;
-    final link = _Link(this, '${++_ids}', s, role, maxBitrate, soundOnly || role == RelayRole.capture, from);
+    final link = _Link(this, '${++_ids}', s, role, maxBitrate, soundOnly || role == RelayRole.capture, from, behind);
     _links[link.id] = link;
     s.links++;
     s.touch();
@@ -113,13 +123,13 @@ class IoRelay implements StreamRelay {
   }
 
   @override
-  void warm(String url, {int maxBitrate = 1 << 40, bool soundOnly = false}) {
+  void warm(String url, {int maxBitrate = 1 << 40, bool soundOnly = false, double behind = 14}) {
     if (_closed || !url.startsWith('http')) return;
     unawaited(() async {
       try {
         final s = await _source(url);
         if (s.kind != _Kind.hls) return;
-        final link = _Link(this, 'w', s, RelayRole.player, maxBitrate, soundOnly, null);
+        final link = _Link(this, 'w', s, RelayRole.player, maxBitrate, soundOnly, null, behind);
         await link.prepare();
       } catch (_) {
         // The real open will say what is wrong.
@@ -231,7 +241,7 @@ Uint8List wavHead(int bytes) {
 enum _Kind { hls, radio, other }
 
 class _Link implements RelayLink {
-  _Link(this.relay, this.id, this.source, this.role, this.maxBitrate, this.soundOnly, this.from);
+  _Link(this.relay, this.id, this.source, this.role, this.maxBitrate, this.soundOnly, this.from, this.behind);
 
   final IoRelay relay;
   final String id;
@@ -241,6 +251,7 @@ class _Link implements RelayLink {
   final int maxBitrate;
   final bool soundOnly;
   final double? Function()? from;
+  final double behind;
 
   @override
   double? origin;
@@ -310,7 +321,7 @@ class _Link implements RelayLink {
     var i = list.segs.length - 1;
     var have = list.segs[i].duration;
     var n = 1;
-    while (i > 0 && (n < 3 || have < 14)) {
+    while (i > 0 && (n < 3 || have < behind)) {
       i--;
       n++;
       have += list.segs[i].duration;
@@ -503,48 +514,85 @@ class _Source implements RelaySource {
   Timer? _silent;
   Completer<void> _more = Completer();
   int _tries = 0;
-  Uint8List? _tail; // the last bytes before a dropped connection
-  final _joining = BytesBuilder();
 
-  void _listen(HttpClientResponse res) {
-    _sub = res.listen((d) {
+  /// Joins a new connection to the sound of the one before.
+  final splice = Splicer();
+
+  /// A second connection, opened because the first one fell silent. The
+  /// first stays open meanwhile: whichever sends sound first goes on.
+  StreamSubscription<List<int>>? _spare;
+  bool _reaching = false;
+  DateTime? _outSince;
+
+  /// Without any sound for this long the station counts as gone.
+  static const goneAfter = Duration(minutes: 3);
+
+  void _listen(HttpClientResponse res, [DateTime? opened]) {
+    final at = opened ?? DateTime.now();
+    var heard = false;
+    late final StreamSubscription<List<int>> sub;
+    sub = res.listen((d) {
+      if (!heard) {
+        heard = true;
+        if (_spare == sub) _spare = null;
+        _sub?.cancel();
+        _sub = sub;
+        splice.opened(at);
+      }
+      if (_spare case final spare?) {
+        // The old connection speaks again: the new one is not needed.
+        _spare = null;
+        spare.cancel();
+      }
+      _tries = 0;
+      _outSince = null;
       _watch();
       bytesIn += d.length;
-      _tries = 0;
-      final tail = _tail;
-      if (tail == null) {
-        _append(d is Uint8List ? d : Uint8List.fromList(d));
-        return;
-      }
-      // Back after a drop: the server first repeats what it sent last.
-      // Go on right after the bytes we already have.
-      _joining.add(d);
-      final got = _joining.toBytes();
-      final i = _find(got, tail);
-      if (i >= 0 || got.length > 256 * 1024) {
-        _tail = null;
-        _joining.clear();
-        _append(i >= 0 ? Uint8List.sublistView(got, i + tail.length) : got);
-      }
-    }, onError: (Object _) => _lost(), onDone: _lost, cancelOnError: true);
+      _append(splice.add(d is Uint8List ? d : Uint8List.fromList(d)));
+    }, onError: (Object _) => _ended(sub), onDone: () => _ended(sub), cancelOnError: true);
+    _spare?.cancel();
+    _spare = sub;
     _watch();
+  }
+
+  void _ended(StreamSubscription<List<int>> sub) {
+    if (_spare == sub) _spare = null;
+    if (_sub == sub) _sub = null;
+    if (_sub == null && _spare == null) _reach();
   }
 
   void _watch() {
     _silent?.cancel();
-    _silent = Timer(const Duration(seconds: 12), _lost);
+    _silent = Timer(relay.silentAfter, _reach);
   }
 
-  static int _find(Uint8List hay, Uint8List needle) {
-    final last = hay.length - needle.length;
-    outer:
-    for (var i = 0; i <= last; i++) {
-      for (var k = 0; k < needle.length; k++) {
-        if (hay[i + k] != needle[k]) continue outer;
+  /// Opens a new connection beside the one that ended or fell silent.
+  Future<void> _reach() async {
+    if (dead || _reaching) return;
+    _silent?.cancel();
+    _reaching = true;
+    final since = _outSince ??= DateTime.now();
+    final wait = [0, 1, 2, 4, 8][min(_tries++, 4)];
+    if (wait > 0) await Future<void>.delayed(Duration(seconds: wait));
+    try {
+      if (dead || _outSince == null) return;
+      final (res, _) = await relay.get(Uri.parse(url));
+      if (dead || _outSince == null) {
+        // Over, or the old connection speaks again.
+        unawaited(res.listen((_) {}).cancel());
+        return;
       }
-      return i;
+      _listen(res);
+    } catch (_) {
+      if (DateTime.now().difference(since) > goneAfter) {
+        dead = true;
+        _wake();
+      } else {
+        scheduleMicrotask(_reach);
+      }
+    } finally {
+      _reaching = false;
     }
-    return -1;
   }
 
   void _append(Uint8List d) {
@@ -564,45 +612,13 @@ class _Source implements RelaySource {
     m.complete();
   }
 
-  void _lost() {
-    _silent?.cancel();
-    _sub?.cancel();
-    _sub = null;
-    if (dead) return;
-    if (_tail == null) {
-      final b = BytesBuilder();
-      for (final c in _chunks.skip(max(0, _chunks.length - 4))) {
-        b.add(c.$2);
-      }
-      final all = b.takeBytes();
-      if (all.length >= 1024) _tail = Uint8List.sublistView(all, all.length - 1024);
-    }
-    _joining.clear();
-    final wait = [0, 1, 2, 4, 8][min(_tries++, 4)];
-    Timer(Duration(seconds: wait), () async {
-      if (dead) return;
-      try {
-        final (res, _) = await relay.get(Uri.parse(url));
-        if (dead) return;
-        _listen(res);
-      } catch (_) {
-        if (_tries > 6) {
-          dead = true;
-          _wake();
-        } else {
-          _lost();
-        }
-      }
-    });
-  }
-
   Future<void> serveRadio(HttpResponse res, _Link link) async {
     // Some sound has to be here to know where we are.
     final until = DateTime.now().add(const Duration(seconds: 12));
     while (!clock.locked && !dead && DateTime.now().isBefore(until) && _end < 128 * 1024) {
       await _more.future.timeout(const Duration(seconds: 3), onTimeout: () {});
     }
-    final wanted = link.from?.call() ?? clock.seconds - 10;
+    final wanted = link.from?.call() ?? clock.seconds - link.behind;
     var pos = _chunks.isEmpty ? 0 : _chunks.first.$1;
     if (clock.locked) {
       final m = clock.at(wanted);
@@ -714,6 +730,7 @@ class _Source implements RelaySource {
     _idle.cancel();
     _silent?.cancel();
     _sub?.cancel();
+    _spare?.cancel();
     _fmSub?.cancel();
     _fm?.close();
     _wake();

@@ -388,15 +388,31 @@ void main() {
     fakeAsync((async) {
       final e = engine(config: const GeminiLiveConfig(apiKey: 'KEY', refined: true));
       e.start();
-      feed(e, async, const Duration(seconds: 60)); // never ready
+      feed(e, async, const Duration(seconds: 150)); // never ready
       final given = events.whereType<FinalText>().toList();
       expect(given, isNotEmpty);
       final checked = given.fold<int>(0, (n, f) => n + f.audio!.length) ~/ kBlockSamples;
-      expect(checked, greaterThanOrEqualTo(600 - 450));
+      expect(checked, greaterThanOrEqualTo(1500 - 1200));
       // Without a gap between the pieces.
       for (var i = 1; i < given.length; i++) {
         expect(given[i].from, given[i - 1].to);
       }
+    });
+  });
+
+  test('what the second ear has written meanwhile is not sent any more', () {
+    fakeAsync((async) {
+      final e = engine(config: const GeminiLiveConfig(apiKey: 'KEY', refined: true));
+      e.start();
+      feed(e, async, const Duration(seconds: 40)); // no connection yet
+      e.skipTo(30 * kSampleRate);
+      final s = open(e, async);
+      feed(e, async, const Duration(seconds: 1));
+      final sent = s.audioCount;
+      // Ten seconds waited, not forty: they are gone in three.
+      feed(e, async, const Duration(seconds: 5));
+      expect(s.audioCount, lessThan(170));
+      expect(s.audioCount, greaterThanOrEqualTo(sent));
     });
   });
 

@@ -40,6 +40,7 @@ Future<void> main() async {
     catalog: catalog,
     player: PlayerController(
       quality: () => settings.quality.value,
+      behind: () => AppServices.behind(settings),
       lastGood: settings.goodSource,
       onGood: settings.setGoodSource,
       relay: createRelay(),

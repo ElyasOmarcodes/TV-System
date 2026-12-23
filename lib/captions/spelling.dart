@@ -131,6 +131,7 @@ class PashtoSpeller {
     return math.log(0.3 * uni);
   }
 
+  static final _arabic = RegExp('[ةكىأإ]');
   static final _token = RegExp('[\u0621-\u063a\u0641-\u064a\u066e-\u06d5\u06ee\u06ef]+');
   static final _pashtoLetter = RegExp('[ټډړښږځڅګڼېۍ]');
   static final _pashtoWord = RegExp(r'(^| )(د|په|ته|دي|دی|ده|شي|شوي|کړي|له|سره|دغه|چې|کې|یې|هم|او|زه|ستا|زما|دا|هغه|دوی|تاسو|چی|کوی|وایی|شوی|لپاره|څخه)(?= |$)');
@@ -157,7 +158,7 @@ class PashtoSpeller {
       ids.add(_ids[c]);
       // Vowel signs, joined words and Arabic («الله», «سورة») are not touched.
       bool mark(int at) => at >= 0 && at < text.length && (text.codeUnitAt(at) >= 0x64b && text.codeUnitAt(at) <= 0x670 || text.codeUnitAt(at) == 0x200c);
-      skip.add(mark(m.start - 1) || mark(m.end) || w.length > 3 && w.startsWith('ال') || w.contains('ة'));
+      skip.add(mark(m.start - 1) || mark(m.end) || w.length > 3 && w.startsWith('ال') || _arabic.hasMatch(w));
     }
     _letters(raw, ids, skip);
     if (soundAlike) _misheard(raw, ids, skip);

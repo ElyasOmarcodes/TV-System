@@ -7,6 +7,8 @@ library;
 
 import 'dart:typed_data';
 
+import 'word_times.dart';
+
 /// Audio format used everywhere in the engine: 16 kHz, mono, 16-bit PCM.
 const int kSampleRate = 16000;
 
@@ -45,6 +47,8 @@ class BlockInfo {
     required this.voiced,
     required this.scene,
     required this.speechScore,
+    this.musicScore = 0,
+    this.sketch,
   });
 
   /// Loudness in dBFS (about -90 for silence, -20 for normal speech).
@@ -58,6 +62,12 @@ class BlockInfo {
 
   /// 0 = clearly music, 1 = clearly speech (last 3 s).
   final double speechScore;
+
+  /// How sure the net is of music or singing (0-1, last 3 s).
+  final double musicScore;
+
+  /// Its tone bands, frame by frame (see `Sketch`).
+  final Uint8List? sketch;
 
   bool get isVoiced => voiced >= 0.3;
 }
@@ -136,6 +146,7 @@ class CaptionLine {
     this.liveText,
     this.from,
     this.to,
+    this.times,
     this.manner = Manner.talk,
     this.speaker,
     this.who,
@@ -148,6 +159,9 @@ class CaptionLine {
   /// The speech of this line on the session's audio clock, in samples.
   final int? from;
   final int? to;
+
+  /// Where each word begins, when that is known.
+  final List<int>? times;
   final String text;
 
   final Manner manner;
@@ -187,6 +201,7 @@ class CaptionLine {
     int? speaker,
     String? who,
     String? place,
+    List<int>? times,
   }) =>
       CaptionLine(
         id: id ?? this.id,
@@ -202,6 +217,7 @@ class CaptionLine {
         liveText: liveText ?? this.liveText,
         from: from ?? this.from,
         to: to ?? this.to,
+        times: times ?? (text == null || text == this.text ? this.times : _timesFor(text)),
         manner: manner ?? this.manner,
         speaker: speaker ?? this.speaker,
         who: who ?? this.who,
@@ -224,12 +240,18 @@ class CaptionLine {
         liveText: liveText,
         from: from,
         to: to,
+        times: s.text == text ? times : _timesFor(s.text),
         manner: s.manner,
         speaker: s.manner == Manner.talk ? speaker : null,
         who: s.manner == Manner.talk ? who : null,
         place: s.place,
         verse: s.verse,
       );
+
+  List<int>? _timesFor(String now) {
+    final t = times;
+    return t == null || t.isEmpty ? null : retime(text.split(' '), t, now.split(' '), end: to ?? t.last);
+  }
 
   /// Wall-clock time the line was finished.
   final DateTime at;

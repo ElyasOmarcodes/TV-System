@@ -32,6 +32,12 @@ abstract class CaptionEngine {
   Future<void> stop();
 }
 
+/// An engine that can leave out sound whose text is there already.
+abstract interface class SkipsAhead {
+  /// Everything before [sample] is written.
+  void skipTo(int sample);
+}
+
 sealed class EngineEvent {
   const EngineEvent();
 }

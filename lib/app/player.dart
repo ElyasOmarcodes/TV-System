@@ -31,6 +31,7 @@ class PlayerController {
   PlayerController({
     this.enabled = true,
     StreamQuality Function()? quality,
+    this.behind,
     this.lastGood,
     this.onGood,
     this.clock = DateTime.now,
@@ -40,6 +41,11 @@ class PlayerController {
   /// False in widget tests (no native player there).
   final bool enabled;
   final StreamQuality Function() _quality;
+
+  /// How far behind the newest sound a channel begins, in seconds: with
+  /// captions far enough that the text is ready before it is heard.
+  final double Function()? behind;
+  double get _behind => behind?.call() ?? 14;
 
   /// The source that worked last for a channel id, and where to save it.
   final String? Function(String id)? lastGood;
@@ -59,6 +65,26 @@ class PlayerController {
     final o = l?.origin;
     if (l == null || o == null || l.source != source || status.value == PlayerStatus.loading) return null;
     return o + _clock.seconds;
+  }
+
+  /// How much sound is in hand: from what is heard to the newest that
+  /// arrived, in seconds. Null when that is not known.
+  double? get inHand {
+    final l = _link;
+    if (l == null) return null;
+    final at = heardOn(l.source);
+    return at == null ? null : l.source.edge - at;
+  }
+
+  /// How fast it plays. A few hundredths slower is not heard (the pitch
+  /// stays), and lets a station that sends only its newest seconds build up
+  /// the lead the captions need.
+  double get pace => _pace;
+  double _pace = 1;
+  set pace(double v) {
+    if (v == _pace) return;
+    _pace = v;
+    if (enabled) unawaited(_player?.setRate(v));
   }
 
   /// What the user asked for last, until mpv reports the same.
@@ -147,7 +173,7 @@ class PlayerController {
     if (!enabled || current.value?.id == c.id || c.sources.isEmpty || c.waveOnly) return;
     final good = lastGood?.call(c.id);
     relay?.warm(good != null && c.sources.contains(good) ? good : c.sources.first,
-        maxBitrate: _quality() == StreamQuality.auto ? autoCap : _cap, soundOnly: _soundOnly(c));
+        maxBitrate: _quality() == StreamQuality.auto ? autoCap : _cap, soundOnly: _soundOnly(c), behind: _behind);
   }
 
   Future<void> play(Channel c) async {
@@ -222,7 +248,7 @@ class PlayerController {
     }
     RelayLink? link;
     try {
-      link = await relay?.open(u, role: RelayRole.player, maxBitrate: _cap, soundOnly: _soundOnly(c));
+      link = await relay?.open(u, role: RelayRole.player, maxBitrate: _cap, soundOnly: _soundOnly(c), behind: _behind);
     } on RelayRefused catch (e) {
       if (n == _opening) _next('$e');
       return;
@@ -244,6 +270,7 @@ class PlayerController {
     _link = link;
     _clock.reset();
     final p = _p;
+    pace = 1;
     if (p.platform case final NativePlayer native) {
       for (final e in properties(radio: c.isRadio, relayed: link != null, hls: u.contains('.m3u8')).entries) {
         if (_sent[e.key] == e.value) continue;

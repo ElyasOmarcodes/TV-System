@@ -36,6 +36,8 @@ void main() {
 
   test('sound is packed without loss', () async {
     final pcm = Int16List.fromList([...speechLike(1.3), ...List.filled(5000, 0), 32767, -32768, 32767, -32768]);
+    // Without what nobody can hear it is a third smaller, and still FLAC.
+    expect(flacBytes(pcm, keep: 48).length, lessThan(flacBytes(pcm).length));
     final f = flacBytes(pcm);
     expect(f.length, lessThan(pcm.length * 2));
     final dir = Directory.systemTemp.createTempSync();

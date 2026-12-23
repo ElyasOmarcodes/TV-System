@@ -79,28 +79,43 @@ class RuleWatch {
 
   void _lines(_Channel c, List<Rule> mine, DateTime now) {
     for (final l in c.session.captions.lines) {
-      if (l.kind != LineKind.speech || l.id <= c.last) continue;
-      // Again when the check found other words.
-      final again = c.seen.containsKey(l.id);
+      if (l.kind != LineKind.speech || c.isOld(l)) continue;
+      // Again when the check found other words, or made two lines of one.
+      final again = c.seen.containsKey(l.id) || (l.from ?? c.until) < c.until - kSampleRate;
       if (again && c.seen[l.id] == l.text) continue;
       // The checked text comes a moment after the live text: it decides.
+      // (The second ear hears half a minute at a time.)
       final first = c.waiting.putIfAbsent(l.id, () => now);
-      if (!again && l.state == TextState.checking && now.difference(first) < const Duration(seconds: 12)) return;
+      final patience = Duration(seconds: c.session.hearsTwice ? 45 : 12);
+      if (!again && l.state == TextState.checking && now.difference(first) < patience) return;
+      if ((l.to ?? 0) > c.until) c.until = l.to!;
       c.waiting.remove(l.id);
       c.seen[l.id] = l.text;
       while (c.seen.length > 400) {
         c.seen.remove(c.seen.keys.first);
       }
       final line = _Line(l, _heardIn(c.session, l));
+      if (l.phone && l.state == TextState.verified) {
+        final from = l.from ?? 0;
+        if (from - c.calledTo > 60 * kSampleRate) {
+          for (final r in mine) {
+            if (r.sounds.contains(SoundEvent.phone) && !(r.join == JoinMode.all && (r.judged || r.words.isNotEmpty))) {
+              _fire(c, r, now, text: l.text, from: l.from, to: l.to, sound: SoundEvent.phone);
+            }
+          }
+        }
+        if ((l.to ?? 0) > c.calledTo) c.calledTo = l.to!;
+      }
       final text = c.tail.isEmpty ? l.text : '${c.tail} ${l.text}';
       for (final r in mine) {
-        if (r.words.isEmpty || c.hit.contains((l.id, r.id))) continue;
+        if (r.words.isEmpty || c.hit.any((h) => h.isFor(l, r))) continue;
         final hits = [for (final h in findWords(text, r.words)) if (h.end > text.length - l.text.length) h];
         if (hits.isEmpty) continue;
         line.words.add(r.id);
         if (r.join == JoinMode.all && (r.judged || (r.sounds.isNotEmpty && r.sounds.intersection(line.sounds).isEmpty))) continue;
         if (r.exclude.isNotEmpty && findWords(text, r.exclude).isNotEmpty) continue;
-        c.hit.add((l.id, r.id));
+        c.hit.add(_Hit(l, r));
+        if (c.hit.length > 60) c.hit.removeAt(0);
         _fire(c, r, now,
             text: l.text, from: l.from, to: l.to, found: {for (final h in hits) text.substring(h.start, h.end)}.toList());
       }
@@ -133,7 +148,8 @@ class RuleWatch {
     final event = switch (scene) {
       AudioScene.music => SoundEvent.music,
       AudioScene.bed => SoundEvent.bed,
-      AudioScene.phone => SoundEvent.phone,
+      // (The second ear tells a caller from a dull recording.)
+      AudioScene.phone => s.hearsTwice ? null : SoundEvent.phone,
       AudioScene.silence => SoundEvent.silence,
       _ => null,
     };
@@ -312,6 +328,27 @@ class RuleWatch {
   static Future<Uint8List> _pack(Int16List pcm) => Offload.run(() => flacBytes(pcm));
 }
 
+/// A rule's word was found here already.
+class _Hit {
+  _Hit(CaptionLine l, Rule r)
+      : line = l.id,
+        rule = r.id,
+        from = l.from,
+        to = l.to;
+
+  final int line;
+  final String rule;
+  final int? from, to;
+
+  /// The same line, or the same sound written anew.
+  bool isFor(CaptionLine l, Rule r) {
+    if (rule != r.id) return false;
+    if (line == l.id) return true;
+    final a = from, b = to, x = l.from, y = l.to;
+    return a != null && b != null && x != null && y != null && x < b - kSampleRate ~/ 2 && y > a + kSampleRate ~/ 2;
+  }
+}
+
 class _Line {
   _Line(this.line, this.sounds);
   final CaptionLine line;
@@ -322,18 +359,32 @@ class _Line {
 }
 
 class _Channel {
-  _Channel(this.session) : last = session.captions.lines.lastOrNull?.id ?? -1;
+  _Channel(this.session)
+      : _last = session.captions.lines.lastOrNull?.id ?? -1,
+        _begun = session.captions.lines.lastOrNull?.to ?? -1;
 
   final CaptionSession session;
-  int last;
+
+  /// The last line when the watch began.
+  final int _last;
+  final int _begun;
+
+  /// Said before anybody watched. (By its place: the second ear's lines
+  /// take over the numbers of the ones they replace.)
+  bool isOld(CaptionLine l) => l.to == null || _begun < 0 ? l.id <= _last : l.to! <= _begun;
+
   final waiting = <int, DateTime>{};
+
+  /// How far the lines were looked at, and where the last caller ended.
+  int until = 0;
+  int calledTo = -1 << 40;
 
   /// The last words of the line before, for phrases cut in two.
   String tail = '';
 
   /// The text each line had when it was looked at, and what it set off.
   final seen = <int, String>{};
-  final hit = <(int, String)>{};
+  final hit = <_Hit>[];
 
   /// Lines not yet judged.
   final lines = <_Line>[];

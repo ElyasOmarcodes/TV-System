@@ -1,5 +1,6 @@
 import 'text_fix.dart';
 import 'types.dart';
+import 'word_times.dart';
 
 /// Turns engine output into readable caption lines.
 ///
@@ -38,7 +39,11 @@ class CaptionAssembler {
   final DateTime Function() _now;
 
   final List<CaptionLine> lines = [];
-  String open = '';
+
+  /// Finished pieces of the line that is not closed yet.
+  String get open => _openText;
+  String _openText = '';
+  final _open = <_Piece>[];
   String interim = '';
   int pending = 0;
 
@@ -54,15 +59,20 @@ class CaptionAssembler {
   int _id = 0;
   final List<(String, int?)> _recent = [];
   final List<int> _latenciesMs = [];
-  final List<int> _openSegments = [];
-  bool _openNoAudio = false;
-  int? _openFrom;
-  int? _openTo;
   final Map<int, CaptionLine> _checking = {};
 
-  /// Finished lines wait here until every earlier line is finished, so the
-  /// transcript file is written in order.
-  final List<CaptionLine> _toWrite = [];
+  /// How many of [lines] are in the transcript file. A line waits until
+  /// every earlier one is finished, so the file is written in order.
+  int _written = 0;
+
+  /// A second ear hears the sound along the clock ([replace], [release]):
+  /// everything after [_settled] waits for it.
+  bool byTime = false;
+  int _settled = 0;
+  int _sure = 0;
+
+  /// The time of day at which a sample is heard (null: now).
+  DateTime Function(int sample)? clockAt;
 
   /// Lines being checked.
   int get checking => _checking.length;
@@ -82,13 +92,18 @@ class CaptionAssembler {
   /// Finished pieces and the words being recognised, as one text, and the
   /// speech it covers.
   String get openText => interim.isEmpty ? open : (open.isEmpty ? interim : '$open $interim');
-  int? get openFrom => _openFrom ?? _interimFrom;
-  int? get openTo => interim.isEmpty ? _openTo : _interimTo;
+  int? get openFrom => _open.map((p) => p.from).nonNulls.firstOrNull ?? _interimFrom;
+  int? get openTo => interim.isEmpty ? _open.lastOrNull?.to : _interimTo;
 
   void setInterim(String text, {int? from, int? to}) {
+    var t = _collapseLoops(text.trim());
+    if (from != null && to != null && from < _settled) {
+      // The second ear was faster.
+      t = to - _settled < kSampleRate ? '' : _after(t, from, to, _settled);
+      from = _settled;
+    }
     _interimFrom = from;
     _interimTo = to;
-    final t = _collapseLoops(text.trim());
     if (t == interim) return;
     interim = _isJunk(t) ? '' : t;
     revision++;
@@ -112,6 +127,11 @@ class CaptionAssembler {
     if (unheard) {
       if (segment == null) return false;
     } else {
+      if (from != null && to != null && from < _settled) {
+        if ((from + to) ~/ 2 < _settled) return _lateFinal(t, from, to, lang: lang, phone: phone);
+        t = _after(t, from, to, _settled);
+        from = _settled;
+      }
       if (t.isEmpty || _isJunk(t)) return false;
       final norm = normalizeForCompare(t);
       if (norm.isEmpty) return false;
@@ -143,7 +163,10 @@ class CaptionAssembler {
       // A full stop at the start belongs to the words before it.
       final mark = ends[1]!;
       if (open.isNotEmpty) {
-        if (!_endsSentence(open)) open = '$open$mark';
+        if (!_endsSentence(open)) {
+          _open.last.text += mark;
+          _join();
+        }
         if (open.length >= 24) _close();
       } else if (lines.isNotEmpty) {
         final l = lines.last;
@@ -163,38 +186,175 @@ class CaptionAssembler {
       _openPhone = phone;
       _openLang = lang;
       _openLatency = latency;
-      open = t;
     } else {
-      open = joined ? '$open\u200c$t' : '$open $t';
       _openLang ??= lang;
     }
-    if (segment != null) {
-      _openSegments.add(segment);
-    } else {
-      _openNoAudio = true; // part of the line has no known audio: not checked
-    }
-    _openFrom ??= from;
-    _openTo = to ?? _openTo;
+    // (A piece without known audio: the line is not checked.)
+    _open.add(_Piece(t, segment: segment, from: from, to: to, joined: joined && _open.isNotEmpty));
+    _join();
     _lastFinal = now;
     // A very long piece (with the server's own turns, a fluent speaker can
     // give a minute of text at once) becomes several lines; those are not
     // checked, as the audio of each part is not known.
     if (open.length > maxLineChars * 5 ~/ 2) {
-      _openSegments.clear();
-      while (open.length > maxLineChars) {
-        final cut = splitPoint(open, maxLineChars);
-        final rest = open.substring(cut).trim();
-        open = open.substring(0, cut).trim();
-        _close();
+      final all = open, a = openFrom, b = _open.last.to;
+      int? place(int chars) => a == null || b == null ? null : a + (b - a) * chars ~/ all.length;
+      var rest = all;
+      while (rest.isNotEmpty) {
+        final cut = rest.length > maxLineChars ? splitPoint(rest, maxLineChars) : rest.length;
+        final part = rest.substring(0, cut).trim();
+        _open
+          ..clear()
+          ..add(_Piece(part, from: place(all.length - rest.length), to: place(all.length - rest.length + cut)));
+        _join();
+        rest = rest.substring(cut).trim();
         if (rest.isEmpty) break;
+        _close();
         _openStarted = now;
         _openPhone = phone;
         _openLang = lang;
-        open = rest;
       }
     }
     if (_endsSentence(open) && open.length >= 24) _close();
     return true;
+  }
+
+  void _join() {
+    final b = StringBuffer();
+    for (final p in _open) {
+      if (b.isNotEmpty) b.write(p.joined ? '\u200c' : ' ');
+      b.write(p.text);
+    }
+    _openText = b.toString();
+  }
+
+  /// A piece the first ear gives after the second one has written that
+  /// part: taken only where nothing stands.
+  bool _lateFinal(String text, int from, int to, {String? lang, bool phone = false}) {
+    if (_isJunk(text)) return false;
+    var covered = 0;
+    var i = 0;
+    for (final (k, l) in lines.indexed) {
+      final a = l.from, b = l.to;
+      if (a == null || b == null) continue;
+      if (a <= from) i = k + 1;
+      if (l.kind == LineKind.speech && b > from && a < to) covered += (b < to ? b : to) - (a > from ? a : from);
+    }
+    if (covered * 3 > to - from || wordsOf(text).length < 3) return false;
+    final line = _shaped(
+        CaptionLine(id: _id++, text: text, at: _timeOf(from), lang: lang, phone: phone, state: TextState.kept, from: from, to: to), i,
+        last: true);
+    if (line == null) return false;
+    _insert(i, line);
+    return true;
+  }
+
+  DateTime _timeOf(int? sample, [DateTime? or]) => sample == null ? or ?? _now() : clockAt?.call(sample) ?? or ?? _now();
+
+  /// The words of [text], spoken between [from] and [to], that come after
+  /// [cut]: what stands on the lines there already is recognised, else the
+  /// time decides.
+  String _after(String text, int from, int to, int cut) {
+    final there = <String>[];
+    for (final l in lines.reversed.take(12).toList().reversed) {
+      if (l.kind != LineKind.speech || (l.to ?? 0) <= from) continue;
+      final words = l.text.split(' ');
+      final times = l.times;
+      there.addAll(times == null || times.length != words.length
+          ? words
+          : [for (var i = 0; i < words.length; i++) if (times[i] >= from - kSampleRate * 3 ~/ 10) words[i]]);
+    }
+    final rest = there.isEmpty ? null : afterRepeatedLead(there.join(' '), text, min: 0.5);
+    if (rest != null) return rest;
+    final words = text.split(' ');
+    return words.skip((words.length * (cut - from) / (to - from)).round().clamp(0, words.length)).join(' ');
+  }
+
+  /// What the second ear heard between [from] and [to] takes the place of
+  /// all that stands there.
+  ///
+  /// Lines that cross [to] keep the words after it. The new lines take the
+  /// ids of the old ones, one after the other, so a page that shows them
+  /// changes the words and does not jump.
+  ///
+  /// The words after [sure] will be heard once more: their lines are not
+  /// given out yet.
+  void replace(int from, int to, List<CaptionLine> made, {int? sure}) {
+    if (to <= _settled) return;
+    _sure = sure ?? to;
+    bool inside(CaptionLine l) {
+      final a = l.from;
+      if (a == null) return false;
+      return a < to && ((a + (l.to ?? a)) ~/ 2 >= from || a >= from);
+    }
+
+    var first = lines.length, last = 0;
+    for (final (i, l) in lines.indexed) {
+      if (!inside(l)) continue;
+      if (i < first) first = i;
+      last = i + 1;
+    }
+    if (first >= last) {
+      // Nothing there: after the last line that began before.
+      first = 0;
+      for (final (i, l) in lines.indexed) {
+        if ((l.from ?? 0) <= from) first = i + 1;
+      }
+      last = first;
+    }
+    final old = lines.sublist(first, last);
+    final crossing = [for (final l in old) if (l.kind == LineKind.speech && l.to != null && l.to! - to > kSampleRate * 3 ~/ 10) l];
+    final ids = [for (final l in old) if (!crossing.contains(l) && inside(l)) l.id];
+    final now = <CaptionLine>[];
+    for (final l in made) {
+      now.add(l.copyWith(id: ids.isEmpty ? _id++ : ids.removeAt(0), at: _timeOf(l.from, l.at.year < 2000 ? null : l.at)));
+    }
+    final others = [for (final l in old) if (!inside(l)) l];
+    lines.replaceRange(first, last, [...others, ...now]);
+    // What was in the file already is not written twice.
+    if (_written > first) {
+      _written = _written >= last ? _written - old.length + others.length + now.length : first + others.length + now.length;
+    }
+    for (final l in old) {
+      if (inside(l)) _checking.remove(l.id);
+    }
+    // (Their words are compared with the new lines, which stand there now.)
+    _settled = to;
+    for (final l in crossing) {
+      final rest = _after(l.text, l.from!, l.to!, to);
+      if (rest.isEmpty || _isJunk(rest)) continue;
+      final tail = l.copyWith(text: rest, from: to, at: _timeOf(to, l.at));
+      final at = first + others.length + now.length;
+      lines.insert(at, tail);
+      if (at < _written) _written++;
+      if (l.state == TextState.checking) _checking[l.id] = tail;
+    }
+    // The line that is not closed yet.
+    for (var i = 0; i < _open.length;) {
+      final p = _open[i];
+      if (p.from == null || p.to == null || p.from! >= to) break;
+      final rest = p.to! - to > kSampleRate * 3 ~/ 10 ? _after(p.text, p.from!, p.to!, to) : '';
+      if (rest.isEmpty) {
+        _open.removeAt(i);
+      } else {
+        _open[i] = _Piece(rest, segment: p.segment, from: to, to: p.to, joined: false);
+        i++;
+      }
+    }
+    _join();
+    if (_interimFrom != null && _interimFrom! < to) setInterim(interim, from: _interimFrom, to: _interimTo);
+    revision++;
+    _write();
+  }
+
+  /// Nothing better comes for the part before [to]: the text stands.
+  void release(int to) {
+    if (to > _settled) _settled = to;
+    if (to > _sure) _sure = to;
+    for (final l in [..._checking.values]) {
+      if ((l.from ?? 0) < to) keep(l.id);
+    }
+    _write();
   }
 
   /// A better text for line [id], which is still being checked.
@@ -207,8 +367,6 @@ class CaptionAssembler {
     if (now == null) return;
     lines[i] = now;
     _checking[id] = now;
-    final w = _toWrite.indexWhere((l) => l.id == id);
-    if (w >= 0) _toWrite[w] = now;
     revision++;
   }
 
@@ -220,6 +378,11 @@ class CaptionAssembler {
     var i = _indexOf(id);
     final done = <CaptionLine>[];
     final total = parts.fold<int>(0, (n, p) => n + p.text.length);
+    // Word times, when the second ear gave them.
+    final heard = line.times;
+    final all = [for (final p in parts) ..._collapseLoops(p.text.trim()).split(' ')];
+    final times = heard == null || heard.isEmpty ? null : retime(line.text.split(' '), heard, all, end: line.to ?? heard.last);
+    var words = 0;
     var before = 0;
     for (final p in parts) {
       final t = _collapseLoops(p.text.trim());
@@ -228,6 +391,7 @@ class CaptionAssembler {
           from == null || to == null || total == 0 ? null : from + (to - from) * chars ~/ total;
       final a = place(before), b = place(before + p.text.length);
       before += p.text.length;
+      final own = times?.sublist(words, words += t.split(' ').length);
       if (t.isEmpty || _isJunk(t)) continue;
       final first = done.isEmpty;
       final at = first || a == null || from == null ? line.at : line.at.add(Duration(milliseconds: (a - from) * 1000 ~/ kSampleRate));
@@ -244,8 +408,9 @@ class CaptionAssembler {
         state: TextState.verified,
         model: model,
         liveText: !first || t == live ? null : live,
-        from: parts.length == 1 ? from : a,
-        to: parts.length == 1 ? to : b,
+        from: parts.length == 1 ? from : own?.first ?? a,
+        to: parts.length == 1 ? to : (times != null && words < times.length ? times[words] : b),
+        times: own,
         manner: p.manner,
         speaker: p.speaker,
         who: p.who,
@@ -255,18 +420,19 @@ class CaptionAssembler {
     }
     if (i >= 0) {
       lines.replaceRange(i, i + 1, done);
+      if (i < _written) _written += done.length - 1;
       // «♪» between two verses or two lines of a song says nothing.
       if (done.isNotEmpty && done.first.manner != Manner.talk) i = _dropMark(i);
     }
     revision++;
-    _finishAs(line, done);
+    _write();
   }
 
   /// Removes a music mark before the sung or recited line at [i].
   int _dropMark(int i) {
     if (i < 1 || lines[i - 1].kind != LineKind.music) return i;
-    final mark = lines.removeAt(i - 1);
-    _toWrite.removeWhere((l) => l.id == mark.id);
+    lines.removeAt(i - 1);
+    if (i <= _written) _written--;
     return i - 1;
   }
 
@@ -288,9 +454,7 @@ class CaptionAssembler {
     final i = _indexOf(id);
     if (t.isEmpty || _isJunk(t)) {
       if (wordsOf(line.text).length <= 2 && i >= 0) {
-        lines.removeAt(i);
-        revision++;
-        _finishAs(line, const []);
+        _remove(i);
         return true;
       }
       _keepLine(line, i);
@@ -305,7 +469,7 @@ class CaptionAssembler {
     final done = _shaped(next, i < 0 ? lines.length : i, last: true) ?? next;
     if (i >= 0) lines[i] = done;
     revision++;
-    _finish(done);
+    _write();
     return true;
   }
 
@@ -323,9 +487,7 @@ class CaptionAssembler {
         ? null
         : _shaped(line.copyWith(state: TextState.kept, text: text), i < 0 ? lines.length : i, last: true);
     if (done == null) {
-      if (i >= 0) lines.removeAt(i);
-      revision++;
-      _finishAs(line, const []);
+      _remove(i);
       return;
     }
     if (i >= 0) {
@@ -333,25 +495,37 @@ class CaptionAssembler {
       if (done.manner != Manner.talk) _dropMark(i);
     }
     revision++;
-    _finish(done);
+    _write();
   }
 
-  void _finish(CaptionLine line) => _finishAs(line, [line]);
+  void _remove(int i) {
+    if (i >= 0) {
+      lines.removeAt(i);
+      if (i < _written) _written--;
+    }
+    revision++;
+    _write();
+  }
 
-  /// Writes what became of [line] once the lines before it are written.
-  void _finishAs(CaptionLine line, List<CaptionLine> done) {
-    final at = _toWrite.indexWhere((l) => l.id == line.id);
-    if (at >= 0) _toWrite.replaceRange(at, at + 1, done);
-    while (_toWrite.isNotEmpty && !_checking.containsKey(_toWrite.first.id)) {
-      onLine?.call(_toWrite.removeAt(0));
+  /// Gives out the lines that are finished, in order.
+  void _write() {
+    while (_written < lines.length) {
+      final l = lines[_written];
+      if (_checking.containsKey(l.id)) return;
+      // It may still change while the second ear listens.
+      if (byTime && (l.from ?? 0) >= _sure) return;
+      _written++;
+      onLine?.call(l);
     }
   }
 
   /// Every line still waiting keeps its text (the session stops).
   void keepAll() {
+    byTime = false;
     for (final id in [..._checking.keys]) {
       keep(id);
     }
+    _write();
   }
 
   int _indexOf(int id) {
@@ -408,71 +582,66 @@ class CaptionAssembler {
 
   void clear() {
     lines.clear();
-    open = '';
+    _written = 0;
+    _checking.clear();
+    _open.clear();
+    _join();
     interim = '';
     _recent.clear();
-    _openSegments.clear();
-    _openNoAudio = false;
     revision++;
   }
 
   void _marker(String text, LineKind kind, [int? at]) {
     // One marker per episode: do not stack "♪" lines.
     if (lines.isNotEmpty && lines.last.kind == kind && lines.last.text == text) return;
-    _push(CaptionLine(id: _id++, text: text, at: _now(), kind: kind, from: at, to: at));
+    if (at != null && at < _settled) return; // the second ear has said what is there
+    _push(CaptionLine(id: _id++, text: text, at: _timeOf(at), kind: kind, from: at, to: at));
   }
 
   void _close() {
     if (open.isEmpty) return;
-    final check = refine && _openSegments.isNotEmpty && !_openNoAudio;
+    final from = _open.map((p) => p.from).nonNulls.firstOrNull;
+    final check = refine && (byTime && from != null || _open.every((p) => p.segment != null));
     // Not checked: an unheard mark could never be filled in.
     final text = check ? open : withoutUnheard(open);
-    if (text == null) {
-      open = '';
-      _openLang = null;
-      _openLatency = null;
-      _openSegments.clear();
-      _openNoAudio = false;
-      revision++;
-      return;
-    }
-    var line = CaptionLine(
-      id: _id++,
-      text: text,
-      at: _openStarted ?? _now(),
-      lang: _openLang,
-      latency: _openLatency,
-      phone: _openPhone,
-      kind: LineKind.speech,
-      state: check ? TextState.checking : TextState.live,
-      segments: List.unmodifiable(_openSegments),
-      from: _openFrom,
-      to: _openTo,
-    );
-    _openFrom = null;
-    _openTo = null;
-    open = '';
+    final segments = [for (final p in _open) ?p.segment];
+    final to = _open.last.to;
+    _open.clear();
+    _join();
+    final lang = _openLang, latency = _openLatency;
     _openLang = null;
     _openLatency = null;
-    _openSegments.clear();
-    _openNoAudio = false;
-    final s = _shaped(line, lines.length, last: !check);
-    if (s == null) {
+    if (text == null) {
       revision++;
       return;
     }
-    line = s;
-    if (line.manner != Manner.talk) _dropMark(lines.length);
-    if (check) {
-      _checking[line.id] = line;
-      _push(line, finished: false);
-      onClosed?.call(line);
-    } else {
-      _push(line);
+    final line = _shaped(
+        CaptionLine(
+          id: _id++,
+          text: text,
+          at: _timeOf(from, _openStarted),
+          lang: lang,
+          latency: latency,
+          phone: _openPhone,
+          kind: LineKind.speech,
+          state: check ? TextState.checking : TextState.live,
+          segments: List.unmodifiable(segments),
+          from: from,
+          to: to,
+        ),
+        lines.length,
+        last: !check);
+    if (line == null) {
+      revision++;
+      return;
     }
+    if (line.manner != Manner.talk) _dropMark(lines.length);
+    if (check) _checking[line.id] = line;
+    _push(line);
+    if (check) onClosed?.call(line);
   }
 
-  void _push(CaptionLine line, {bool finished = true}) {
+  void _push(CaptionLine line) {
     // The words before a song can be written after the song was heard.
     var i = lines.length;
     final from = line.from;
@@ -481,19 +650,28 @@ class CaptionAssembler {
         i--;
       }
     }
+    _insert(i, line);
+  }
+
+  void _insert(int i, CaptionLine line) {
     // The clock never runs backwards on the page.
     if (i > 0 && lines[i - 1].at.isAfter(line.at)) line = line.copyWith(at: lines[i - 1].at);
     for (var k = i; k < lines.length && lines[k].at.isBefore(line.at); k++) {
       lines[k] = lines[k].copyWith(at: line.at);
     }
     lines.insert(i, line);
-    if (lines.length > maxLines) lines.removeRange(0, lines.length - maxLines);
-    revision++;
-    if (finished && _toWrite.isEmpty) {
+    if (i < _written) {
+      // Late: it goes into the file where the file ends.
+      _written++;
       onLine?.call(line);
-    } else {
-      _toWrite.add(line);
     }
+    _write();
+    final spare = lines.length - maxLines < _written ? lines.length - maxLines : _written;
+    if (spare > 0) {
+      lines.removeRange(0, spare);
+      _written -= spare;
+    }
+    revision++;
   }
 
   /// Where to cut [s] to at most [max] characters: after the last
@@ -621,6 +799,18 @@ class CaptionAssembler {
   }
 
   static String _fold(String w) => w.replaceAll(RegExp('[ېۍئي]'), 'ی');
+}
+
+/// A finished piece of the first ear.
+class _Piece {
+  _Piece(this.text, {this.segment, this.from, this.to, this.joined = false});
+  String text;
+  final int? segment;
+  final int? from;
+  final int? to;
+
+  /// Its first letters belong to the last word of the piece before.
+  final bool joined;
 }
 
 /// Lower-case, without punctuation, diacritics or zero-width joiners, and

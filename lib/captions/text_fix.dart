@@ -180,6 +180,39 @@ String _fold(String s) {
   return b.toString();
 }
 
+/// A word by its letters only: without signs and punctuation, one shape for
+/// the letters that are mixed up.
+String foldWord(String w) => _fold(w).replaceAll(_noLetter, '');
+final _noLetter = RegExp(r'[^\p{L}\p{N}]', unicode: true);
+
+final _onlyPashto = RegExp('[ټډړږښځڅګڼېۍ]');
+const _pashtoSmall = {
+  'د', 'په', 'ته', 'چې', 'چی', 'کې', 'کی', 'دي', 'ده', 'دی', 'سره', 'او', 'یې', 'یی', 'له', 'پر', 'دا', 'هغه', 'موږ', 'تاسو', 'مونږ', 'څه', 'نه', //
+  'کړي', 'کړی', 'کړ', 'شي', 'شوی', 'شوي', 'وي', 'وه', 'وو', 'کوي', 'وکړي', 'لپاره', 'څخه', 'باندې', 'باندی', 'به', 'خپل', 'زما', 'ستاسو', 'دغه',
+};
+const _dariSmall = {
+  'را', 'از', 'است', 'در', 'این', 'آن', 'برای', 'با', 'شد', 'شده', 'بود', 'بودند', 'هستند', 'هست', 'اند', 'کرد', 'کردند', 'کرده', 'می', 'های', 'ها', //
+  'و', 'یک', 'خود', 'تا', 'شما', 'ما', 'که', 'نیز', 'باید', 'شود', 'کند', 'کنند', 'گفت', 'دارد', 'داد', 'بر', 'به', 'هم', 'ای', 'رو', 'روی', 'خوب',
+};
+
+/// The language of a line: 'ps', 'fa', or null when it is not clear (too
+/// short, mixed, Arabic).
+String? tongueOf(String text) {
+  var ps = 0, fa = 0;
+  for (final w in text.split(RegExp(r'[\s.,،؛;:!?؟«»"()]+'))) {
+    if (w.isEmpty) continue;
+    final pashto = _pashtoSmall.contains(w), dari = _dariSmall.contains(w) || w.startsWith('می\u200c') || w.startsWith('نمی');
+    if (_onlyPashto.hasMatch(w) || pashto && !dari) {
+      ps++;
+    } else if (dari && !pashto) {
+      fa++;
+    }
+  }
+  if (ps >= 3 && ps >= fa * 3) return 'ps';
+  if (fa >= 3 && fa >= ps * 3) return 'fa';
+  return null;
+}
+
 /// [next] without the words at its start that repeat the end of [prev]
 /// (at least [minWords] of them): a streaming model's text for a new turn
 /// can begin with the end of the turn before.

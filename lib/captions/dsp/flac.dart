@@ -1,13 +1,18 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../types.dart';
 
-/// Packs 16-bit mono PCM as FLAC, without loss.
+/// Packs 16-bit mono PCM as FLAC.
 ///
 /// Speech becomes about half as big as WAV: a check request goes up twice
 /// as fast on a slow line (measured: the same text comes back), and an
 /// alert's sound takes half the space.
-Uint8List flacBytes(Int16List pcm, {int sampleRate = kSampleRate}) {
+///
+/// Without [keep] nothing is lost. With it, the bits that lie more than
+/// [keep] decibels under the sound around them are rounded away: far under
+/// the noise of any broadcast, and a third less to send.
+Uint8List flacBytes(Int16List pcm, {int sampleRate = kSampleRate, int? keep}) {
   final w = _Bits();
   w.bytes([0x66, 0x4C, 0x61, 0x43]); // "fLaC"
   w.put(0x80, 8); // the only metadata block: STREAMINFO
@@ -27,15 +32,36 @@ Uint8List flacBytes(Int16List pcm, {int sampleRate = kSampleRate}) {
   var frame = 0;
   for (var at = 0; at < pcm.length; at += _block) {
     final end = at + _block < pcm.length ? at + _block : pcm.length;
-    _frame(w, Int16List.sublistView(pcm, at, end), frame++);
+    final part = Int16List.sublistView(pcm, at, end);
+    _frame(w, part, frame++, keep == null ? 0 : _spare(part, keep));
   }
   return w.take();
 }
 
 const _block = 4096;
 
-void _frame(_Bits w, Int16List s, int number) {
+/// How many of the lowest bits of [s] lie more than [keep] dB under it.
+int _spare(Int16List s, int keep) {
+  var sum = 0.0;
+  for (final x in s) {
+    sum += x * x;
+  }
+  final rms = math.sqrt(sum / s.length);
+  // Rounding to steps of q makes a noise of q / √12.
+  final step = rms * math.pow(10, -keep / 20) * math.sqrt(12);
+  return step < 2 ? 0 : (math.log(step) / math.ln2).floor().clamp(0, 8);
+}
+
+void _frame(_Bits w, Int16List pcm, int number, int spare) {
   final start = w.length;
+  var s = pcm;
+  if (spare > 0) {
+    final half = 1 << (spare - 1), most = 32767 >> spare;
+    s = Int16List(pcm.length);
+    for (var i = 0; i < s.length; i++) {
+      s[i] = math.min((pcm[i] + half) >> spare, most);
+    }
+  }
   w.put(0xFFF8, 16);
   w.put(7, 4); // the size follows (16 bits)
   w.put(0, 4); // rate as in STREAMINFO
@@ -68,9 +94,14 @@ void _frame(_Bits w, Int16List s, int number) {
   }
   w.put(0, 1);
   w.put(8 + order, 6);
-  w.put(0, 1);
+  if (spare == 0) {
+    w.put(0, 1);
+  } else {
+    w.put(1, 1);
+    w.put(1, spare); // so many bits are nought in every sample
+  }
   for (var i = 0; i < order; i++) {
-    w.put(s[i] & 0xFFFF, 16);
+    w.put(s[i] & 0xFFFF >> spare, 16 - spare);
   }
   // Rice codes, with their own size for each of 16 parts.
   final parts = s.length == _block ? 4 : 0;

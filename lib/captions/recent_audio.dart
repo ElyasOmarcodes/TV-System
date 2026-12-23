@@ -24,7 +24,7 @@ class RecentAudio {
 
   /// The sound between two places on the session's audio clock.
   Int16List slice(int from, int to) {
-    final parts = [for (final b in _blocks) if (b.endSample > from && b.startSample < to) b];
+    final parts = between(from, to);
     final out = Int16List(parts.fold(0, (n, b) => n + b.pcm.length));
     var o = 0;
     for (final b in parts) {
@@ -33,6 +33,9 @@ class RecentAudio {
     }
     return out;
   }
+
+  /// The blocks that have sound of this stretch.
+  List<AudioBlock> between(int from, int to) => [for (final b in _blocks) if (b.endSample > from && b.startSample < to) b];
 
   AudioBlock? get last => _blocks.isEmpty ? null : _blocks.last;
 

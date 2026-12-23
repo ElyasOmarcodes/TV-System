@@ -42,6 +42,10 @@ class Settings {
   /// Captions start with every channel that is opened.
   final autoCaptions = ValueNotifier<bool>(true);
 
+  /// The player stays closer to the moment on air: the text is right a
+  /// little later than its sound, instead of before it.
+  final nearLive = ValueNotifier<bool>(false);
+
   /// Coming words are shown dimly before they are heard.
   final showAhead = ValueNotifier<bool>(true);
 
@@ -88,6 +92,7 @@ class Settings {
     introSeen.value = _p.getBool('intro.seen') ?? false;
     lastChannel.value = _p.getString('player.last');
     autoCaptions.value = _p.getBool('captions.auto') ?? true;
+    nearLive.value = _p.getBool('captions.nearLive') ?? false;
     showAhead.value = _p.getBool('captions.ahead') ?? true;
     effects.value = _p.getBool('look.effects') ?? true;
     haptics.value = _p.getBool('look.haptics') ?? true;
@@ -107,6 +112,7 @@ class Settings {
     introSeen.addListener(() => _p.setBool('intro.seen', introSeen.value));
     lastChannel.addListener(() => lastChannel.value == null ? null : _p.setString('player.last', lastChannel.value!));
     autoCaptions.addListener(() => _p.setBool('captions.auto', autoCaptions.value));
+    nearLive.addListener(() => _p.setBool('captions.nearLive', nearLive.value));
     showAhead.addListener(() => _p.setBool('captions.ahead', showAhead.value));
     rules.addListener(() => _p.setString('rules', jsonEncode([for (final r in rules.value) r.toJson()])));
     apiKey.addListener(() => _p.setString('gemini.key', apiKey.value.trim()));

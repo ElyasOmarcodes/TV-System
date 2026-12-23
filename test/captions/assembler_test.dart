@@ -57,6 +57,76 @@ void main() {
     expect(a.addFinal('ولسمشر نَن وويل'), isFalse);
   });
 
+  group('the second ear', () {
+    const s = kSampleRate;
+    CaptionLine made(String text, double from, double to, {bool phone = false, int? speaker}) => CaptionLine(
+        id: -1,
+        text: text,
+        at: DateTime.fromMillisecondsSinceEpoch(0),
+        state: TextState.verified,
+        from: (from * s).round(),
+        to: (to * s).round(),
+        phone: phone,
+        speaker: speaker);
+
+    setUp(() => a
+      ..refine = true
+      ..byTime = true
+      ..clockAt = (x) => now.add(Duration(milliseconds: x * 1000 ~/ s)));
+
+    test('its lines take the place of the first ear\'s; what comes after stays', () {
+      a
+        ..addFinal('د لومړۍ جملې غلط متن.', from: 0, to: 4 * s)
+        ..flush()
+        ..addFinal('دوهمه غلطه جمله.', from: 5 * s, to: 9 * s)
+        ..flush()
+        ..addFinal('دا لا نه ده اورېدل شوې.', from: 12 * s, to: 16 * s)
+        ..flush();
+      expect(a.lines, hasLength(3));
+      final id = a.lines.first.id;
+      a.replace(0, 10 * s, [made('د لومړۍ جملې سم متن.', 0.2, 4, speaker: 1), made('دوهمه سمه جمله.', 5, 9, phone: true, speaker: 2)]);
+      expect(a.lines.map((l) => l.text), ['د لومړۍ جملې سم متن.', 'دوهمه سمه جمله.', 'دا لا نه ده اورېدل شوې.']);
+      expect(a.lines.first.id, id, reason: 'the same place on the screen');
+      expect(a.lines.first.at.difference(now).inMilliseconds, closeTo(200, 60));
+      expect(a.lines[1].phone, isTrue);
+      expect(a.lines.last.state, TextState.checking);
+      expect(written.map((l) => l.text), ['د لومړۍ جملې سم متن.', 'دوهمه سمه جمله.']);
+    });
+
+    test('a question the first ear never wrote gets its lines', () {
+      a
+        ..addFinal('سلام علیکم.', from: 0, to: 2 * s)
+        ..flush()
+        ..addFinal('ځواب دا دی.', from: 20 * s, to: 22 * s)
+        ..flush();
+      a.replace(0, 18 * s, [made('سلام علیکم.', 0, 2), made('زما پوښتنه دا ده چې حکم یې څه دی؟', 4, 16, phone: true)]);
+      expect(a.lines.map((l) => l.text), ['سلام علیکم.', 'زما پوښتنه دا ده چې حکم یې څه دی؟', 'ځواب دا دی.']);
+    });
+
+    test('a sentence that is not over is heard again, and written to the file once', () {
+      a.replace(0, 26 * s, [made('لومړۍ جمله پای ته ورسېده.', 1, 20), made('دوهمه جمله نیـ', 21, 25.5)], sure: 20 * s + s ~/ 2);
+      expect(a.lines, hasLength(2));
+      expect(written.map((l) => l.text), ['لومړۍ جمله پای ته ورسېده.']);
+      a.replace(20 * s + s ~/ 2, 52 * s, [made('دوهمه جمله نیمه نه ده، ټوله ده.', 21, 30), made('درېیمه.', 48, 51)], sure: 47 * s);
+      expect(a.lines.map((l) => l.text), ['لومړۍ جمله پای ته ورسېده.', 'دوهمه جمله نیمه نه ده، ټوله ده.', 'درېیمه.']);
+      expect(written, hasLength(2));
+      a.keepAll();
+      expect(written, hasLength(3));
+    });
+
+    test('late words of the first ear do not come back', () {
+      a.replace(0, 26 * s, [made('د کابل په ښار کې نن هوا ښه وه.', 1, 25)]);
+      expect(a.addFinal('د کابل په ښار کې هوا', from: 2 * s, to: 20 * s), isFalse);
+      expect(a.lines, hasLength(1));
+      // The line that was open is cut where the hearing ended.
+      a.addFinal('نوې خبره', from: 27 * s, to: 29 * s);
+      expect(a.open, 'نوې خبره');
+      a.replace(26 * s, 30 * s, [made('نوې سمه خبره.', 27, 29)]);
+      expect(a.open, isEmpty);
+      expect(a.lines.last.text, 'نوې سمه خبره.');
+    });
+  });
+
   test('a refrain with new sound stays; an echo of it does not', () {
     const s = kSampleRate;
     expect(a.addFinal('فبای الاء ربکما تکذبان', from: 0, to: 5 * s), isTrue);

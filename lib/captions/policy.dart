@@ -6,6 +6,8 @@ import 'engines/gemini_live.dart';
 import 'engines/model_router.dart';
 import 'engines/passage.dart';
 import 'engines/refiner.dart';
+import 'engines/second_ear.dart';
+import 'recent_audio.dart';
 
 /// How a channel is captioned.
 enum EngineMode {
@@ -125,6 +127,27 @@ Refiner? buildRefiner(CaptionTarget t, EngineSettings s, RefineResult onResult, 
     afghan: t.afghan,
     latinOk: t.latinOk,
     watched: heard,
+  );
+}
+
+/// The second ear for [t], or null when only live text is wanted.
+SecondEar? buildSecondEar(CaptionTarget t, EngineSettings s, RecentAudio recent,
+    {required void Function(Hearing) onHeard,
+    required void Function(int from, int to) onMissed,
+    required List<({String text, int from, int to})> Function(int from, int to) first,
+    bool heard = false}) {
+  if (s.mode != EngineMode.auto || s.apiKey.isEmpty) return null;
+  return SecondEar(
+    router: routerFor(s),
+    recent: recent,
+    onHeard: onHeard,
+    onMissed: onMissed,
+    first: first,
+    languageCodes: liveLanguageCodes(t.langs),
+    afghan: t.afghan,
+    latinOk: t.latinOk,
+    watched: heard,
+    transcribeMusic: !s.skipSongs,
   );
 }
 

@@ -38,6 +38,14 @@ void main() {
     expect(r.share, lessThan(0.7));
   });
 
+  test('the end of one sura is not found before «بسم الله»', () {
+    // («من» is the last word of a Dari song.)
+    expect(q.write('ای وطن ای مسکن بابای من بسم الله الرحمن الرحیم شنونده های محترم'), isNull);
+    expect(q.write('بسم الله الرحمن الرحیم')?.place, isNull);
+    final r = q.write('من الجنة والناس بسم الله الرحمن الرحیم الحمد لله رب العالمین الرحمن الرحیم')!;
+    expect(r.hits.last.place, startsWith('الفاتحة'));
+  });
+
   test('writing it again changes nothing', () {
     const t = 'هغه مقصد څه دی؟ وما خلقت الجن والانس الا لیعبدون. ها؟';
     final once = q.write(t)!.text;

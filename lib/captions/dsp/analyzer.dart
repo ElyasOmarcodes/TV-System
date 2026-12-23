@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import '../types.dart';
 import 'fft.dart';
 import 'scene_net.dart';
+import 'voices.dart';
 
 /// Listens to 16 kHz PCM and tells, every 100 ms block, how loud it is,
 /// whether someone is speaking, and what is on air: speech, music, speech
@@ -15,9 +16,10 @@ import 'scene_net.dart';
 /// smoothed, and each has to be clear for a moment before the scene
 /// changes, so a pause or a jingle's first note does not flip it.
 ///
-/// Some stations send everything at telephone bandwidth. A caller is only
-/// reported on a channel that was heard with full sound, and only while
-/// the high tones are clearly gone.
+/// A telephone is told by its edge: above 4 kHz nothing is left ([ToneEdge]
+/// over the last seconds). A dark voice or an old tape has no such edge.
+/// Some stations send everything like that: a call is only found where
+/// higher tones were heard before.
 class AudioAnalyzer {
   AudioAnalyzer();
 
@@ -28,6 +30,9 @@ class AudioAnalyzer {
   /// A decision is about this long before the newest sound: the net hears
   /// what comes after a moment too.
   static const int lag = kSampleRate * 5 ~/ 4;
+
+  /// The telephone is found by the look of several seconds.
+  static int lagOf(AudioScene s) => s == AudioScene.phone ? kSampleRate * 7 ~/ 2 : lag;
 
   final PowerFft _fft = PowerFft(512);
   final Float64List _win = _hann(_frame);
@@ -46,22 +51,24 @@ class AudioAnalyzer {
 
   // Since the last decision.
   final List<double> _wDb = [];
-  final List<double> _wHf = [];
+
+  // The tone bands of this block, and of the last seconds.
+  Uint8List _sketch = Uint8List(_framesPerBlock * Sketch.bands);
+  int _sketched = 0;
+  final _late = <Uint8List>[];
+  static const _lateBlocks = 50;
 
   AudioScene _scene = AudioScene.unknown;
   AudioScene _next = AudioScene.unknown;
   int _votes = 0;
-  double? _s, _m, _t; // voice, music, telephone: smoothed
+  double? _s, _m; // voice, music: smoothed
   bool _voice = true, _music = false, _phone = false;
   bool _filled = true;
   int _silent = 0;
+  int _wide = 0;
 
-  // Share of high tones in the voice: the channel's best, and of late.
-  double _hfBest = 0;
-  final List<double> _hfLate = [];
-
-  /// What the net said last: voice, music, telephone (0–1).
-  (double, double, double) get heard => (_s ?? 0.5, _m ?? 0, _t ?? 0);
+  /// What the net said last: voice and music (0–1).
+  (double, double) get heard => (_s ?? 0.5, _m ?? 0);
 
   AudioScene get scene => _scene;
   double get speechScore => _s ?? 0.5;
@@ -80,11 +87,18 @@ class AudioAnalyzer {
       if (voiced) voicedFrames++;
     }
     final db = frames == 0 ? -90.0 : _db(energySum / frames);
+    final sketch = _sketched == frames ? _sketch : Uint8List.sublistView(_sketch, 0, frames * Sketch.bands);
+    _sketch = Uint8List(_framesPerBlock * Sketch.bands);
+    _sketched = 0;
+    _late.add(sketch);
+    if (_late.length > _lateBlocks) _late.removeAt(0);
     return BlockInfo(
       db: db,
       voiced: frames == 0 ? 0 : voicedFrames / frames,
       scene: _scene,
       speechScore: speechScore,
+      musicScore: _m ?? 0,
+      sketch: sketch,
     );
   }
 
@@ -106,17 +120,8 @@ class AudioAnalyzer {
 
     _fft.power(_buf, _spec);
     _ear.add(_spec);
-    var mid = 0.0, hi = 0.0;
-    for (var k = 8; k <= 108; k++) {
-      mid += _spec[k]; // 250-3375 Hz
-    }
-    for (var k = 116; k <= 249; k++) {
-      hi += _spec[k]; // 3625-7781 Hz
-    }
+    if (_sketched < _framesPerBlock) _ear.pack(_sketch, _sketched++ * Sketch.bands);
     _wDb.add(db);
-    if (voiced) {
-      _wHf.add(hi / (mid + hi + 1e-12));
-    }
     if (_wDb.length >= SceneEar.hop) _decide();
     return (e, voiced);
   }
@@ -131,14 +136,7 @@ class AudioAnalyzer {
     // Some stations are very quiet: then the net has to hear nothing too.
     final still = mean < -64 || peak < -58 || ((mean < -52 || peak < -47) && speechScore < 0.4 && (_m ?? 0) < 0.4);
     _silent = still ? _silent + 1 : 0;
-    if (_wHf.length >= 6) {
-      final hf = _median(_wHf);
-      _hfLate.add(hf);
-      if (_hfLate.length > 5) _hfLate.removeAt(0);
-      if (!_phone) _hfBest = math.max(_hfBest * 0.998, hf);
-    }
     _wDb.clear();
-    _wHf.clear();
 
     final p = _ear.listen();
     if (p == null) {
@@ -146,7 +144,7 @@ class AudioAnalyzer {
       return;
     }
     double mix(double? old, double now) => old == null ? now : old + (now - old) * 0.55;
-    final s = _s = mix(_s, p.$1), m = _m = mix(_m, p.$2), t = _t = mix(_t, p.$3);
+    final s = _s = mix(_s, p.$1), m = _m = mix(_m, p.$2);
     _voice = _voice ? s > 0.35 : s > 0.55;
     _music = _music ? m > 0.4 : m > 0.62;
     // Music under a voice fills its pauses. In an echoing hall the net may
@@ -156,8 +154,9 @@ class AudioAnalyzer {
       final depth = _percentile(_long, 0.9) - _percentile(_long, 0.08);
       _filled = _filled ? depth < 28 : depth < 24;
     }
-    final narrow = _hfBest > 0.004 && _hfLate.isNotEmpty && _median(_hfLate) < 0.3 * _hfBest;
-    _phone = _voice && narrow && m < 0.5 && (_phone ? t > 0.35 : t > 0.6);
+    final narrow = _silent > 0 ? null : _telephone();
+    if (narrow == false) _wide++;
+    _phone = _silent == 0 ? _voice && m < 0.5 && _wide >= 3 && (narrow ?? _phone) : _phone && _silent < 6;
 
     final now = _silent >= 3
         ? AudioScene.silence
@@ -190,12 +189,18 @@ class AudioAnalyzer {
     }
   }
 
-  static double _db(double energy) => 10 * math.log(energy) / math.ln10;
-
-  static double _median(List<double> v) {
-    final s = [...v]..sort();
-    return s[s.length ~/ 2];
+  bool? _telephone() {
+    if (_late.length < 30) return null;
+    final all = Uint8List(_late.fold(0, (n, b) => n + b.length));
+    var o = 0;
+    for (final b in _late) {
+      all.setAll(o, b);
+      o += b.length;
+    }
+    return (ToneEdge()..add(all)).telephone(before: _phone);
   }
+
+  static double _db(double energy) => 10 * math.log(energy) / math.ln10;
 
   static double _percentile(Float64List v, double p) {
     final s = Float64List.fromList(v)..sort();

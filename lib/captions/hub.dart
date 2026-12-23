@@ -47,6 +47,8 @@ class CaptionHub with Observable {
       engine: () => buildEngine(target, s),
       refiner: (onResult) => buildRefiner(target, s, onResult, heard: audible),
       passage: (audio, onResult) => buildPassage(target, s, audio, onResult),
+      ear: (session) => buildSecondEar(target, s, session.recent,
+          onHeard: session.onHeard, onMissed: session.onMissed, first: session.firstEar, heard: audible),
       checkWhenNotHeard: s.check == CheckScope.all,
       audible: audible,
       // Clip captions need a whole clip plus a request: feed them a little

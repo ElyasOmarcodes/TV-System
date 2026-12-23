@@ -15,11 +15,11 @@ class _NoRelay implements StreamRelay {
 
   @override
   Future<RelayLink?> open(String url,
-          {required RelayRole role, int maxBitrate = 0, bool soundOnly = false, double? Function()? from}) async =>
+          {required RelayRole role, int maxBitrate = 0, bool soundOnly = false, double? Function()? from, double behind = 0}) async =>
       null;
 
   @override
-  void warm(String url, {int maxBitrate = 0, bool soundOnly = false}) {}
+  void warm(String url, {int maxBitrate = 0, bool soundOnly = false, double behind = 0}) {}
 
   @override
   Future<void> close() async {}

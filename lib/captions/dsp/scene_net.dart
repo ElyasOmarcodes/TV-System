@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import '../types.dart';
 import 'fft.dart';
 import 'scene_weights.dart';
+import 'voices.dart';
 
 /// Keeps the last three seconds as a picture of 40 tone bands and asks the
 /// net what it hears.
@@ -29,6 +30,14 @@ class SceneEar {
       _mel[o + b] = math.log(s + 1e-9);
     }
     _n++;
+  }
+
+  /// The last frame as [Sketch] bytes.
+  void pack(Uint8List out, int offset) {
+    final o = ((_n - 1) % frames) * bands;
+    for (var b = 0; b < bands; b++) {
+      out[offset + b] = Sketch.pack(_mel[o + b]);
+    }
   }
 
   /// Voice, music, telephone line; null in the first three seconds.

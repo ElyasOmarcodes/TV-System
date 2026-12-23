@@ -102,7 +102,7 @@ class CaptionPresenter {
       final l = lines[n - 1];
       final from = l.from, to = l.to;
       if (from != null && to != null && to > now && l.kind == LineKind.speech) {
-        final (said, ahead) = _cut(l.text, from, to, now);
+        final (said, ahead) = _cut(l.text, from, to, now, l.times);
         return CaptionView(lines: n - 1, said: said, ahead: ahead, current: l, timed: true);
       }
     }
@@ -115,16 +115,23 @@ class CaptionPresenter {
     return CaptionView(lines: n, timed: true);
   }
 
-  (String, String) _cut(String text, int from, int to, int now) {
+  (String, String) _cut(String text, int from, int to, int now, [List<int>? times]) {
     final words = text.split(' ');
-    final share = voice.share(from, to, now);
-    final total = text.length + 1;
     var count = 0;
-    var chars = 0;
-    // A word lights up when it begins.
-    while (count < words.length && chars / total < share) {
-      chars += words[count].length + 1;
-      count++;
+    if (times != null && times.length == words.length) {
+      // The second ear says when each word begins.
+      while (count < words.length && times[count] <= now) {
+        count++;
+      }
+    } else {
+      final share = voice.share(from, to, now);
+      final total = text.length + 1;
+      var chars = 0;
+      // A word lights up when it begins.
+      while (count < words.length && chars / total < share) {
+        chars += words[count].length + 1;
+        count++;
+      }
     }
     // Words that were lit stay lit when the text is replaced.
     if (_key == from) {

@@ -12,6 +12,10 @@ enum ModelUse {
 
   /// `generateContent` with audio: clips and the correction pass.
   clip,
+
+  /// `generateContent` of a speech-to-text model that gives the time of
+  /// every word and tells voices apart: the second ear.
+  ear,
 }
 
 /// Why a model is resting.
@@ -39,7 +43,7 @@ enum RestReason {
 
 /// A model the router can choose, with what it accepts.
 class ModelInfo {
-  const ModelInfo(this.name, this.use, this.rank, {this.systemPrompt = true, this.batch = true});
+  const ModelInfo(this.name, this.use, this.rank, {this.systemPrompt = true, this.batch = true, this.perMinute = 10});
 
   final String name;
   final ModelUse use;
@@ -54,12 +58,16 @@ class ModelInfo {
   /// Takes several clips in one request and answers in JSON.
   final bool batch;
 
+  /// Requests a minute a free key may send, as far as known (learned
+  /// from Google's answers later).
+  final int perMinute;
+
   /// A speech-to-text model only (it does not follow instructions, so it
   /// cannot correct a draft).
   bool get asrOnly => name.contains('transcribe');
 
   ModelInfo copyWith({bool? systemPrompt, bool? batch}) =>
-      ModelInfo(name, use, rank, systemPrompt: systemPrompt ?? this.systemPrompt, batch: batch ?? this.batch);
+      ModelInfo(name, use, rank, systemPrompt: systemPrompt ?? this.systemPrompt, batch: batch ?? this.batch, perMinute: perMinute);
 }
 
 /// The order the router tries models in, best first. Measured on Afghan
@@ -73,6 +81,10 @@ const builtInModels = <ModelInfo>[
   ModelInfo('gemini-transcribe-live-1', ModelUse.live, 10),
   ModelInfo('gemini-3.5-transcribe-live', ModelUse.live, 20),
 
+  // The second ear: Pashto, Dari and Arabic from one recording, word times,
+  // voices told apart; half a minute in 1 s. Free: 30 a minute, 300 a day.
+  ModelInfo('gemini-transcribe-1', ModelUse.ear, 10, systemPrompt: false, batch: false, perMinute: 26),
+
   // Clips and correction.
   ModelInfo('gemini-3-flash-preview', ModelUse.clip, 10), // best spelling, 1-2 s
   ModelInfo('gemini-4-hydrogen', ModelUse.clip, 12), // very good; 20 a day free
@@ -81,7 +93,6 @@ const builtInModels = <ModelInfo>[
   ModelInfo('gemini-4-helium', ModelUse.clip, 15), // good; 20 a day free
   ModelInfo('gemini-pro-latest', ModelUse.clip, 17), // no free quota on the tested key
   ModelInfo('gemini-3.1-pro-preview', ModelUse.clip, 18),
-  ModelInfo('gemini-transcribe-1', ModelUse.clip, 20, systemPrompt: false, batch: false), // exact words; skips Arabic
   ModelInfo('gemini-3.1-flash-lite', ModelUse.clip, 22), // faithful, fast
   ModelInfo('gemini-3.1-flash-lite-preview', ModelUse.clip, 23),
   ModelInfo('gemini-3.6-flash', ModelUse.clip, 26),
@@ -95,7 +106,7 @@ const builtInModels = <ModelInfo>[
 
 /// Where a model Google lists but [builtInModels] does not know goes.
 int rankOf(String name, ModelUse use) {
-  if (use == ModelUse.live) return 30;
+  if (use != ModelUse.clip) return 30;
   final n = name.toLowerCase();
   var r = 33;
   if (n.contains('pro')) r = 19;
@@ -158,7 +169,9 @@ class _State {
   DateTime? restUntil;
   RestReason? reason;
   int strikes = 0;
-  int perMinute = 10;
+
+  /// Learned from Google's answers; null: as [ModelInfo] says.
+  int? perMinute;
   final starts = <DateTime>[];
   String day = '';
   int today = 0;
@@ -168,7 +181,7 @@ class _State {
   Map<String, Object?> toJson() => {
         if (restUntil != null) 'rest': restUntil!.toUtc().toIso8601String(),
         if (reason != null) 'why': reason!.name,
-        'rpm': perMinute,
+        if (perMinute != null) 'rpm': perMinute,
         'day': day,
         'n': today,
         'ok': ok,
@@ -176,7 +189,7 @@ class _State {
 
   static _State fromJson(Map<String, dynamic> j) {
     final s = _State()
-      ..perMinute = (j['rpm'] as int?) ?? 10
+      ..perMinute = j['rpm'] as int?
       ..day = (j['day'] as String?) ?? ''
       ..today = (j['n'] as int?) ?? 0
       ..ok = (j['ok'] as int?) ?? 0;
@@ -308,9 +321,9 @@ class ModelRouter with Observable {
       if (exclude.contains(m.name) || (where != null && !where(m))) continue;
       final s = _of(m.name);
       if (!_isReady(s, now)) continue;
-      if (use == ModelUse.clip) {
+      if (use != ModelUse.live) {
         s.starts.removeWhere((t) => now.difference(t) >= const Duration(minutes: 1));
-        if (s.starts.length + spare >= s.perMinute) continue;
+        if (s.starts.length + spare >= (s.perMinute ?? m.perMinute)) continue;
         s.starts.add(now);
         _count(s, now);
       }
@@ -340,7 +353,7 @@ class ModelRouter with Observable {
       Duration wait;
       if (!_isReady(s, now)) {
         wait = s.restUntil!.difference(now);
-      } else if (use == ModelUse.clip && s.starts.length >= s.perMinute && s.starts.isNotEmpty) {
+      } else if (use != ModelUse.live && s.starts.length >= (s.perMinute ?? m.perMinute) && s.starts.isNotEmpty) {
         wait = const Duration(minutes: 1) - now.difference(s.starts.first);
       } else {
         return Duration.zero;
@@ -435,7 +448,8 @@ class ModelRouter with Observable {
           _models[name] = ModelInfo(name, ModelUse.live, rankOf(name, ModelUse.live));
         } else if (methods.contains('generateContent') && _isSpeechCandidate(name, ModelUse.clip)) {
           final t = name.contains('transcribe');
-          _models[name] = ModelInfo(name, ModelUse.clip, rankOf(name, ModelUse.clip), systemPrompt: !t, batch: !t);
+          final use = t ? ModelUse.ear : ModelUse.clip;
+          _models[name] = ModelInfo(name, use, rankOf(name, use), systemPrompt: !t, batch: !t);
         }
       });
       _discoveredAt = _now();

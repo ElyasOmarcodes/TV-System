@@ -163,12 +163,14 @@ class GeminiLiveConfig {
 ///   is lost, and every final carries its audio for the correction pass;
 /// - make-before-break session rotation every ~8.5 min (sessions end at
 ///   10 min), switched between turns;
-/// - automatic reconnects with back-off, keeping up to 15 s of audio
+/// - automatic reconnects with back-off, keeping two minutes of audio
 ///   meanwhile (the unfinished turn included), so nothing said during a
-///   reconnect is lost; a busy or stuck model hands over to the next one;
+///   reconnect is lost; what the second ear has written by then is left
+///   out ([skipTo]), so the text never runs after the sound; a busy or
+///   stuck model hands over to the next one;
 /// - errors a retry cannot fix (bad key, unknown model) stop it with a
 ///   clear message instead of retrying forever.
-class GeminiLiveEngine implements CaptionEngine {
+class GeminiLiveEngine implements CaptionEngine, SkipsAhead {
   GeminiLiveEngine(this.config,
       {LiveConnector? connect, DateTime Function()? clock, Future<http.Response> Function(Uri)? httpGet})
       : _connect = connect ?? connectLiveSocket,
@@ -203,7 +205,7 @@ class GeminiLiveEngine implements CaptionEngine {
   /// More than this waits only when Gemini cannot be reached for a while.
   /// The oldest part then goes to the check as whole clips: nothing that
   /// was said is thrown away.
-  static const _maxBacklog = 450; // 45 s
+  static const _maxBacklog = 1200; // 2 min
   static const _clipBlocks = 120;
 
   /// Sent audio whose words are not in the interim text yet (measured).
@@ -313,6 +315,21 @@ class GeminiLiveEngine implements CaptionEngine {
         if (!_stopped) _pump();
       });
     }
+  }
+
+  @override
+  void skipTo(int sample) {
+    var n = 0;
+    while (_backlog.length > 10 && _backlog.first.endSample <= sample) {
+      _backlog.removeFirst();
+      n++;
+    }
+    if (n == 0) return;
+    _emit(EngineDebug('left out ${n / 10} s that are written already'));
+    // The words before the gap are a turn of their own.
+    final link = _active;
+    if (link != null && link.ready && _manual && link.turn == _Turn.open) _endTurn(link);
+    _preRoll.clear();
   }
 
   /// The oldest waiting audio goes to the check as one clip.

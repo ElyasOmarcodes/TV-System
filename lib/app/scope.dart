@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../captions/capture/capture.dart';
+import '../captions/engines/second_ear.dart';
 import '../captions/hub.dart';
 import '../captions/policy.dart';
 import '../media/relay.dart';
@@ -37,6 +39,15 @@ class AppServices {
     // Keep the heard caption session in step with the player.
     player.status.addListener(_syncCaptions);
     player.current.addListener(_syncCaptions);
+    hub.addListener(() {
+      if (hub.sessions.isEmpty) {
+        _pacer?.cancel();
+        _pacer = null;
+        player.pace = 1;
+      } else {
+        _pacer ??= Timer.periodic(const Duration(seconds: 1), (_) => _pace());
+      }
+    });
     void receiver() => player.relay?.receiver = settings.receiver.value;
     receiver();
     settings.receiver.addListener(receiver);
@@ -63,12 +74,34 @@ class AppServices {
   /// Desktop: the channel list folded away, the player and text larger.
   final theatre = ValueNotifier<bool>(false);
 
+  /// How far behind the newest sound a channel is played.
+  static double behind(Settings s) =>
+      s.autoCaptions.value && s.hasKey && s.engineMode.value == EngineMode.auto && !s.nearLive.value ? SecondEar.lead : 14;
+
+  Timer? _pacer;
+
+  /// Lets a station that gave only its newest seconds fall back slowly,
+  /// until the text is ready before the sound. Only speech is slowed, by
+  /// 5 %; music keeps its beat.
+  void _pace() {
+    final c = player.current.value;
+    final s = c == null ? null : hub.sessionOf(c.id);
+    final hand = player.inHand;
+    if (s == null || hand == null || !s.hearsTwice || settings.nearLive.value || player.status.value != PlayerStatus.playing) {
+      player.pace = 1;
+      return;
+    }
+    final goal = SecondEar.lead - (player.pace < 1 ? 3 : 6);
+    player.pace = hand < goal && s.scene.hasSpeech ? 0.95 : 1;
+  }
+
   /// Captions read the player's own download, so text and sound share one
   /// clock.
   Future<AudioRoute?> _route(String url, {double? Function()? from}) async {
     final relay = player.relay;
     if (relay == null || !relay.supported) return null;
-    final link = await relay.open(url, role: RelayRole.capture, maxBitrate: PlayerController.autoCap, from: from);
+    final link = await relay.open(url,
+        role: RelayRole.capture, maxBitrate: PlayerController.autoCap, from: from, behind: behind(settings));
     return link == null ? null : RelayRoute(link, player);
   }
 

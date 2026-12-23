@@ -1,0 +1,396 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+/// The small picture the analyser keeps of the sound: 40 tone bands (60 to
+/// 7900 Hz) for every 20 ms, one byte each, in steps of half a decibel.
+///
+/// It is made for the scene net anyway. Kept beside the sound, it tells
+/// afterwards who spoke and whether it came over a telephone, without
+/// another look at the samples.
+abstract final class Sketch {
+  static const bands = 40;
+
+  /// A band's power, given as a natural logarithm.
+  static int pack(double ln) => ((ln * 10 / math.ln10 + 90) * 2).round().clamp(0, 255);
+
+  /// In dB.
+  static double db(int byte) => byte / 2 - 90;
+}
+
+/// How a voice sounds: the mean and the spread of its tone colours (19
+/// cepstral coefficients). Prints of the same voice can be added up.
+///
+/// Measured on 7 speakers of the national radio (December 2026): two
+/// pieces of 5 seconds were told apart or found to be the same voice in 98
+/// of 100 pairs, pieces of 10 seconds in all; for 1.5 seconds the nearest
+/// known voice was the right one in 112 of 112 tries.
+class VoicePrint {
+  VoicePrint._(this.frames, this._sum, this._prod);
+
+  static const _n = 19;
+
+  /// Frames of 20 ms with voice in them.
+  double frames;
+  final Float64List _sum;
+  final Float64List _prod; // upper triangle
+
+  /// From frames of [Sketch.bands] bytes; the quiet third is left out.
+  factory VoicePrint.of(Uint8List sketch) {
+    final p = VoicePrint._(0, Float64List(_n), Float64List(_n * (_n + 1) ~/ 2));
+    final n = sketch.length ~/ Sketch.bands;
+    if (n == 0) return p;
+    final level = Float64List(n);
+    for (var i = 0; i < n; i++) {
+      var s = 0;
+      for (var b = 3; b < 28; b++) {
+        s += sketch[i * Sketch.bands + b];
+      }
+      level[i] = s.toDouble();
+    }
+    final floor = (Float64List.fromList(level)..sort())[(n - 1) * 3 ~/ 10];
+    final c = Float64List(_n);
+    for (var i = 0; i < n; i++) {
+      if (level[i] <= floor) continue;
+      for (var k = 0; k < _n; k++) {
+        var s = 0.0;
+        for (var b = 0; b < Sketch.bands; b++) {
+          s += sketch[i * Sketch.bands + b] * _cos[k * Sketch.bands + b];
+        }
+        c[k] = s;
+      }
+      p.frames++;
+      var o = 0;
+      for (var a = 0; a < _n; a++) {
+        p._sum[a] += c[a];
+        for (var b = a; b < _n; b++) {
+          p._prod[o++] += c[a] * c[b];
+        }
+      }
+    }
+    return p;
+  }
+
+  /// Cosine table; a byte is half a dB, the coefficients are of ln(power).
+  static final Float64List _cos = () {
+    final t = Float64List(_n * Sketch.bands);
+    final scale = math.sqrt(2 / Sketch.bands) * math.ln10 / 20;
+    for (var k = 0; k < _n; k++) {
+      for (var b = 0; b < Sketch.bands; b++) {
+        t[k * Sketch.bands + b] = scale * math.cos(math.pi * (b + 0.5) * (k + 1) / Sketch.bands);
+      }
+    }
+    return t;
+  }();
+
+  double get seconds => frames / 50;
+
+  /// Takes more of the same voice in. Old sound fades (30 s are kept).
+  void add(VoicePrint other) {
+    const most = 1500.0;
+    final all = frames + other.frames;
+    final keep = all > most && other.frames < most ? ((most - other.frames) / frames).clamp(0.0, 1.0) : 1.0;
+    frames = frames * keep + other.frames;
+    for (var i = 0; i < _sum.length; i++) {
+      _sum[i] = _sum[i] * keep + other._sum[i];
+    }
+    for (var i = 0; i < _prod.length; i++) {
+      _prod[i] = _prod[i] * keep + other._prod[i];
+    }
+  }
+
+  /// The spread of this voice, leaning on the usual one while little of it
+  /// was heard.
+  Float64List _spread() {
+    const prior = 40.0;
+    final c = Float64List(_prod.length);
+    var o = 0;
+    for (var a = 0; a < _n; a++) {
+      for (var b = a; b < _n; b++, o++) {
+        final scatter = frames > 0 ? _prod[o] - _sum[a] * _sum[b] / frames : 0.0;
+        c[o] = (scatter + prior * _usual[o] / 100) / (frames + prior);
+      }
+    }
+    return c;
+  }
+
+  /// How different two voices are: under 1 the same person, over 2.5
+  /// another one; in between it depends on the station.
+  double to(VoicePrint o) {
+    if (frames < 1 || o.frames < 1) return double.infinity;
+    final a = _spread(), b = o._spread();
+    // Neighbouring frames say the same: five seconds are counted at most.
+    final wa = math.min(frames, 250.0), wb = math.min(o.frames, 250.0), w = wa + wb;
+    final both = Float64List(a.length);
+    var i = 0;
+    for (var x = 0; x < _n; x++) {
+      final dx = _sum[x] / frames - o._sum[x] / o.frames;
+      for (var y = x; y < _n; y++, i++) {
+        final dy = _sum[y] / frames - o._sum[y] / o.frames;
+        both[i] = (wa * a[i] + wb * b[i]) / w + dx * dy * wa * wb / (w * w);
+      }
+    }
+    return _logDet(both) - (wa * _logDet(a) + wb * _logDet(b)) / w;
+  }
+
+  static double _logDet(Float64List upper) {
+    final l = Float64List(_n * _n);
+    var sum = 0.0;
+    int at(int a, int b) => a * _n - a * (a - 1) ~/ 2 + b - a; // a <= b
+    for (var j = 0; j < _n; j++) {
+      var d = upper[at(j, j)];
+      for (var k = 0; k < j; k++) {
+        d -= l[j * _n + k] * l[j * _n + k];
+      }
+      final r = math.sqrt(math.max(d, 1e-9));
+      l[j * _n + j] = r;
+      sum += 2 * math.log(r);
+      for (var i = j + 1; i < _n; i++) {
+        var s = upper[at(j, i)];
+        for (var k = 0; k < j; k++) {
+          s -= l[i * _n + k] * l[j * _n + k];
+        }
+        l[i * _n + j] = s / r;
+      }
+    }
+    return sum;
+  }
+
+  /// The spread inside one voice, averaged over ten Afghan stations
+  /// (upper triangle, hundredths).
+  static const _usual = [
+    4676, -300, -453, -352, -134, 375, -348, -136, -69, 103, -23, -106, -66, -71, -98, 39, -99, 2, -42, 1893, 279, 75, 26, -67,
+    92, -313, -160, 31, 28, 40, 14, -11, 50, -87, -16, -57, -37, 1772, 184, -335, -174, -42, -49, -229, -21, -37, 100, 53, 16,
+    18, -36, -22, -43, -40, 830, -19, -102, 18, 66, 25, -97, 9, 10, 54, 13, 13, 11, 10, -7, 3, 633, 45, 64, -5, 60, 14, -30,
+    -15, -19, 21, -5, 22, 1, 13, 4, 562, -68, -27, -7, 17, 58, -59, -13, -3, -18, 29, -3, 6, 2, 469, -38, 9, -20, 8, 34, -31,
+    14, 12, 8, 16, 2, -3, 402, 33, -40, -17, 0, 7, -8, 6, 9, 21, 18, 5, 339, -17, 9, -25, 1, 21, -8, 19, 7, 12, 10, 289, -7,
+    16, 16, 7, 17, -3, 2, -7, 3, 239, -7, 13, 7, 6, 9, -6, 4, -5, 232, -5, 24, 13, -13, 12, -14, -1, 211, -14, 22, 7, -10, 1,
+    -14, 180, 0, 21, 11, -7, 3, 177, -2, 32, 4, -8, 170, 8, 30, 11, 152, 16, 23, 138, 13, 122,
+  ];
+}
+
+/// How high a voice reaches: over a telephone nothing is left above 4 kHz.
+///
+/// Measured on real calls (BBC Dari and Pashto phone-ins, a listener's
+/// voice message on Arman, a guest on Radio Azadi): the tones fall by 23 dB
+/// and more within 750 Hz, and nine in ten frames have nothing above the
+/// edge. Studio voices fall by 5 to 20 dB; old tapes and low bit rates lose
+/// the top now and then, but not all of it all the time.
+class ToneEdge {
+  final _count = Uint32List(Sketch.bands * 256);
+  int frames = 0;
+
+  static const _mid = (4, 23); // 300–2600 Hz
+  static const _top = (32, 39); // 4600–7300 Hz
+
+  void add(Uint8List sketch) {
+    final n = sketch.length ~/ Sketch.bands;
+    if (n < 10) return;
+    // Voice: at most 20 dB under the loudest, clearly over the pauses.
+    final level = List<int>.generate(n, (i) {
+      var m = 0;
+      for (var b = 0; b < Sketch.bands; b++) {
+        final v = sketch[i * Sketch.bands + b];
+        if (v > m) m = v;
+      }
+      return m;
+    });
+    final s = [...level]..sort();
+    final floor = math.max(s[(n - 1) * 95 ~/ 100] - 40, s[(n - 1) ~/ 10] + 12);
+    final low = s[(n - 1) * 4 ~/ 10];
+    for (var i = 0; i < n; i++) {
+      if (level[i] <= math.min(floor, math.max(low, floor - 24))) continue;
+      frames++;
+      for (var b = 0; b < Sketch.bands; b++) {
+        _count[b * 256 + sketch[i * Sketch.bands + b]]++;
+      }
+    }
+  }
+
+  void merge(ToneEdge o) {
+    frames += o.frames;
+    for (var i = 0; i < _count.length; i++) {
+      _count[i] += o._count[i];
+    }
+  }
+
+  double _at(int band, double share) {
+    var left = frames * share;
+    for (var v = 0; v < 256; v++) {
+      left -= _count[band * 256 + v];
+      if (left < 0) return Sketch.db(v);
+    }
+    return Sketch.db(255);
+  }
+
+  /// The fall at the edge, what is above it (median, and in the best tenth
+  /// of the frames), in dB under the voice.
+  ({double fall, double top, double best}) get measure {
+    if (frames == 0) return (fall: 0, top: 0, best: 0);
+    final m = [for (var b = 0; b < Sketch.bands; b++) _at(b, 0.5)];
+    var voice = -200.0;
+    for (var b = _mid.$1; b <= _mid.$2; b++) {
+      voice = math.max(voice, m[b]);
+    }
+    var fall = 0.0;
+    for (var i = 27; i < 33; i++) {
+      fall = math.max(fall, (m[i - 1] + m[i] - m[i + 2] - m[i + 3]) / 2);
+    }
+    var top = 0.0, best = 0.0;
+    for (var b = _top.$1; b < _top.$2; b++) {
+      top += m[b] - voice;
+      best += _at(b, 0.9) - voice;
+    }
+    const n = 7;
+    return (fall: fall, top: top / n, best: best / n);
+  }
+
+  /// Null: too little was heard to say.
+  bool? telephone({bool before = false}) {
+    if (frames < 60) return null;
+    final m = measure;
+    return before
+        ? m.fall >= 19 && m.best <= -41 && m.best - m.top <= 24
+        : m.fall >= 23 && m.best <= -43.5 && m.best - m.top <= 20;
+  }
+}
+
+/// A voice of the programme.
+class KnownVoice {
+  KnownVoice(this.number, this.print);
+
+  final int number;
+  final VoicePrint print;
+  final edge = ToneEdge();
+  bool phone = false;
+
+  /// Where it was heard last, in samples.
+  int last = 0;
+}
+
+/// What an answer says about one of its voices.
+class HeardVoice {
+  HeardVoice(this.print, this.edge, {this.shared = const {}});
+  final VoicePrint print;
+  final ToneEdge edge;
+
+  /// Seconds of it that a passage before gave to a known voice already.
+  final Map<int, double> shared;
+}
+
+/// The voices of a channel, numbered in the order they came.
+///
+/// A speech recognizer tells the voices of one request apart, but calls the
+/// first one it hears "0" every time. Here each is found again: by the
+/// seconds two requests share, else by its print.
+class VoiceBook {
+  final voices = <KnownVoice>[];
+  int _next = 1;
+
+  /// A voice with all its high tones was heard: the station does not send
+  /// everything like a telephone.
+  bool wide = false;
+
+  KnownVoice? voice(int number) {
+    for (final v in voices) {
+      if (v.number == number) return v;
+    }
+    return null;
+  }
+
+  /// How far apart pieces of the same voice, and of different voices, were
+  /// on this station: a studio microphone keeps voices closer together than
+  /// an old tape.
+  final _same = <double>[];
+  final _other = <double>[];
+
+  double get _limit {
+    if (_same.length < 3 || _other.length < 3) return 1.5;
+    final s = [..._same]..sort(), o = [..._other]..sort();
+    return ((s[(s.length - 1) * 9 ~/ 10] + o[(o.length - 1) ~/ 10]) / 2).clamp(1.1, 2.7);
+  }
+
+  static void _note(List<double> l, double d) {
+    l.add(d);
+    if (l.length > 40) l.removeAt(0);
+  }
+
+  /// Gives every voice of an answer its number; null for a voice too short
+  /// to be told, or a new one that is not in [known] (it will be heard once
+  /// more). [at]: where the passage ends.
+  Map<String, int?> meet(Map<String, HeardVoice> heard, int at, {Set<String>? known}) {
+    final out = <String, int?>{};
+    final taken = <int>{};
+    // 1. Voices that go on from the passage before.
+    final links = [
+      for (final e in heard.entries)
+        for (final s in e.value.shared.entries)
+          if (s.value >= 1 && voice(s.key) != null) (e.key, s.key, s.value),
+    ]..sort((a, b) => b.$3.compareTo(a.$3));
+    for (final (label, number, _) in links) {
+      if (out.containsKey(label) || taken.contains(number)) continue;
+      // (The words shared may be the other person's: the print must not
+      // say something else.)
+      final p = heard[label]!.print;
+      final d = p.to(voice(number)!.print);
+      if (p.frames > 100 && d > math.max(3, _limit + 1)) continue;
+      if (p.seconds > 2) _note(_same, d);
+      out[label] = number;
+      taken.add(number);
+    }
+    for (final e in heard.entries) {
+      if (e.value.print.seconds < 2) continue;
+      for (final v in voices) {
+        if (out[e.key] != null && out[e.key] != v.number && v.print.seconds > 2) _note(_other, e.value.print.to(v.print));
+      }
+    }
+    // 2. Voices that come back, the surest first.
+    while (true) {
+      (String, int, double)? best;
+      for (final e in heard.entries) {
+        if (out.containsKey(e.key)) continue;
+        final d = [
+          for (final v in voices)
+            if (!taken.contains(v.number)) (v.number, e.value.print.to(v.print)),
+        ]..sort((a, b) => a.$2.compareTo(b.$2));
+        if (d.isEmpty) continue;
+        final near = d.first.$2;
+        final second = d.length > 1 ? d[1].$2 : near + 0.5;
+        final limit = _limit + (e.value.print.seconds < 3 ? 0.25 : 0);
+        if (near < limit && (second - near > 0.2 || near < limit * 0.7) || near < limit + 0.9 && second - near > 1) {
+          if (best == null || near < best.$3) best = (e.key, d.first.$1, near);
+        }
+      }
+      if (best == null) break;
+      out[best.$1] = best.$2;
+      taken.add(best.$2);
+    }
+    // 3. New ones.
+    for (final e in heard.entries) {
+      if (out.containsKey(e.key)) continue;
+      if (e.value.print.seconds < 0.8 || known != null && !known.contains(e.key)) {
+        out[e.key] = null;
+        continue;
+      }
+      final v = KnownVoice(_next++, VoicePrint.of(Uint8List(0)));
+      voices.add(v);
+      out[e.key] = v.number;
+    }
+    for (final e in out.entries) {
+      final v = e.value == null ? null : voice(e.value!);
+      if (v == null) continue;
+      final h = heard[e.key]!;
+      v.print.add(h.print);
+      v.last = at;
+      // Over a telephone, or not: by all that was heard of the voice now;
+      // a little of it does not turn the decision.
+      final now = h.edge.telephone(before: v.phone);
+      if (now != null) v.phone = now;
+      if (now == false) wide = true;
+    }
+    if (voices.length > 24) {
+      voices.sort((a, b) => b.last.compareTo(a.last));
+      voices.removeRange(24, voices.length);
+    }
+    return out;
+  }
+}

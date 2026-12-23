@@ -86,16 +86,20 @@ abstract interface class StreamRelay {
 
   /// Returns null when this stream cannot be relayed (play it directly).
   /// Throws [RelayRefused] when the server says no.
+  ///
+  /// A reader begins at [from] on the stream clock, else [behind] seconds
+  /// before the newest sound, as far as the station still has it.
   Future<RelayLink?> open(
     String url, {
     required RelayRole role,
     int maxBitrate,
     bool soundOnly,
     double? Function()? from,
+    double behind,
   });
 
   /// Gets a stream ready: it will probably be opened in a moment.
-  void warm(String url, {int maxBitrate, bool soundOnly});
+  void warm(String url, {int maxBitrate, bool soundOnly, double behind});
 
   Future<void> close();
 }

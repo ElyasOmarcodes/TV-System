@@ -13,6 +13,7 @@ import 'package:tv_system/captions/engines/model_router.dart';
 import 'package:tv_system/captions/hub.dart';
 import 'package:tv_system/captions/policy.dart';
 import 'package:tv_system/captions/session.dart';
+import 'package:tv_system/captions/types.dart';
 import 'package:tv_system/rules/alert.dart';
 import 'package:tv_system/rules/alert_store.dart';
 import 'package:tv_system/rules/judge.dart';
@@ -233,6 +234,31 @@ void main() {
         // Nobody spoke since: nothing is asked.
         elapse(async, const Duration(minutes: 3));
         expect(asked, hasLength(1));
+        watch.dispose();
+      });
+    });
+
+    test('a line that is written anew is not a second event', () {
+      fakeAsync((async) {
+        rules = [const Rule(id: 'b', name: 'چاودنه', words: ['چاودنه'], evidence: Evidence.text)];
+        start(async);
+        const s = kSampleRate;
+        CaptionLine line(String t, int a, int b) => CaptionLine(
+            id: -1, text: t, at: DateTime.fromMillisecondsSinceEpoch(0), state: TextState.verified, from: a * s, to: b * s);
+        sound(async, speechLike(60));
+        elapse(async, const Duration(seconds: 2));
+        session.captions
+          ..clockAt = ((x) => now)
+          ..replace(0, 12 * s, [line('په ښار کې چاودنه وشوه.', 1, 6), line('درې کسان ټپیان دي.', 7, 11)]);
+        elapse(async, const Duration(seconds: 3));
+        expect(store.all.single.count, 1);
+        // The same sound, heard once more: other lines, other numbers.
+        session.captions.replace(0, 12 * s, [line('نن په ښار کې چاودنه', 1, 5), line('وشوه او درې کسان ټپیان شول.', 5, 11), line('بس.', 11, 12)]);
+        elapse(async, const Duration(seconds: 3));
+        expect(store.all.single.count, 1);
+        session.captions.replace(20 * s, 26 * s, [line('بله چاودنه هم وشوه.', 21, 25)]);
+        elapse(async, const Duration(seconds: 3));
+        expect(store.all.single.count, 2);
         watch.dispose();
       });
     });
