@@ -56,8 +56,8 @@ class ChannelAvatar extends StatelessWidget {
   }
 }
 
-/// A clear pane lying on the lights of the page: the same glass as the bar
-/// below, without a blur (nothing sharp is behind it), so it costs nothing.
+/// A clear pane lying on the plain page: the same glass as the bar below,
+/// without a blur (nothing is behind it), so it costs nothing.
 class Panel extends StatelessWidget {
   const Panel({super.key, required this.child, this.padding, this.color, this.radius = 26, this.clip = false});
 
@@ -76,12 +76,9 @@ class Panel extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
         boxShadow: [
-          // Around it only: under clear glass a shadow would show.
-          BoxShadow(
-              color: const Color(0xFF1A2A7A).withValues(alpha: p.dark ? 0.0 : 0.09),
-              blurRadius: 18,
-              offset: const Offset(0, 6),
-              blurStyle: BlurStyle.outer),
+          // Around it only (under clear glass a shadow would show), and
+          // evenly: moved, it would leave a bright and a dark edge.
+          if (!p.dark) BoxShadow(color: const Color(0xFF1A2A7A).withValues(alpha: 0.08), blurRadius: 16, blurStyle: BlurStyle.outer),
         ],
       ),
       child: Material(

@@ -105,6 +105,23 @@ bool looksLikeJunk(String text, {bool latinOk = true}) {
   return false;
 }
 
+/// True when a model has lost its way and writes a few words of Pashto or
+/// Dari over and over: «د کورنۍ د ژوند د ژوند د ژوند د ژوند…» came for a
+/// caller's Dari, line after line. (People say a thing three times;
+/// dhikr is Arabic; in a song a refrain may well come four times: do not
+/// ask there.)
+bool looksLooped(String text) {
+  final w = [for (final x in wordsOf(text)) foldWord(x)];
+  for (var n = 1; n <= 8; n++) {
+    var same = 0;
+    for (var i = n; i < w.length; i++) {
+      same = w[i] == w[i - n] ? same + 1 : 0;
+      if (same > 2 * n && same >= 5) return tongueOf(text) != null;
+    }
+  }
+  return false;
+}
+
 /// [text] without the unheard marks (null when nothing else is left).
 String? withoutUnheard(String text) {
   if (!text.contains(unheardMark)) return text;

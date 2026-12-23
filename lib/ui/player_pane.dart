@@ -281,7 +281,8 @@ class _RadioStage extends StatelessWidget {
       child: LayoutBuilder(builder: (context, box) {
         final small = box.maxHeight < 260;
         return Stack(alignment: Alignment.center, children: [
-          Positioned.fill(child: VoiceField(channel.id)),
+          // (The widest rings are wider than the card.)
+          Positioned.fill(child: ClipRRect(borderRadius: BorderRadius.circular(28), child: VoiceField(channel.id))),
           FittedBox(
             fit: BoxFit.scaleDown,
             child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -769,7 +770,7 @@ class PlayerPage extends StatelessWidget {
     final app = AppScope.of(context);
     return ValueListenableBuilder<Channel?>(
       valueListenable: app.player.current,
-      builder: (context, c, _) => GlassScaffold(
+      builder: (context, c, _) => Scaffold(
         appBar: AppBar(
           leading: IconButton(
             tooltip: 'ښکته یې کړئ (غږ روان پاتې کېږي)',

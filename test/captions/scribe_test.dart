@@ -86,9 +86,9 @@ void main() {
     });
 
     test('a telephone has no high tones', () {
-      bool? phone(Int16List pcm) => (ToneEdge()..add(sketch(pcm))).telephone();
-      expect(phone(sound.speechLike(8)), isFalse);
-      expect(phone(sound.speechLike(8, phone: true)), isTrue);
+      PhoneSign? phone(Int16List pcm) => (ToneEdge()..add(sketch(pcm))).telephone();
+      expect(phone(sound.speechLike(8)), PhoneSign.none);
+      expect(phone(sound.speechLike(8, phone: true)), PhoneSign.dull);
       expect(phone(sound.speechLike(0.5, phone: true)), isNull);
     });
   });

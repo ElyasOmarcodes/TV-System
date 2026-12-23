@@ -76,7 +76,7 @@ class EarAnswer {
 
 /// What the second ear heard between two places.
 class Hearing {
-  const Hearing({required this.from, required this.to, required this.parts, int? sure, this.before = const [], this.start = 0, this.model})
+  const Hearing({required this.from, required this.to, required this.parts, int? sure, this.doubt, this.before = const [], this.start = 0, this.model})
       : sure = sure ?? to;
 
   final int from;
@@ -86,6 +86,10 @@ class Hearing {
   /// The end of the last whole sentence. What comes after it is heard once
   /// more, with the rest of its sentence.
   final int sure;
+
+  /// Where, shortly before [sure], somebody goes on talking and next to
+  /// nothing was understood. The next passage may have the words.
+  final int? doubt;
 
   /// The words of the sound sent along before [from], which another passage
   /// has written already: they tell which voice is which.
@@ -311,26 +315,41 @@ class SecondEar {
       var (answer, start) = await _ask(math.max(recent.start, from - before), math.min(recent.end, to + after));
       if (_stopped) return;
       if (answer == null) return; // (tries again, or gave up)
-      if (answer.parts.isEmpty && _talk(from, to) > 6) {
-        // It understood nothing, with somebody speaking: once more, with
-        // other edges.
+      final talk = _talk(from, to);
+      if (talk > 6 && _heardOf(answer.parts, from, to) < talk * 0.35) {
+        // It understood little, with somebody speaking all the time: once
+        // more, with other edges. (Three words for 38 s of a caller; with
+        // 5 s before instead of 15 it had them all.)
         empty++;
-        log?.call('second ear: nothing understood, once more');
-        (answer, start) = await _ask(math.max(recent.start, from - before ~/ 3), math.min(recent.end, to + after ~/ 2));
-        if (_stopped || answer == null) return;
+        log?.call('second ear: little understood, once more');
+        final (again, begin) = await _ask(math.max(recent.start, from - before ~/ 3), math.min(recent.end, to + after ~/ 2));
+        if (_stopped) return;
+        if (again == null && answer.parts.isEmpty) return;
+        if (again != null && clip(again.parts, from, to).fold(0, (n, p) => n + p.words.length) > clip(answer.parts, from, to).fold(0, (n, p) => n + p.words.length)) {
+          (answer, start) = (again, begin);
+        }
       }
       _tries = 0;
       answers++;
-      final (known, fresh) = split(answer.parts, from, _tail);
-      final parts = await _sameTongue(clip(fresh, from, to), from, to);
+      var (known, fresh) = split(answer.parts, from, _tail);
+      var begin = from;
+      if (missedFrom(_tail, known, from) case final at?) {
+        // The passage before understood little of what this one has words
+        // for: they are written now.
+        log?.call('second ear: ${((from - at) / _s).toStringAsFixed(0)} s before are understood now');
+        begin = math.max(at, start);
+        _tail = [for (final w in _tail) if (w.mid < at) w];
+        (known, fresh) = split(answer.parts, begin, _tail);
+      }
+      final parts = await _sameTongue(clip(fresh, begin, to), begin, to);
       if (_stopped) return;
       final sure = sentenceEnd(parts, from, to);
       _next = sure;
       _tail = [
         for (final w in [..._tail, for (final p in parts) ...p.words])
-          if (w.from < sure && w.to > sure - 12 * _s) w,
+          if (w.from < sure && w.to > sure - before) w,
       ];
-      onHeard(Hearing(from: from, to: to, sure: sure, start: start, before: known, parts: parts, model: model));
+      onHeard(Hearing(from: begin, to: to, sure: sure, doubt: _doubt(parts, begin, sure), start: start, before: known, parts: parts, model: model));
     } finally {
       _busy = false;
     }
@@ -338,6 +357,24 @@ class SecondEar {
 
   /// The last words written before the place where the next passage begins.
   var _tail = const <HeardWord>[];
+
+  /// Where the passage before (its last words are [tail]) began to miss what
+  /// this one has words for ([known], before [from]). Null when it did not.
+  ///
+  /// The model now and then stops writing in the middle of a hard voice: of
+  /// one caller it gave three words for half a minute, and all of them when
+  /// the same half minute came at the beginning of the next question.
+  static int? missedFrom(List<HeardWord> tail, List<HeardPart> known, int from) {
+    final words = [for (final p in known) ...p.words];
+    if (words.length < 6) return null;
+    final begin = words.first.from - _s;
+    for (final at in [begin, for (final w in tail) if (w.to > begin) w.to]) {
+      final now = words.where((w) => w.mid >= at).length, then = tail.where((w) => w.mid >= at).length;
+      if (now < 6) return null;
+      if (then * 3 <= now) return at;
+    }
+    return null;
+  }
 
   /// The words of an answer that stand already ([tail] is their end), and
   /// the new ones, which begin at [from].
@@ -438,6 +475,31 @@ class SecondEar {
   double _talk(int from, int to) =>
       recent.between(from, to).where((b) => b.info.isVoiced && b.scene != AudioScene.music).length / 10;
 
+  /// See [Hearing.doubt].
+  int? _doubt(List<HeardPart> parts, int from, int sure) {
+    final begin = math.max(from, sure - before + _s);
+    for (final at in [begin, for (final p in parts) for (final w in p.words) if (w.to > begin && w.to < sure) w.to]) {
+      final talk = _talk(at, sure);
+      if (talk < 4) return null;
+      if (_heardOf(parts, at, sure) < talk * 0.35) return at;
+    }
+    return null;
+  }
+
+  /// How many of them [parts] have words for.
+  double _heardOf(List<HeardPart> parts, int from, int to) {
+    final words = [for (final p in clip(parts, from, to)) ...p.words];
+    if (words.isEmpty) return 0;
+    var i = 0, n = 0;
+    for (final b in recent.between(from, to)) {
+      while (i < words.length - 1 && words[i].to + _s ~/ 3 < b.startSample) {
+        i++;
+      }
+      if (b.info.isVoiced && b.endSample > words[i].from - _s ~/ 3 && b.startSample < words[i].to + _s ~/ 3) n++;
+    }
+    return n / 10;
+  }
+
   /// The words whose middle lies between [from] and [to].
   static List<HeardPart> clip(List<HeardPart> parts, int from, int to) => [
         for (final p in parts)
@@ -534,10 +596,17 @@ class SecondEar {
   /// and then writes the second one translated into the first. The first
   /// ear, who hears a sentence at a time, does not: where the two differ in
   /// language, that part is asked for alone (alone it is always right).
+  ///
+  /// The first ear may be the one who is wrong: with a voice that is hard
+  /// to understand it goes on in the language it had before, and invents.
+  /// So its language counts only when the answer to the second question is
+  /// in it, too.
   Future<List<HeardPart>> _sameTongue(List<HeardPart> parts, int from, int to) async {
     if (!afghan) return parts;
     final said = first?.call(from, to) ?? const [];
     int? a, b;
+    String? tongue;
+    var words = 0;
     for (final l in said) {
       final one = tongueOf(l.text);
       final other = tongueOf(clip(parts, l.from, l.to).map((p) => p.text).join(' '));
@@ -547,14 +616,20 @@ class SecondEar {
       }
       a ??= l.from;
       b = l.to;
+      tongue ??= one;
+      words += wordsOf(l.text).length;
     }
-    if (a == null || b == null) return parts;
+    if (a == null || b == null || words < 6) return parts;
     a = math.max(a, from);
     b = math.min(b, to);
     if (b - a < 2 * _s) return parts;
     log?.call('second ear: another language than the first ear, asked alone');
     final (alone, _) = await _ask(a, b);
-    if (alone == null || alone.parts.isEmpty) return [...clip(parts, from, a), ...clip(parts, b, to)]; // (the first ear fills it)
+    final here = clip(parts, a, b).fold(0, (n, p) => n + p.words.length);
+    if (alone == null || alone.words.length * 10 < here * 6 || tongueOf(alone.words.map((w) => w.text).join(' ')) != tongue) {
+      log?.call('second ear: the first ear was wrong');
+      return parts;
+    }
     // The voices of the second question have their own names.
     final asked = [for (final p in clip(alone.parts, a, b)) HeardPart('alone ${p.voice}', p.words)];
     return [...clip(parts, from, a), ...asked, ...clip(parts, b, to)];

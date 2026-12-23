@@ -1,4 +1,3 @@
-import 'dart:ui' as ui show Image, PictureRecorder;
 import 'dart:ui' show ImageFilter, lerpDouble;
 
 import 'package:flutter/physics.dart';
@@ -7,109 +6,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/scope.dart';
 import 'theme.dart';
-
-/// The colours behind the glass: soft lights of lapis, turquoise and
-/// saffron. Painted once, small, and stretched: one picture per frame.
-class Ambient extends StatelessWidget {
-  const Ambient({super.key, required this.child});
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final bg = dark ? AppColors.darkBackground : AppColors.background;
-    return ValueListenableBuilder<bool>(
-      valueListenable: AppScope.of(context).settings.effects,
-      builder: (context, on, child) => ColoredBox(
-        color: bg,
-        child: on ? CustomPaint(painter: _Lights(dark, bg), child: RepaintBoundary(child: child)) : child,
-      ),
-      child: child,
-    );
-  }
-}
-
-class _Lights extends CustomPainter {
-  const _Lights(this.dark, this.bg);
-  final bool dark;
-  final Color bg;
-
-  static final _made = <(bool, int, int), ui.Image>{};
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    // One picture for each shape of window, in steps.
-    final w = (size.width / 160).ceil() * 10, h = (size.height / 160).ceil() * 10;
-    if (_made.length > 6) _made.remove(_made.keys.first)?.dispose();
-    final img = _made.putIfAbsent((dark, w, h), () => _draw(w, h));
-    canvas.drawImageRect(img, Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), Offset.zero & size,
-        Paint()..filterQuality = FilterQuality.medium);
-  }
-
-  ui.Image _draw(int w, int h) {
-    final rec = ui.PictureRecorder();
-    final size = Size(w.toDouble(), h.toDouble());
-    final c = Canvas(rec)..drawRect(Offset.zero & size, Paint()..color = bg);
-    void light(double x, double y, double r, Color color, double a) {
-      final at = Offset(x * size.width, y * size.height);
-      final radius = r * (size.width + size.height) / 2;
-      final box = Rect.fromCircle(center: at, radius: radius);
-      c.drawRect(
-          box,
-          Paint()
-            ..shader = RadialGradient(colors: [
-              color.withValues(alpha: a),
-              color.withValues(alpha: a * 0.5),
-              color.withValues(alpha: 0),
-            ], stops: const [0, 0.45, 1]).createShader(box));
-    }
-
-    if (dark) {
-      light(0.95, 0.02, 0.62, const Color(0xFF2C4BE8), 0.55);
-      light(0.0, 0.38, 0.5, const Color(0xFF0C8C93), 0.32);
-      light(0.9, 0.95, 0.55, const Color(0xFF6A37C8), 0.36);
-      light(0.1, 1.0, 0.36, const Color(0xFFC07A1C), 0.16);
-    } else {
-      light(0.95, 0.0, 0.62, const Color(0xFF6F8DFF), 0.55);
-      light(0.0, 0.35, 0.5, const Color(0xFF6FD9D6), 0.45);
-      light(0.95, 0.9, 0.55, const Color(0xFFB79BFF), 0.45);
-      light(0.08, 1.0, 0.42, const Color(0xFFFFCF87), 0.5);
-    }
-    final p = rec.endRecording();
-    final img = p.toImageSync(w, h);
-    p.dispose();
-    return img;
-  }
-
-  @override
-  bool shouldRepaint(_Lights old) => old.dark != dark || old.bg != bg;
-}
-
-/// A page of its own: the lights behind everything on it.
-class GlassScaffold extends StatelessWidget {
-  const GlassScaffold({super.key, this.appBar, required this.body, this.bottomNavigationBar, this.floatingActionButton, this.floatingActionButtonLocation, this.resize = true});
-
-  final PreferredSizeWidget? appBar;
-  final Widget body;
-  final Widget? bottomNavigationBar;
-  final Widget? floatingActionButton;
-  final FloatingActionButtonLocation? floatingActionButtonLocation;
-  final bool resize;
-
-  @override
-  Widget build(BuildContext context) => Ambient(
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          appBar: appBar,
-          body: body,
-          bottomNavigationBar: bottomNavigationBar,
-          floatingActionButton: floatingActionButton,
-          floatingActionButtonLocation: floatingActionButtonLocation,
-          resizeToAvoidBottomInset: resize,
-        ),
-      );
-}
 
 /// The page behind a dialog goes out of focus.
 class _Unfocused extends StatelessWidget {
@@ -312,10 +208,9 @@ class _GlassSegmentsState<T> extends State<GlassSegments<T>> with SingleTickerPr
 /// catches light.
 ///
 /// Blur is the dearest thing to draw on a phone, so only what floats over
-/// other things is made of this; cards and panels lie on the still lights
-/// of [Ambient], where clear glass looks the same. Never more than three on
-/// screen, and "light look" in the settings turns them
-/// into plain surfaces.
+/// other things is made of this; cards and panels lie on the plain page,
+/// where clear glass looks the same. Never more than three on screen, and
+/// "light look" in the settings turns them into plain surfaces.
 class Glass extends StatelessWidget {
   const Glass({super.key, required this.child, this.radius = 28, this.tint, this.padding});
 

@@ -81,6 +81,18 @@ void main() {
     expect(b.single.words, hasLength(3));
   });
 
+  test('what the passage before missed is written from the next answer', () {
+    final known = [part('spk:0', [for (var i = 0; i < 12; i++) 'نوې$i@${10 + i}.1-${10 + i}.8'].join(' '))];
+    // Two words where somebody talks all the time.
+    expect(SecondEar.missedFrom([w('از@12.0-12.2'), w('او@18.0-18.3')], known, 22 * s), 9 * s + s ~/ 10);
+    // The first half stands; the second was missed.
+    expect(SecondEar.missedFrom([for (var i = 0; i < 6; i++) w('زړې$i@${10 + i}.0-${10 + i}.8')], known, 22 * s), closeTo(14 * s, 2 * s));
+    // It has them all.
+    expect(SecondEar.missedFrom([for (var i = 0; i < 12; i++) w('زړې$i@${10 + i}.0-${10 + i}.8')], known, 22 * s), isNull);
+    // Nothing more was heard this time either.
+    expect(SecondEar.missedFrom(const [], [part('spk:0', 'یو@10-11 دوه@12-13')], 22 * s), isNull);
+  });
+
   test('a passage ends with its last whole sentence', () {
     final one = [part('spk:0', 'لومړۍ@1-2 جمله@2-3 پای.@3-14 دوهمه@14.3-15 جمله@15-16 نیمه@16-19.8')];
     expect(SecondEar.sentenceEnd(one, 0, 20 * s), closeTo(14 * s, s));
@@ -146,14 +158,16 @@ void main() {
     test('half a minute with what is around it; the next begins at the end of the last sentence', () async {
       final e = ear();
       List<(String, double, double)> say(String text, double at) => [for (final (i, x) in text.split(' ').indexed) (x, at + i * 0.6, at + i * 0.6 + 0.5)];
+      const start = 'تر دې مخکې ډېر څه وویل شول چې موږ یې ټول دلته لیکو او هېڅ نه پرېږدو.';
       const first = 'دا د خبرونو لومړۍ جمله ده چې پوره وویل شوه.';
+      const whole = 'بله خبره بیا ټوله واورېدل شوه او نور ډېر څه هم ورسره وویل شول چې دلته یې لیکو تر پایه پورې.';
       answers = [
         ok([
-          ('spk:0', [...say(first, 18.4), ...say('بله خبره نیمه', 24.6)]),
+          ('spk:0', [...say(start, 5), ...say(first, 18.4), ...say('بله خبره نیمه', 24.6)]),
         ]),
         // (The sound sent begins 15 s before; the words come a second early.)
         ok([
-          ('spk:0', [...say(first, 8.2), ...say('بله خبره بیا ټوله واورېدل شوه.', 14.4)]),
+          ('spk:0', [...say(first, 8.2), ...say(whole, 14.4)]),
         ]),
       ];
       sound(0, 20);
@@ -183,7 +197,7 @@ void main() {
       expect(h.from, heard.first.sure);
       expect(h.start, closeTo(h.from - SecondEar.before, 2 * kBlockSamples));
       expect(h.before.map((p) => p.text).join(' '), first);
-      expect(h.parts.map((p) => p.text).join(' '), 'بله خبره بیا ټوله واورېدل شوه.');
+      expect(h.parts.map((p) => p.text).join(' '), whole);
     });
 
     test('it does not wait for a full passage when the words are about to be heard', () async {
@@ -208,6 +222,57 @@ void main() {
       expect(asked, hasLength(2));
       expect(heard.single.parts, isEmpty);
       expect(e.empty, 1);
+    });
+
+    test('so is one with a few words for half a minute of talk; the fuller answer counts', () async {
+      final e = ear();
+      final full = [for (var i = 0; i < 24; i++) ('کلمه$i', 1.0 + i, 1.8 + i)];
+      answers = [
+        ok([
+          ('spk:0', [('به', 0.5, 0.6), ('دهن', 0.6, 0.7), ('ایران', 0.7, 0.8)]),
+        ]),
+        ok([('spk:0', full)]),
+      ];
+      sound(0, 30);
+      e.tick(heard: 0);
+      await settle();
+      expect(asked, hasLength(2));
+      expect(heard.single.parts.single.words, hasLength(24));
+      expect(heard.single.parts.single.text, isNot(contains('ایران')));
+
+      // The second answer is no better: the first one stands.
+      answers = [
+        ok([
+          ('spk:0', [('یو', 16, 16.4), ('دوه', 17, 17.4), ('درې.', 18, 18.4)]),
+        ]),
+        ok(const []),
+      ];
+      sound(30, 60);
+      now = now.add(const Duration(seconds: 20));
+      e.tick(heard: 10 * s);
+      await settle();
+      expect(heard.last.parts.single.text, 'یو دوه درې.');
+    });
+
+    test('half a minute that was not understood is heard with the next passage', () async {
+      final e = ear();
+      final all = [for (var i = 0; i < 44; i++) ('کلمه$i', 1.0 + i, 1.7 + i)];
+      answers = [ok(const []), ok(const []), ok([('spk:0', all)])];
+      sound(0, 30);
+      e.tick(heard: 0);
+      await settle();
+      final end = heard.single.sure;
+      expect(heard.single.parts, isEmpty);
+      sound(30, 60);
+      now = now.add(const Duration(seconds: 20));
+      e.tick(heard: 10 * s);
+      await settle();
+      expect(heard, hasLength(2));
+      expect(heard.first.doubt, closeTo(end - SecondEar.before + s, 5 * kBlockSamples), reason: 'nothing of it is given out yet');
+      expect(heard.last.from, closeTo(end - SecondEar.before, 2 * kBlockSamples), reason: 'the overlap is written now');
+      expect(heard.last.doubt, isNull);
+      expect(heard.last.parts.single.words.first.text, 'کلمه0');
+      expect(heard.last.before, isEmpty);
     });
 
     test('a refused request comes back; without any requests left the first ear is told', () async {
@@ -270,6 +335,25 @@ void main() {
       expect(text, contains('سلام دا د پښتو یوه جمله ده'));
       expect(text, contains('این یک جمله دری است'));
       expect(text, isNot(contains('دا د دري')));
+    });
+
+    test('the first ear is not believed about the language when the second question says otherwise', () async {
+      // A caller's Dari that the first ear took for Pashto, and made up.
+      final e = ear(
+          first: (a, b) => [
+                (text: 'وګړي چې د قران او سنتو په رڼا کې د ژوندون په اړه خبرې کوي', from: 2 * s, to: 26 * s),
+              ].where((l) => l.to > a && l.from < b).toList());
+      final dari = [for (final (i, x) in 'من از شما برادرها خواهش کردم که هر برنامه که دارید نیم ساعت است و وقت ما کم است.'.split(' ').indexed) (x, 2.0 + i * 1.2, 3.0 + i * 1.2)];
+      answers = [
+        ok([('spk:0', dari)]),
+        ok([('spk:0', dari.take(16).toList())]),
+      ];
+      sound(0, 30);
+      e.tick(heard: 0);
+      await settle();
+      expect(asked, hasLength(2));
+      expect(heard.single.parts.single.voice, 'spk:0');
+      expect(heard.single.parts.single.words, hasLength(dari.length));
     });
 
     test('the requests of a free day are shared out', () {

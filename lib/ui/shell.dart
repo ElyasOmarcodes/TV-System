@@ -56,7 +56,7 @@ class _AppShellState extends State<AppShell> {
       valueListenable: app.settings.introSeen,
       builder: (context, seen, _) => AnimatedSwitcher(
         duration: const Duration(milliseconds: 500),
-        child: !seen ? const Intro() : Ambient(child: _shell(context, app)),
+        child: !seen ? const Intro() : _shell(context, app),
       ),
     );
   }
@@ -74,7 +74,6 @@ class _AppShellState extends State<AppShell> {
         final size = MediaQuery.sizeOf(context);
         if (size.width >= 760) {
           return Scaffold(
-            backgroundColor: Colors.transparent,
             body: AlertBanner(
               onOpen: openAlerts,
               child: Row(children: [
@@ -87,7 +86,6 @@ class _AppShellState extends State<AppShell> {
         final media = MediaQuery.of(context);
         final gap = media.padding.bottom > 0 ? media.padding.bottom : 12.0;
         return Scaffold(
-          backgroundColor: Colors.transparent,
           resizeToAvoidBottomInset: false,
           body: AlertBanner(
             onOpen: openAlerts,

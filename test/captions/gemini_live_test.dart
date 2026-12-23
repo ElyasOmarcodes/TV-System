@@ -319,6 +319,35 @@ void main() {
     });
   });
 
+  test('a few words over and over are not what a caller said; in a song they are the refrain', () {
+    for (final song in [false, true]) {
+      events.clear();
+      fakeAsync((async) {
+        final e = engine(config: const GeminiLiveConfig(apiKey: 'KEY', afghan: true, latinOk: false));
+        e.start();
+        final s = open(e, async);
+        feed(e, async, const Duration(seconds: 3), scene: song ? AudioScene.music : AudioScene.phone);
+        const loop = 'وړاندې د کورنۍ د ژوند د ژوند د ژوند د ژوند د ژوند د ژوند';
+        s.server({
+          'serverContent': {
+            'interimInputTranscription': {'text': loop},
+          },
+        });
+        async.flushMicrotasks();
+        expect(events.whereType<InterimText>().where((i) => i.text.contains('د ژوند د ژوند')), song ? isNotEmpty : isEmpty);
+        feed(e, async, const Duration(milliseconds: 1200), voiced: false);
+        s.server({
+          'serverContent': {
+            'inputTranscription': {'text': loop},
+          },
+        });
+        async.flushMicrotasks();
+        expect(events.whereType<FinalText>().single.text, song ? loop : '…');
+        e.stop();
+      });
+    }
+  });
+
   test('invented text is never shown: the turn keeps its audio for the check; twice, a new session hears it again', () {
     fakeAsync((async) {
       final e = engine(config: const GeminiLiveConfig(apiKey: 'KEY', afghan: true, latinOk: false));

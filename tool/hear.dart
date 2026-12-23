@@ -113,7 +113,7 @@ Future<void> main(List<String> argv) async {
       captions.replace(h.from, h.to, scribe.write(h, [
         for (final l in captions.lines)
           if (l.kind == LineKind.speech && l.to! > h.from && l.from! < h.to) l,
-      ]), sure: h.sure);
+      ]), sure: h.doubt ?? h.sure);
     },
     onMissed: (a, b) {
       stdout.writeln('missed ${a / kSampleRate}–${b / kSampleRate}');

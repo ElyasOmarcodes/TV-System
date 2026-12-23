@@ -2,7 +2,7 @@ name: tv_system
 description: "Afghan live TV and radio with live captions (Windows, Android)."
 publish_to: 'none'
 
-version: 0.9.0+9
+version: 1.0.0+10
 
 environment:
   sdk: ^3.14.3

@@ -430,7 +430,7 @@ class CaptionSession with Observable {
         if (l.kind == LineKind.speech && l.from != null && l.to != null && l.to! > h.from && l.from! < h.to) l,
     ];
     final made = _scribe.write(h, first);
-    captions.replace(h.from, h.to, made, sure: h.sure);
+    captions.replace(h.from, h.to, made, sure: h.doubt ?? h.sure);
     if (_engine case final SkipsAhead e) e.skipTo(h.to);
     _checkedLines += made.length;
     _show();

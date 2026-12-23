@@ -271,7 +271,7 @@ class _TemplatesPageState extends State<TemplatesPage> {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
-    return GlassScaffold(
+    return Scaffold(
       appBar: AppBar(title: const Text('چمتو اصول')),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
       floatingActionButton: AnimatedScale(
@@ -534,7 +534,7 @@ class _RuleEditorState extends State<RuleEditor> {
       ]),
     ];
     Widget col(List<Widget> c) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: c);
-    return GlassScaffold(
+    return Scaffold(
       appBar: AppBar(
         title: Text(widget.rule == null ? 'نوی اصل' : 'د اصل سمون'),
         actions: [

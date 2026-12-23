@@ -618,7 +618,7 @@ class GeminiLiveEngine implements CaptionEngine, SkipsAhead {
       final fin = content['inputTranscription'];
       if (fin is Map<String, dynamic>) {
         var text = _clean((fin['text'] as String?) ?? '');
-        if (text.isNotEmpty && looksLikeJunk(text, latinOk: config.latinOk)) {
+        if (text.isNotEmpty && (looksLikeJunk(text, latinOk: config.latinOk) || looksLooped(text) && !link.sung)) {
           // Invented text: never shown. The turn's audio is still captioned
           // (by a fresh session, or by the correction pass from its audio).
           if (_junk(link, text)) return;
@@ -650,7 +650,7 @@ class GeminiLiveEngine implements CaptionEngine, SkipsAhead {
       if (interim is Map<String, dynamic> && !link.draining && fin == null) {
         var text = _clean((interim['text'] as String?) ?? '');
         // Invented text is not shown, not even for a moment.
-        if (!looksLikeJunk(text, latinOk: config.latinOk)) {
+        if (!looksLikeJunk(text, latinOk: config.latinOk) && (link.sung || !looksLooped(text))) {
           if (text.isNotEmpty) link.voicedSinceText = 0;
           // A new turn's text can start with the words of the turn before.
           text = stripRepeatedStart(_lastText, text);
@@ -858,6 +858,10 @@ class _Link {
   /// The open turn's audio: sent again if the link drops before its text,
   /// and given with the final to the correction pass.
   final turnAudio = <AudioBlock>[];
+
+  /// The turn is a song: its refrain may come again and again.
+  bool get sung =>
+      turnAudio.where((b) => b.info.scene == AudioScene.music || b.info.scene != AudioScene.phone && b.info.musicScore >= 0.5).length * 2 > turnAudio.length;
 
   /// The latest interim text of the turn.
   String turnInterim = '';

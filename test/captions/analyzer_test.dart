@@ -37,10 +37,12 @@ Int16List voice(String name) {
   ]);
 }
 
-/// What a telephone leaves of a voice: 300 to 3400 Hz.
-Int16List telephone(Int16List pcm) {
-  const taps = 201;
-  const lo = 300 / kSampleRate, hi = 3400 / kSampleRate;
+/// What a telephone leaves of a voice: 300 to 3400 Hz. [top]: how high the
+/// line reaches.
+Int16List telephone(Int16List pcm, {double top = 3400}) {
+  const taps = 401;
+  const lo = 300 / kSampleRate;
+  final hi = top / kSampleRate;
   final h = [
     for (var i = 0; i < taps; i++)
       () {
@@ -57,6 +59,17 @@ Int16List telephone(Int16List pcm) {
       s += h[k] * pcm[i - k];
     }
     out[i] = s.clamp(-32768, 32767).round();
+  }
+  return out;
+}
+
+/// A newer line: up to 7 kHz, but weaker and weaker, and no ground tone.
+Int16List wideLine(Int16List pcm) {
+  final out = telephone(pcm, top: 7000);
+  var y = 0.0;
+  for (var i = 0; i < out.length; i++) {
+    y += (out[i] - y) * 0.544; // (2 kHz)
+    out[i] = y.round();
   }
   return out;
 }
@@ -112,10 +125,19 @@ void main() {
     expect(share(s, 'S', 44, 50), greaterThan(0.9), reason: s);
   });
 
+  test('a caller whose line keeps the high tones is told by the missing ground tone', () {
+    final s = scenes(analyse(concat([studio, wideLine(voice('b')), wideLine(voice('a')), voice('b')])));
+    expect(share(s, 'P', 0, 20), 0, reason: s);
+    expect(share(s, 'P', 24, 40), greaterThan(0.85), reason: s);
+    expect(share(s, 'S', 44, 50), greaterThan(0.9), reason: s);
+  });
+
   test('a narrowband station is not taken for a phone call', () {
     // Some stations send all their audio at telephone bandwidth.
-    final s = scenes(analyse(telephone(studio)));
-    expect(s.contains('P'), isFalse, reason: s);
+    for (final pcm in [telephone(studio), wideLine(studio)]) {
+      final s = scenes(analyse(pcm));
+      expect(s.contains('P'), isFalse, reason: s);
+    }
   });
 
   test('voice activity follows syllables', () {

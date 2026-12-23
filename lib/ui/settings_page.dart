@@ -6,6 +6,7 @@ import '../app/gemini_check.dart';
 import '../app/scope.dart';
 import '../app/settings.dart';
 import '../captions/engines/model_router.dart';
+import '../captions/engines/second_ear.dart';
 import '../captions/hub.dart';
 import '../captions/policy.dart';
 import 'brand.dart';
@@ -15,7 +16,7 @@ import 'glass.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-const appVersion = '0.9';
+const appVersion = '1.0';
 
 class _Topic {
   const _Topic(this.title, this.text, this.icon, this.cards);
@@ -113,7 +114,7 @@ class _TopicPage extends StatelessWidget {
   final _Topic topic;
 
   @override
-  Widget build(BuildContext context) => GlassScaffold(
+  Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text(topic.title)),
         body: SafeArea(top: false, child: _Cards(topic.cards(AppScope.of(context).settings))),
       );
@@ -482,8 +483,8 @@ class _AccuracyCard extends StatelessWidget {
                 key: ValueKey(mode),
                 switch (mode) {
                   EngineMode.auto =>
-                    'سپارښتنه: کلمې د خبرو سره سم ژوندۍ لیکل کېږي، او چې جمله پای ته ورسېږي، یو قوي موډل یې له غږ سره '
-                        'پرتله کوي: غلط اورېدلي توري او املا سموي، د ویناوال خپلې کلمې نه بدلوي. سمې شوې کرښې ✓ نښه لري.',
+                    'سپارښتنه: غږ دوه ځله اورېدل کېږي. ژوندی موډل کلمه په کلمه لیکي؛ دویم موډل هره برخه له مخکینیو او '
+                        'وروستیو خبرو سره یو ځای اوري او کلمې، ویناوال او ټلیفوني غږونه سم ټاکي. سمې شوې کرښې ✓ نښه لري.',
                   EngineMode.live =>
                     'یوازې ژوندی لیکل (Gemini Live): تر ټولو چټک، خو املا یې نه سمېږي.',
                   EngineMode.clips =>
@@ -495,6 +496,8 @@ class _AccuracyCard extends StatelessWidget {
           ]),
         ),
         const SizedBox(height: 4),
+        _Switch(s.nearLive, 'ژوندۍ خپرونې ته نږدې',
+            'بند (دقیق): غږ شاوخوا ۳۵ ثانیې وروسته اورېدل کېږي، نو سم شوی متن له غږ مخکې چمتو وي. چالان: شاوخوا ۱۴ ثانیې؛ متن لږ وروسته سمېږي.'),
         ValueListenableBuilder<CheckScope>(
           valueListenable: s.checkScope,
           builder: (context, v, _) => SwitchListTile(
@@ -566,6 +569,9 @@ class _ModelsCard extends StatelessWidget {
               const SizedBox(height: 12),
               _ModelGroup('ژوندی لیکل', router.status(ModelUse.live)),
               const SizedBox(height: 10),
+              _ModelGroup('دویم اورېدل (کلمې، ویناوال، ټلیفون)', router.status(ModelUse.ear)),
+              _DayQuota(router.status(ModelUse.ear).fold(0, (n, m) => n + m.today)),
+              const SizedBox(height: 10),
               ValueListenableBuilder<EngineMode>(
                 valueListenable: app.settings.engineMode,
                 // The check corrects a draft: a speech-to-text-only model
@@ -580,6 +586,30 @@ class _ModelsCard extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// How much of the second ear's free day is used.
+class _DayQuota extends StatelessWidget {
+  const _DayQuota(this.used);
+  final int used;
+
+  @override
+  Widget build(BuildContext context) {
+    const all = SecondEar.freeADay;
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        LinearProgressIndicator(value: (used / all).clamp(0, 1), minHeight: 6, borderRadius: BorderRadius.circular(6)),
+        const SizedBox(height: 6),
+        Text(
+          'نن $used له $all وړیا غوښتنو څخه کارول شوي. دا د یوه اورېدل کېدونکي چینل شاوخوا ۴ ساعته دي؛ '
+          'بیا تر سبا پورې کرښې د لاندې ماډلونو په مرسته سمېږي.',
+          style: t.labelSmall?.copyWith(height: 1.7),
+        ),
+      ]),
     );
   }
 }

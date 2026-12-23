@@ -5,10 +5,10 @@ import 'package:material_ui/material_ui.dart';
 
 /// The palette. Lapis from Badakhshan is the brand, saffron marks the
 /// words being spoken, turquoise means "checked": three Afghan colours on
-/// calm blue-greys.
+/// one calm blue: the page is of one colour, without a pattern.
 abstract final class AppColors {
   // Light.
-  static const background = Color(0xFFE9EDF8);
+  static const background = Color(0xFFD9E2F6);
   static const card = Color(0xFFFFFFFF);
   static const sunken = Color(0xFFE8EBF4);
   static const border = Color(0xFFDDE2EE);
@@ -17,7 +17,7 @@ abstract final class AppColors {
   static const faint = Color(0xFF969DB4);
 
   // Dark.
-  static const darkBackground = Color(0xFF070B1C);
+  static const darkBackground = Color(0xFF0F1635);
   static const darkCard = Color(0xFF111731);
   static const darkSunken = Color(0xFF1A2140);
   static const darkBorder = Color(0xFF252D50);
@@ -88,7 +88,7 @@ class Palette extends ThemeExtension<Palette> {
     required this.glass,
   });
 
-  /// The body of a pane: the colours behind shine through it.
+  /// The body of a pane: the colour of the page shines through it.
   final Color glass;
 
   final Color sunken;

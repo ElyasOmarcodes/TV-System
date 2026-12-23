@@ -79,7 +79,8 @@ class Scribe {
       var at = 0;
       for (var i = 1; i <= words.length; i++) {
         if (i < words.length && words[i].from - words[i - 1].to < 2 * _s) continue;
-        out.add(_Run(p.voice, words.sublist(at, i)));
+        // (A lone word of a tenth of a second is no word anybody said.)
+        if (i - at > 1 || words[at].to - words[at].from > _s * 15 ~/ 100) out.add(_Run(p.voice, words.sublist(at, i)));
         at = i;
       }
     }
@@ -130,7 +131,8 @@ class Scribe {
     var n = 0, music = 0.0;
     for (final b in recent.between(r.from + late, math.max(r.to, r.from + _s) + late)) {
       n++;
-      music += b.info.musicScore;
+      // (It takes a caller without a ground tone for music.)
+      if (b.scene != AudioScene.phone) music += b.info.musicScore;
     }
     r.music = n == 0 ? 0 : music / n;
   }
@@ -272,13 +274,17 @@ class Scribe {
   static final _greeting = RegExp(
       r'(^|\s)(سلام|سلامونه|السلام|علیکم|وعلیکم|الو|هلو|هېلو|ټلیفون|ټیلیفون|ټېلېفون|تلیفون|تلفون|تلفن|ټلیفوني|تلیفونی|تلفنی|لیکه|کرښه|کرښې|لاین|لین|زنګ|زنگ|تماس|اړیکه|اړیکې|ارتباط|بفرمایید|بفرمایین|وروره)(?=[\s،.!؟]|$)');
 
-  /// A voice without high tones is a caller when somebody in the studio
-  /// talks with it, or it is greeted. (An old tape or a poor recording of
+  /// A voice without high (or without low) tones is a caller when somebody
+  /// in the studio talks with it, or it is greeted. (An old tape or a poor recording of
   /// an advertisement has the same sound, but nobody answers it.)
   void _phones(List<_Run> runs, int sure) {
     if (!book.wide) return;
     final talk = [for (final r in runs) if (r.talk) r];
-    bool dull(_Run r) => r.speaker != null && (book.voice(r.speaker!)?.phone ?? false) && r.music < 0.45;
+    bool dull(_Run r) => switch (r.speaker == null ? null : book.voice(r.speaker!)?.phone) {
+          PhoneSign.dull => r.music < 0.45,
+          PhoneSign.thin => r.music < 0.7,
+          _ => false,
+        };
     var studio = _studioTo;
     for (var i = 0; i < talk.length; i++) {
       final r = talk[i];
@@ -483,7 +489,7 @@ class Scribe {
         final music = blocks.where((x) => x.scene == AudioScene.music).length * 2 > blocks.length;
         if (part.length < (whole ? (music ? 4 : 2) : 4)) continue;
         final text = part.join(' ');
-        if (withoutUnheard(text) == null) continue;
+        if (withoutUnheard(text) == null || looksLooped(text) && !music) continue;
         // The first ear can be late, and give words under the wrong time:
         // those stand beside the hole already.
         final beside = {

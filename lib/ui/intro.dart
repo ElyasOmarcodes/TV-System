@@ -56,8 +56,8 @@ class _SplashState extends State<Splash> with SingleTickerProviderStateMixin {
                 final name = Curves.easeOutCubic.transform(((v - 0.5) / 0.22).clamp(0, 1));
                 return Opacity(
                   opacity: 1 - out,
-                  child: DecoratedBox(
-                    decoration: _night,
+                  child: ColoredBox(
+                    color: _night,
                     child: Center(
                       child: Transform.scale(
                         scale: 1 + out * 0.25,
@@ -74,7 +74,12 @@ class _SplashState extends State<Splash> with SingleTickerProviderStateMixin {
                                 appName,
                                 textDirection: TextDirection.rtl,
                                 style: TextStyle(
-                                    fontFamily: 'Vazirmatn', color: Colors.white, fontSize: 38, fontWeight: FontWeight.w900, height: 1.3),
+                                    fontFamily: 'Vazirmatn',
+                                    color: Colors.white,
+                                    fontSize: 38,
+                                    fontWeight: FontWeight.w900,
+                                    height: 1.3,
+                                    decoration: TextDecoration.none),
                               ),
                             ),
                           ),
@@ -91,7 +96,8 @@ class _SplashState extends State<Splash> with SingleTickerProviderStateMixin {
   }
 }
 
-const _night = ColorField([Color(0xFF2C49D8), AppColors.lapisDeep, AppColors.stage], stops: [0, 0.5, 1]);
+/// The start and the introduction stand on one plain colour as well.
+const _night = AppColors.lapisDeep;
 
 /// What the app does, in five moving pictures drawn by code from what it
 /// really does, and the key at the end.
@@ -138,72 +144,69 @@ class _IntroState extends State<Intro> with SingleTickerProviderStateMixin {
     return Theme(
       data: darkTheme,
       child: Scaffold(
-        backgroundColor: AppColors.stage,
-        body: DecoratedBox(
-          decoration: _night,
-          child: SafeArea(
-            child: Column(children: [
-              SizedBox(
-                height: 56,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(children: [
-                    const Text(appName, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 18)),
-                    const Spacer(),
-                    if (!last)
-                      TextButton(
-                        onPressed: () => _pages.animateToPage(_count - 1,
-                            duration: const Duration(milliseconds: 520), curve: Curves.easeInOutCubic),
-                        child: const Text('تېر شئ', style: TextStyle(color: Colors.white70)),
-                      ),
-                  ]),
-                ),
-              ),
-              Expanded(
-                child: PageView.builder(
-                  controller: _pages,
-                  onPageChanged: (i) => setState(() => _page = i),
-                  itemCount: _count,
-                  itemBuilder: (context, i) => i == _slides.length ? const _KeySlide() : _slide(i),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+        backgroundColor: _night,
+        body: SafeArea(
+          child: Column(children: [
+            SizedBox(
+              height: 56,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Row(children: [
-                  for (var i = 0; i < _count; i++)
-                    AnimatedContainer(
-                      duration: Motion.medium,
-                      curve: Motion.enter,
-                      margin: const EdgeInsetsDirectional.only(end: 6),
-                      width: i == _page ? 26 : 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: i == _page ? AppColors.saffron : Colors.white24,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                    ),
+                  const Text(appName, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 18)),
                   const Spacer(),
-                  Pressable(
-                    key: const Key('intro-next'),
-                    label: last ? 'پیل' : 'بل',
-                    onTap: _next,
-                    child: AnimatedContainer(
-                      duration: Motion.medium,
-                      curve: Motion.enter,
-                      height: 58,
-                      width: last ? 132 : 58,
-                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(29)),
-                      alignment: Alignment.center,
-                      child: last
-                          ? const Text('پیل یې کړئ',
-                              maxLines: 1, style: TextStyle(color: AppColors.lapisDeep, fontWeight: FontWeight.w800, fontSize: 15))
-                          : const Icon(Icons.arrow_forward_rounded, color: AppColors.lapisDeep),
+                  if (!last)
+                    TextButton(
+                      onPressed: () => _pages.animateToPage(_count - 1,
+                          duration: const Duration(milliseconds: 520), curve: Curves.easeInOutCubic),
+                      child: const Text('تېر شئ', style: TextStyle(color: Colors.white70)),
                     ),
-                  ),
                 ]),
               ),
-            ]),
-          ),
+            ),
+            Expanded(
+              child: PageView.builder(
+                controller: _pages,
+                onPageChanged: (i) => setState(() => _page = i),
+                itemCount: _count,
+                itemBuilder: (context, i) => i == _slides.length ? const _KeySlide() : _slide(i),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+              child: Row(children: [
+                for (var i = 0; i < _count; i++)
+                  AnimatedContainer(
+                    duration: Motion.medium,
+                    curve: Motion.enter,
+                    margin: const EdgeInsetsDirectional.only(end: 6),
+                    width: i == _page ? 26 : 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: i == _page ? AppColors.saffron : Colors.white24,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                const Spacer(),
+                Pressable(
+                  key: const Key('intro-next'),
+                  label: last ? 'پیل' : 'بل',
+                  onTap: _next,
+                  child: AnimatedContainer(
+                    duration: Motion.medium,
+                    curve: Motion.enter,
+                    height: 58,
+                    width: last ? 132 : 58,
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(29)),
+                    alignment: Alignment.center,
+                    child: last
+                        ? const Text('پیل یې کړئ',
+                            maxLines: 1, style: TextStyle(color: AppColors.lapisDeep, fontWeight: FontWeight.w800, fontSize: 15))
+                        : const Icon(Icons.arrow_forward_rounded, color: AppColors.lapisDeep),
+                  ),
+                ),
+              ]),
+            ),
+          ]),
         ),
       ),
     );

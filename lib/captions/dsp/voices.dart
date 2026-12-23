@@ -168,17 +168,39 @@ class VoicePrint {
   ];
 }
 
-/// How high a voice reaches: over a telephone nothing is left above 4 kHz.
+/// What a telephone leaves of a voice.
+enum PhoneSign {
+  /// All of it.
+  none,
+
+  /// Nothing above 4 kHz.
+  dull,
+
+  /// Nothing below 300 Hz.
+  thin,
+}
+
+/// How high and how low a voice reaches. A telephone cuts at both ends, but
+/// what a station makes of a call differs, so each end alone is a sign:
 ///
-/// Measured on real calls (BBC Dari and Pashto phone-ins, a listener's
-/// voice message on Arman, a guest on Radio Azadi): the tones fall by 23 dB
-/// and more within 750 Hz, and nine in ten frames have nothing above the
-/// edge. Studio voices fall by 5 to 20 dB; old tapes and low bit rates lose
-/// the top now and then, but not all of it all the time.
+/// - nothing above 4 kHz. Measured on real calls (BBC Dari and Pashto
+///   phone-ins, a listener's voice message on Arman, a guest on Radio
+///   Azadi): the tones fall by 23 dB and more within 750 Hz, and nine in
+///   ten frames have nothing above the edge. Studio voices fall by 5 to
+///   20 dB; old tapes and low bit rates lose the top now and then, but not
+///   all of it all the time;
+/// - no ground tone. Most calls to Afghan stations come over a line that
+///   keeps some high tones, but below 300 Hz little is left. Measured on 14
+///   calls and voice messages (national radio, Begum, Jawanan, Arman): the
+///   ground tone is 12 to 30 dB under the middle of the voice; with those
+///   who answered them, in the studio, it is 0 to 10 dB over it. In 25 hours
+///   of 16 stations nothing else that was spoken had both this and weak
+///   high tones; a mandarin farmer recorded in his field came near.
 class ToneEdge {
   final _count = Uint32List(Sketch.bands * 256);
   int frames = 0;
 
+  static const _bass = 3; // 60–270 Hz
   static const _mid = (4, 23); // 300–2600 Hz
   static const _top = (32, 39); // 4600–7300 Hz
 
@@ -223,9 +245,10 @@ class ToneEdge {
   }
 
   /// The fall at the edge, what is above it (median, and in the best tenth
-  /// of the frames), in dB under the voice.
-  ({double fall, double top, double best}) get measure {
-    if (frames == 0) return (fall: 0, top: 0, best: 0);
+  /// of the frames) and what is left of the ground tone, in dB over the
+  /// voice (mostly under it: below zero).
+  ({double fall, double top, double best, double bass}) get measure {
+    if (frames == 0) return (fall: 0, top: 0, best: 0, bass: 0);
     final m = [for (var b = 0; b < Sketch.bands; b++) _at(b, 0.5)];
     var voice = -200.0;
     for (var b = _mid.$1; b <= _mid.$2; b++) {
@@ -241,16 +264,27 @@ class ToneEdge {
       best += _at(b, 0.9) - voice;
     }
     const n = 7;
-    return (fall: fall, top: top / n, best: best / n);
+    var bass = -200.0;
+    for (var b = 0; b < _bass; b++) {
+      bass = math.max(bass, m[b]);
+    }
+    return (fall: fall, top: top / n, best: best / n, bass: bass - voice);
   }
 
-  /// Null: too little was heard to say.
-  bool? telephone({bool before = false}) {
+  /// Null: too little was heard to say. [before]: what it was taken for
+  /// until now; a little does not turn that.
+  PhoneSign? telephone({PhoneSign before = PhoneSign.none}) {
     if (frames < 60) return null;
     final m = measure;
-    return before
+    final dull = before == PhoneSign.dull
         ? m.fall >= 19 && m.best <= -41 && m.best - m.top <= 24
         : m.fall >= 23 && m.best <= -43.5 && m.best - m.top <= 20;
+    if (dull) return PhoneSign.dull;
+    // (A flute or a small loudspeaker has no bass either, but is bright.)
+    final thin = before == PhoneSign.thin
+        ? m.bass <= -8 && m.top <= -29
+        : m.bass <= -12 && m.top <= -32 && m.bass + m.top <= -52;
+    return thin ? PhoneSign.thin : PhoneSign.none;
   }
 }
 
@@ -260,8 +294,7 @@ class KnownVoice {
 
   final int number;
   final VoicePrint print;
-  final edge = ToneEdge();
-  bool phone = false;
+  PhoneSign phone = PhoneSign.none;
 
   /// Where it was heard last, in samples.
   int last = 0;
@@ -286,7 +319,7 @@ class VoiceBook {
   final voices = <KnownVoice>[];
   int _next = 1;
 
-  /// A voice with all its high tones was heard: the station does not send
+  /// A voice with all its tones was heard: the station does not send
   /// everything like a telephone.
   bool wide = false;
 
@@ -385,7 +418,7 @@ class VoiceBook {
       // a little of it does not turn the decision.
       final now = h.edge.telephone(before: v.phone);
       if (now != null) v.phone = now;
-      if (now == false) wide = true;
+      if (now == PhoneSign.none) wide = true;
     }
     if (voices.length > 24) {
       voices.sort((a, b) => b.last.compareTo(a.last));

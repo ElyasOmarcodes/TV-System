@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The voice as the moving mark begins (LogoPainter at t = 0, 150 dp wide, in
+     lib/ui/intro.dart), at the same place: the start goes over into it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp" android:height="288dp" android:viewportWidth="288" android:viewportHeight="288">
+    <path android:fillColor="@color/ink" android:pathData="M174.45,112.18a6.15,6.15 0 0 1 12.3,0v14.25a6.15,6.15 0 0 1 -12.3,0z"/>
+    <path android:fillColor="@color/ink" android:pathData="M156.15,98.02a6.15,6.15 0 0 1 12.3,0v42.57a6.15,6.15 0 0 1 -12.3,0z"/>
+    <path android:fillColor="@color/ink" android:pathData="M137.85,106.87a6.15,6.15 0 0 1 12.3,0v24.87a6.15,6.15 0 0 1 -12.3,0z"/>
+    <path android:fillColor="@color/ink" android:pathData="M119.55,88.28a6.15,6.15 0 0 1 12.3,0v62.04a6.15,6.15 0 0 1 -12.3,0z"/>
+    <path android:fillColor="@color/ink" android:pathData="M101.25,108.64a6.15,6.15 0 0 1 12.3,0v21.33a6.15,6.15 0 0 1 -12.3,0z"/>
+</vector>

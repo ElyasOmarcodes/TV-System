@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The same night the moving mark is drawn on (lib/ui/intro.dart), so the
-     start has no flash. -->
+<!-- One plain colour with the first picture of the moving mark
+     (lib/ui/intro.dart), so the start has no flash. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item>
-        <shape android:shape="rectangle">
-            <gradient android:angle="225" android:startColor="#2C49D8" android:centerColor="#131F6B" android:endColor="@color/stage"/>
-        </shape>
-    </item>
+    <item android:drawable="@color/page"/>
+    <item android:width="288dp" android:height="288dp" android:gravity="center" android:drawable="@drawable/splash_voice"/>
 </layer-list>

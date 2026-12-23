@@ -62,10 +62,12 @@ class AudioAnalyzer {
   AudioScene _next = AudioScene.unknown;
   int _votes = 0;
   double? _s, _m; // voice, music: smoothed
-  bool _voice = true, _music = false, _phone = false;
+  bool _voice = true, _music = false;
+  PhoneSign _phone = PhoneSign.none;
   bool _filled = true;
   int _silent = 0;
   int _wide = 0;
+  double _tune = 0; // music, over the last ten seconds
 
   /// What the net said last: voice and music (0–1).
   (double, double) get heard => (_s ?? 0.5, _m ?? 0);
@@ -155,12 +157,20 @@ class AudioAnalyzer {
       _filled = _filled ? depth < 28 : depth < 24;
     }
     final narrow = _silent > 0 ? null : _telephone();
-    if (narrow == false) _wide++;
-    _phone = _silent == 0 ? _voice && m < 0.5 && _wide >= 3 && (narrow ?? _phone) : _phone && _silent < 6;
+    if (narrow == PhoneSign.none) _wide++;
+    if (_silent == 0) {
+      _phone = _voice && _wide >= 3 ? narrow ?? _phone : PhoneSign.none;
+      // Music that has lost its top, or has no bass, is no caller. (The net
+      // now and then takes a voice without its ground tone for music.)
+      _tune = _tune + (m - _tune) * 0.1;
+      if (_phone == PhoneSign.dull ? m >= 0.5 : _tune >= 0.85) _phone = PhoneSign.none;
+    } else if (_silent >= 6) {
+      _phone = PhoneSign.none;
+    }
 
     final now = _silent >= 3
         ? AudioScene.silence
-        : _phone
+        : _phone != PhoneSign.none
             ? AudioScene.phone
             : _voice
                 ? (_music && _filled ? AudioScene.bed : AudioScene.speech)
@@ -189,7 +199,7 @@ class AudioAnalyzer {
     }
   }
 
-  bool? _telephone() {
+  PhoneSign? _telephone() {
     if (_late.length < 30) return null;
     final all = Uint8List(_late.fold(0, (n, b) => n + b.length));
     var o = 0;
