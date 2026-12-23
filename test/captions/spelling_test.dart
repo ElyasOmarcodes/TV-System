@@ -34,6 +34,24 @@ void main() {
     }
   });
 
+  test('a Dari line keeps its letters, also when it is short or shares words with Pashto', () {
+    for (final t in [
+      'زنده و سلامت باشین چرخی صاحب عزیز، صبح شما هم بخیر.',
+      'خانم ناصری عزیز قسمی که خانم ناصری عزیز هم اشاره کردن',
+      'او پودر می فروخت.',
+      'او ملت آرام است.',
+    ]) {
+      expect(s.fix(t), t);
+    }
+    // What the speaker talks decides about the rest.
+    expect(s.fix('بریم طرف تماس بعدی اول اون دکمه چی میشه', tongue: 'fa'), 'بریم طرف تماس بعدی اول اون دکمه چی میشه');
+    expect(s.fix('هغه وایی چی دا کار به وشی', tongue: 'fa'), 'هغه وایي چې دا کار به وشي');
+    expect(s.fix('استفاده کوی', tongue: 'ps'), 'استفاده کوي');
+    expect(s.fix('استفاده کوی'), 'استفاده کوی');
+    expect(s.fix('بلی تماس بعدی را جواب میتیم صبح شما بخیر', tongue: 'ps'), 'بلی تماس بعدی را جواب میتیم صبح شما بخیر');
+    expect(s.fix('وعلیکم السلام ورحمت الله وبرکاته', tongue: 'ps'), 'وعلیکم السلام ورحمت الله وبرکاته');
+  });
+
   test('sound is packed without loss', () async {
     final pcm = Int16List.fromList([...speechLike(1.3), ...List.filled(5000, 0), 32767, -32768, 32767, -32768]);
     // Without what nobody can hear it is a third smaller, and still FLAC.

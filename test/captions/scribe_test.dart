@@ -302,6 +302,24 @@ void main() {
     }
   });
 
+  test('the spelling follows the language of the speaker, not of the single line', () {
+    final asked = <String, String?>{};
+    final scribe = Scribe(heard([sound.speechLike(20, seed: 3), sound.speechLike(20, seed: 11)]), spell: (t, {tongue}) {
+      asked[t] = tongue;
+      return t;
+    });
+    scribe.write(
+        Hearing(from: 0, to: 40 * s, parts: [
+          say('spk:0', 'شما باید این برنامه را در خانه با فامیل خود ببینید که بسیار خوب است.', 1, 18),
+          say('spk:1', 'زموږ په خپرونه کې نن د روغتیا په اړه خبرې کوو، تاسو څه پوښتنه لرئ؟', 21, 38),
+        ]),
+        const []);
+    scribe.write(Hearing(from: 40 * s, to: 50 * s, parts: [say('spk:0', 'سلامت باشین ناصری صاحب.', 41, 44)], before: [say('spk:0', 'بسیار خوب است.', 14, 18)]), const []);
+    expect(asked.entries.where((e) => e.key.startsWith('شما')).map((e) => e.value), everyElement('fa'));
+    expect(asked.entries.where((e) => e.key.startsWith('زموږ')).map((e) => e.value), everyElement('ps'));
+    expect(asked['سلامت باشین ناصری صاحب.'], 'fa');
+  });
+
   test('a recognizer that repeats itself is cut short, a refrain is not', () {
     final loop = say('spk:0', List.filled(12, 'هغه وخت').join(' '), 1, 4);
     final refrain = say('spk:0', List.filled(3, 'الله اکبر').join(' '), 6, 12);

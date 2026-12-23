@@ -626,8 +626,8 @@ class CaptionSession with Observable {
   }
 
   /// Pashto written right, from the word list on the device.
-  String _spell(String text, {bool sure = true}) =>
-      target.afghan ? PashtoSpeller.shared?.fix(text, soundAlike: sure) ?? text : text;
+  String _spell(String text, {bool sure = true, String? tongue}) =>
+      target.afghan ? PashtoSpeller.shared?.fix(text, soundAlike: sure, tongue: tongue) ?? text : text;
 
   /// Level and scene of what is heard now (or of the newest sound).
   void _hear() {

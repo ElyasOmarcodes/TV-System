@@ -21,8 +21,9 @@ class Scribe {
 
   final RecentAudio recent;
 
-  /// Pashto written right.
-  final String Function(String text)? spell;
+  /// Pashto written right; `tongue` is the language of the turn, where it
+  /// is clear.
+  final String Function(String text, {String? tongue})? spell;
   final Quran? Function()? quran;
 
   final book = VoiceBook();
@@ -50,6 +51,9 @@ class Scribe {
   final _found = <int>{};
   int _studioTo = -1 << 30;
 
+  /// What each voice talked last: 'ps' or 'fa'.
+  final _talks = <int, String>{};
+
   /// Speakers that the last passage found to be another one (first).
   final joined = <(int, int)>[];
 
@@ -75,6 +79,7 @@ class Scribe {
     _quran(runs, h.sure);
     _voices(h, runs);
     _phones(runs, h.sure);
+    _tongues(runs, h.sure);
     final made = <CaptionLine>[
       for (final r in runs) ..._linesOf(r, h),
       ..._holes(h, runs, first),
@@ -432,6 +437,22 @@ class Scribe {
     if (_callers.length > 20) _callers.remove(_callers.keys.first);
   }
 
+  // ---- languages ----
+
+  /// What each speaker talks. A short sentence does not tell («سلامت باشین
+  /// ناصری صاحب»), what the speaker says before and after does.
+  void _tongues(List<_Run> runs, int sure) {
+    final around = tongueOf([..._lately, for (final r in runs) ...r.words].map((w) => w.text).join(' '));
+    for (final r in runs) {
+      r.tongue = tongueOf(r.words.map((w) => w.text).join(' '));
+      if (r.tongue != null && r.speaker != null && r.from < sure) _talks[r.speaker!] = r.tongue!;
+    }
+    for (final r in runs) {
+      r.tongue ??= _talks[r.speaker] ?? around;
+    }
+    if (_talks.length > 40) _talks.remove(_talks.keys.first);
+  }
+
   // ---- lines ----
 
   List<CaptionLine> _linesOf(_Run r, Hearing h) {
@@ -450,7 +471,7 @@ class Scribe {
       }
       if (verse) words.last = '${words.last}﴾';
       var text = words.join(' ');
-      final spelled = r.verses == null ? spell?.call(text) ?? text : text;
+      final spelled = r.verses == null ? spell?.call(text, tongue: r.tongue) ?? text : text;
       var times = [for (final w in line) w.from];
       if (spelled != text) {
         times = retime(words, times, spelled.split(' '), end: line.last.to);
@@ -711,6 +732,7 @@ class _Run {
   bool recited = false;
   bool phone = false;
   int? speaker;
+  String? tongue;
   QuranText? verses;
 
   bool get talk => !sung && !recited;

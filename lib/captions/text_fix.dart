@@ -205,16 +205,25 @@ final _noLetter = RegExp(r'[^\p{L}\p{N}]', unicode: true);
 final _onlyPashto = RegExp('[ټډړږښځڅګڼېۍ]');
 const _pashtoSmall = {
   'د', 'په', 'ته', 'چې', 'چی', 'کې', 'کی', 'دي', 'ده', 'دی', 'سره', 'او', 'یې', 'یی', 'له', 'پر', 'دا', 'هغه', 'موږ', 'تاسو', 'مونږ', 'څه', 'نه', //
-  'کړي', 'کړی', 'کړ', 'شي', 'شوی', 'شوي', 'وي', 'وه', 'وو', 'کوي', 'وکړي', 'لپاره', 'څخه', 'باندې', 'باندی', 'به', 'خپل', 'زما', 'ستاسو', 'دغه',
+  'کړي', 'کړی', 'کړ', 'شي', 'شوی', 'شوي', 'وي', 'وه', 'وو', 'کوي', 'وکړي', 'لپاره', 'څخه', 'باندې', 'باندی', 'به', 'خپل', 'زما', 'ستاسو', 'دغه', 'هم',
 };
 const _dariSmall = {
   'را', 'از', 'است', 'در', 'این', 'آن', 'برای', 'با', 'شد', 'شده', 'بود', 'بودند', 'هستند', 'هست', 'اند', 'کرد', 'کردند', 'کرده', 'می', 'های', 'ها', //
-  'و', 'یک', 'خود', 'تا', 'شما', 'ما', 'که', 'نیز', 'باید', 'شود', 'کند', 'کنند', 'گفت', 'دارد', 'داد', 'بر', 'به', 'هم', 'ای', 'رو', 'روی', 'خوب',
+  'و', 'یک', 'خود', 'تا', 'شما', 'ما', 'که', 'نیز', 'باید', 'شود', 'کند', 'کنند', 'گفت', 'دارد', 'داد', 'بر', 'به', 'هم', 'ای', 'رو', 'روی', 'خوب', 'او', 'نه',
 };
 
 /// The language of a line: 'ps', 'fa', or null when it is not clear (too
 /// short, mixed, Arabic).
 String? tongueOf(String text) {
+  final (ps, fa) = tongueWords(text);
+  if (ps >= 3 && ps >= fa * 3) return 'ps';
+  if (fa >= 3 && fa >= ps * 3) return 'fa';
+  return null;
+}
+
+/// How many words of [text] only Pashto has, and how many only Dari. («او»
+/// is "and" in Pashto and "he" in Dari: such words say nothing.)
+(int, int) tongueWords(String text) {
   var ps = 0, fa = 0;
   for (final w in text.split(RegExp(r'[\s.,،؛;:!?؟«»"()]+'))) {
     if (w.isEmpty) continue;
@@ -225,9 +234,7 @@ String? tongueOf(String text) {
       fa++;
     }
   }
-  if (ps >= 3 && ps >= fa * 3) return 'ps';
-  if (fa >= 3 && fa >= ps * 3) return 'fa';
-  return null;
+  return (ps, fa);
 }
 
 /// [next] without the words at its start that repeat the end of [prev]

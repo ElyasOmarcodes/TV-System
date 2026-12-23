@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'text_fix.dart';
+
 /// Corrects the spelling of Pashto captions on the device, at once and
 /// without the network.
 ///
@@ -133,20 +135,20 @@ class PashtoSpeller {
 
   static final _arabic = RegExp('[ةكىأإ]');
   static final _token = RegExp('[\u0621-\u063a\u0641-\u064a\u066e-\u06d5\u06ee\u06ef]+');
-  static final _pashtoLetter = RegExp('[ټډړښږځڅګڼېۍ]');
-  static final _pashtoWord = RegExp(r'(^| )(د|په|ته|دي|دی|ده|شي|شوي|کړي|له|سره|دغه|چې|کې|یې|هم|او|زه|ستا|زما|دا|هغه|دوی|تاسو|چی|کوی|وایی|شوی|لپاره|څخه)(?= |$)');
-  static final _dariWord = RegExp(r'(^| )(و|در|به|از|که|را|با|است|این|می|برای|شد|شده|آن|اینا|ما|بود|هست|یک)(?= |$)');
 
-  /// Pashto, not Dari or Arabic, as far as one line tells.
-  static bool isPashto(String line) {
-    final p = _pashtoLetter.allMatches(line).length + _pashtoWord.allMatches(line).length;
-    return p > 0 && p >= _dariWord.allMatches(line).length;
-  }
-
-  /// [text] with its Pashto words written right. [soundAlike] false: only
-  /// the ye letters (for text that is still changing).
-  String fix(String text, {bool soundAlike = true}) {
-    if (text.length < 2 || !isPashto(text)) return text;
+  /// [text] with its Pashto words written right; Dari and Arabic stay.
+  /// [tongue]: what the speaker talks, where that is known («ناصری» is
+  /// «ناصري» in Pashto only). [soundAlike] false: only the ye letters (for
+  /// text that is still changing).
+  String fix(String text, {bool soundAlike = true, String? tongue}) {
+    if (text.length < 2) return text;
+    final (ps, fa) = tongueWords(text);
+    final pashto = switch (tongue) {
+      'ps' => ps >= fa,
+      'fa' => ps >= 3 && ps >= fa * 3,
+      _ => ps > 0 && ps >= fa,
+    };
+    if (!pashto) return text;
     final found = _token.allMatches(text).toList();
     if (found.isEmpty) return text;
     final raw = <String>[], ids = <int?>[], skip = <bool>[];
@@ -161,7 +163,8 @@ class PashtoSpeller {
       skip.add(mark(m.start - 1) || mark(m.end) || w.length > 3 && w.startsWith('ال') || _arabic.hasMatch(w));
     }
     _letters(raw, ids, skip);
-    if (soundAlike) _misheard(raw, ids, skip);
+    // («وعلیکم السلام ورحمت الله» is the same in both.)
+    if (soundAlike && ps > 0) _misheard(raw, ids, skip);
     final out = StringBuffer();
     var at = 0;
     for (var i = 0; i < found.length; i++) {
