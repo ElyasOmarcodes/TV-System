@@ -9,7 +9,21 @@ on up to eight channels at once, and be warned (with text, sound or video
 saved) when something you chose is said. Dart/Flutter: **Windows** is the main
 app; **Android** is for testing; the **web** build previews the interface.
 
-## حالت: v0.9 / Status
+## حالت: v1.0 / Status
+
+- **هره ټوټه دوه ځله اورېدل کېږي:** ژوندی متن سمدستي راځي؛ دوهم غوږ (`gemini-transcribe-1`) بیا
+  همغه غږ له مخکینیو او وروستیو خبرو سره اوري او متن سموي. هغه پوښتنې هم لیکل کېږي چې لومړي ځل پاتې شوې وي.
+- **ټلیفون، نشید او ویاند** د ټولې خبرې له مخې ټاکل کېږي، نه د یوې شېبې.
+- **شالید** یو ساده رنګ دی، بې نقشه.
+- وړیا کیلي د دوهم غوږ لپاره په ورځ کې ۳۰۰ غوښتنې لري (شاوخوا ۴ ساعته یو چینل)؛ وروسته یوازې ژوندی متن پاتې کېږي.
+
+In English: every passage is heard twice, the second time with what was said
+before and after it, so questions of callers are no longer lost. Telephone,
+nasheed and speaker are decided over whole turns. The page background is one
+plain colour. A free key allows 300 second hearings a day (about 4 hours of one
+channel); after that the live text stays.
+
+### v0.9
 
 - **یوه بڼه:** ټول اپ د لاندې ښیښه‌يي بار په سبک دی: رڼا، ښیښه، او یو «څاڅکی» چې ټاکلي
   ځای ته بهېږي. تت انځور یوازې په هغو څیزونو کې دی چې پر نورو ولاړ وي، نو اپ سپک پاتې دی.
@@ -89,6 +103,7 @@ Settings, press the test button, then "watch it on the national radio".
 flutter test
 dart run tool/caption_probe.dart --seconds 60 radio-rta radio-bbc-pashto radio-taranum
 GEMINI_API_KEY=... dart run tool/caption_probe.dart radio-rta    # real captions in the terminal
+dart run tool/hear.dart sound.raw --langs ps+fa       # both ears on a recording (raw 16 kHz mono)
 dart run tool/sync_probe.dart radio-shariat          # how far the text is from the sound
 dart run tool/fake_rtl_tcp.dart 1234 sound.raw       # a pretend FM stick (105.7, 94.0, 98.1)
 dart run tool/quran_try.dart lines.txt               # which verses are found in lines of text
