@@ -431,6 +431,9 @@ class CaptionSession with Observable {
     ];
     final made = _scribe.write(h, first);
     captions.replace(h.from, h.to, made, sure: h.doubt ?? h.sure);
+    for (final (a, b) in _scribe.joined) {
+      captions.sameSpeaker(a, b);
+    }
     for (final n in _scribe.callers) {
       captions.overPhone(n, h.from - 600 * kSampleRate);
     }

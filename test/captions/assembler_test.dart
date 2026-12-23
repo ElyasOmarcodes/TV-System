@@ -137,6 +137,15 @@ void main() {
       expect(written.map((l) => l.text), ['ښه صبر وکړه بښنه غواړم مننه', 'یو ځای تللي وو']);
     });
 
+    test('two numbers that turn out to be one person', () {
+      a.replace(0, 26 * s, [made('لومړۍ خبره.', 0, 4, speaker: 1), made('ځواب.', 5, 6, speaker: 2), made('دوهمه خبره.', 7, 9, speaker: 4)]);
+      final before = a.revision;
+      a.sameSpeaker(4, 1);
+      expect(a.lines.map((l) => l.speaker), [1, 2, 1]);
+      expect(a.revision, greaterThan(before));
+      expect(written, hasLength(3));
+    });
+
     test('a voice that turns out to be a caller has the mark from its first word', () {
       CaptionLine of(int speaker, String text, double from, double to, {bool phone = false}) => made(text, from, to).copyWith(speaker: speaker, phone: phone);
       final mark = CaptionLine(id: -1, text: phoneMark, at: DateTime(1970), kind: LineKind.phone, state: TextState.verified, from: 30 * s, to: 30 * s);

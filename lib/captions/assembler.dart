@@ -380,6 +380,16 @@ class CaptionAssembler {
     _write();
   }
 
+  /// The speaker [from] was [to] all the time.
+  void sameSpeaker(int from, int to) {
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].speaker != from) continue;
+      lines[i] = lines[i].copyWith(speaker: to);
+      if (_checking.containsKey(lines[i].id)) _checking[lines[i].id] = lines[i];
+      revision++;
+    }
+  }
+
   /// [speaker] turns out to be on the telephone: so were the words this
   /// voice said (since [from]) before anybody could tell. The mark goes
   /// where the call begins.

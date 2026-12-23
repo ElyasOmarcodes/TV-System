@@ -118,6 +118,9 @@ Future<void> main(List<String> argv) async {
         for (final l in captions.lines)
           if (l.kind == LineKind.speech && l.to! > h.from && l.from! < h.to) l,
       ]), sure: h.doubt ?? h.sure);
+      for (final (a, b) in scribe.joined) {
+        captions.sameSpeaker(a, b);
+      }
       for (final n in scribe.callers) {
         captions.overPhone(n, 0);
       }

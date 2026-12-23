@@ -50,6 +50,9 @@ class Scribe {
   final _found = <int>{};
   int _studioTo = -1 << 30;
 
+  /// Speakers that the last passage found to be another one (first).
+  final joined = <(int, int)>[];
+
   /// The speakers that the last passage found to be on the telephone. What
   /// they said before that came over the line as well.
   Iterable<int> get callers => _found.map((n) => _numbers[n]).nonNulls;
@@ -139,11 +142,14 @@ class Scribe {
       time += math.min(w.to - w.from, 2 * _s);
     }
     r.pace = letters == 0 ? 0 : time / _s / letters;
-    final slow = [for (final w in r.words) (math.min(w.to - w.from, 2 * _s) / _s / math.max(w.text.length, 1), w.text.length)]
+    // (After a comma comes a pause: a list that is read out is no song.)
+    final inside = [for (final w in r.words) if (!_marksAtEnd.hasMatch(w.text)) w];
+    final slow = [for (final w in inside.length < 4 ? r.words : inside) (math.min(w.to - w.from, 2 * _s) / _s / math.max(w.text.length, 1), w.text.length)]
       ..sort((a, b) => a.$1.compareTo(b.$1));
+    var half = slow.fold(0, (n, w) => n + w.$2);
     for (final (pace, n) in slow) {
       r.drawn = pace;
-      if ((letters -= 2 * n) <= 0) break;
+      if ((half -= 2 * n) <= 0) break;
     }
     // The net looks back over three seconds.
     const late = _s * 6 ~/ 5;
@@ -171,6 +177,7 @@ class Scribe {
     for (final r in runs) {
       // Few words say little: «ښه…» lasts as long as a sung one.
       r.sung = all != null ? !all.few && all.music >= 0.8 && all.drawn >= 0.14 : !r.few && r.music >= 0.6 && r.drawn >= 0.125;
+      if (r.sung && r.drawn < 0.2 && _talker(r)) r.sung = false;
       final keys = [for (final w in r.words) foldWord(w.text)];
       if (!r.sung && r.music >= 0.3 && keys.length >= 3) {
         r.sung = r.refrain = _refrains.any((k) => _same(k.$2, keys));
@@ -194,7 +201,7 @@ class Scribe {
       final r = runs[i];
       final before = i > 0 ? runs[i - 1].sung && near(i - 1, i) : r.from - _sungTo < 7 * _s;
       final next = i + 1 < runs.length ? (near(i, i + 1) ? runs[i + 1].sung : null) : null;
-      if (!r.sung && before && (next ?? r.music >= 0.6) && r.music >= 0.45 && r.drawn >= 0.112) {
+      if (!r.sung && before && (next ?? r.music >= 0.6) && r.music >= 0.45 && r.drawn >= 0.112 && !_talker(r)) {
         r.sung = true;
       } else if (r.sung && !r.refrain && !before && next != true && (r.to - r.from < 5 * _s || r.words.length < 5) && (i > 0 || runs.length > 1)) {
         r.sung = false; // a jingle's few words, or one drawn-out sentence
@@ -203,6 +210,17 @@ class Scribe {
     for (final r in runs) {
       if (r.sung && r.from < sure) _sungTo = r.to;
     }
+  }
+
+  /// Whoever talks here does not sing: a presenter who reads out a list,
+  /// slowly and over music, is known by the voice. (Nasheeds were 3 and more
+  /// from every presenter of their station, presenters below 1.2 from
+  /// themselves.)
+  bool _talker(_Run r) {
+    final sound = BytesBuilder(copy: false);
+    _soundOf(r.words, sound);
+    final print = VoicePrint.of(sound.takeBytes());
+    return print.seconds >= 1.5 && book.fromTalkers(print) < 1.5;
   }
 
   static bool _same(List<String> a, List<String> b) {
@@ -246,6 +264,7 @@ class Scribe {
   // ---- voices ----
 
   void _voices(Hearing h, List<_Run> runs) {
+    joined.clear();
     // The voices of another question have names of their own («alone spk:0»).
     String question(_Run r) => r.voice.contains(' ') ? r.voice.split(' ').first : '';
     for (final group in {for (final r in runs) question(r)}) {
@@ -284,6 +303,13 @@ class Scribe {
         book.join(n, caller);
         who[label] = caller;
       }
+      for (final (n, to) in book.joined) {
+        for (var i = 0; i < _said.length; i++) {
+          if (_said[i].$3 == n) _said[i] = (_said[i].$1, _said[i].$2, to);
+        }
+        if (_callers.remove(n) case final t?) _callers[to] = math.max(t, _callers[to] ?? t);
+        if ((_numbers[n], _numbers[to]) case (final a?, final b?)) joined.add((a, b));
+      }
       for (final r in runs) {
         if (r.talk && who.containsKey(r.voice)) r.speaker = who[r.voice];
       }
@@ -292,7 +318,9 @@ class Scribe {
     for (final r in runs) {
       if (!r.talk || r.speaker == null) continue;
       _said.add((r.from, r.to, r.speaker!));
-      if (r.from < h.sure) _numbers.putIfAbsent(r.speaker!, () => _numbers.length + 1);
+      if (r.from >= h.sure) continue;
+      _numbers.putIfAbsent(r.speaker!, () => _numbers.length + 1);
+      if (!r.few && r.drawn < 0.11) book.voice(r.speaker!)?.talked += (r.to - r.from) / _s;
     }
   }
 

@@ -351,6 +351,12 @@ class KnownVoice {
   /// Seconds it was heard with all its tones.
   double clear = 0;
 
+  /// Seconds of plain talk.
+  double talked = 0;
+
+  /// Voices that spoke with it in one passage: surely others.
+  final apart = <int>{};
+
   /// Where it was heard last, in samples.
   int last = 0;
 }
@@ -416,6 +422,9 @@ class VoiceBook {
     return same ? d.first : null;
   }
 
+  /// Voices that were found to be another one ([join]) in the last [meet].
+  final joined = <(int, int)>[];
+
   /// The voice [from] was [to] all the time.
   void join(int from, int to) {
     final a = voice(from), b = voice(to);
@@ -423,16 +432,24 @@ class VoiceBook {
     b.print.add(a.print);
     b.last = math.max(a.last, b.last);
     b.certain |= a.certain;
+    b.talked += a.talked;
+    b.apart.addAll(a.apart);
     voices.remove(a);
+    joined.add((from, to));
   }
 
   /// Whose voice this is, if it is a known one. (Nothing is learnt of it.)
   int? whose(VoicePrint print) => print.seconds < 1.5 ? null : _nearest(print, const {})?.$1;
 
+  /// How far [print] is from the nearest voice that is known to talk.
+  double fromTalkers(VoicePrint print) =>
+      voices.fold(double.infinity, (d, v) => v.talked < 6 ? d : math.min(d, print.to(v.print)));
+
   /// Gives every voice of an answer its number; null for a voice too short
   /// to be told, or a new one that is not in [known] (it will be heard once
   /// more). [at]: where the passage ends.
   Map<String, int?> meet(Map<String, HeardVoice> heard, int at, {Set<String>? known}) {
+    joined.clear();
     final out = <String, int?>{};
     final taken = <int>{};
     // 1. Voices that go on from the passage before.
@@ -455,7 +472,8 @@ class VoiceBook {
     for (final e in heard.entries) {
       if (e.value.print.seconds < 2) continue;
       for (final v in voices) {
-        if (out[e.key] != null && out[e.key] != v.number && v.print.seconds > 2) _note(_other, e.value.print.to(v.print));
+        // (A voice it never spoke with may be the same one, not known yet.)
+        if (v.print.seconds > 2 && v.apart.contains(out[e.key])) _note(_other, e.value.print.to(v.print));
       }
     }
     // 2. Voices that come back, the surest first.
@@ -495,6 +513,20 @@ class VoiceBook {
       if (now == PhoneSign.none) {
         wide = true;
         v.clear += h.edge.frames / 50;
+      }
+    }
+    final here = {...out.values.nonNulls};
+    for (final n in here) {
+      voice(n)!.apart.addAll(here.where((o) => o != n));
+    }
+    // A voice of a few words can sound like nobody. When a long piece of
+    // another one is near to it, it was that one.
+    for (final e in heard.entries) {
+      final v = voice(out[e.key] ?? -1);
+      if (v == null || e.value.print.seconds < 10) continue;
+      for (final o in [...voices]) {
+        if (o.print.seconds > 8 || here.contains(o.number) || o.apart.contains(v.number)) continue;
+        if ((o.phone == PhoneSign.none) == (v.phone == PhoneSign.none) && e.value.print.to(o.print) < _limit) join(o.number, v.number);
       }
     }
     if (voices.length > 24) {

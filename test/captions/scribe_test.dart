@@ -31,13 +31,18 @@ HeardPart say(String voice, String text, double from, double to) {
   ]);
 }
 
-/// Sound that was heard: the real analyser's picture of it.
-RecentAudio heard(List<Int16List> parts) {
+/// Sound that was heard: the real analyser's picture of it. ([music]: from
+/// this second on the net hears music.)
+RecentAudio heard(List<Int16List> parts, {double music = double.infinity}) {
   final r = RecentAudio();
   final a = AudioAnalyzer();
   var at = 0;
   for (final b in sound.blocks(sound.concat(parts))) {
-    r.add(AudioBlock(pcm: b, startSample: at, info: a.analyze(b)));
+    var i = a.analyze(b);
+    if (at >= music * s) {
+      i = BlockInfo(db: i.db, voiced: i.voiced, scene: AudioScene.music, speechScore: 0.1, musicScore: 0.95, sketch: i.sketch);
+    }
+    r.add(AudioBlock(pcm: b, startSample: at, info: i));
     at += b.length;
   }
   return r;
@@ -83,6 +88,30 @@ void main() {
       expect(book.meet({'spk:0': few}, 30 * s)['spk:0'], isNull);
       expect(book.meet({'spk:0': v(29)}, 40 * s, known: const {})['spk:0'], isNull);
       expect(book.voices, hasLength(2));
+    });
+
+    test('a few words that sounded like nobody belong to a voice that is heard at length later', () {
+      HeardVoice piece(double seconds, double other, {Map<int, double> shared = const {}}) {
+        final own = sound.speechLike(seconds, seed: 3);
+        final k = sketch(other == 0 ? own : sound.mixed(own, sound.speechLike(seconds, seed: 19, level: other)));
+        return HeardVoice(VoicePrint.of(k), ToneEdge()..add(k), shared: shared);
+      }
+
+      for (final together in [false, true]) {
+        final book = VoiceBook();
+        final first = piece(12, 0), few = piece(4, 0.25);
+        if (together) {
+          expect(book.meet({'spk:0': first, 'spk:1': few}, 12 * s), {'spk:0': 1, 'spk:1': 2});
+        } else {
+          book.meet({'spk:0': first}, 12 * s);
+          expect(book.meet({'spk:0': few}, 16 * s), {'spk:0': 2});
+        }
+        expect(book.joined, isEmpty);
+        expect(book.meet({'spk:0': piece(16, 0.1, shared: {1: 5})}, 32 * s), {'spk:0': 1});
+        // (Two who spoke in one passage are two.)
+        expect(book.joined, together ? isEmpty : [(2, 1)]);
+        expect(book.voices, hasLength(together ? 2 : 1));
+      }
     });
 
     test('a caller over music is one, too: no ground tone comes with the words', () {
@@ -215,6 +244,40 @@ void main() {
       const [],
     ));
     expect({for (final l in song) l.manner}, {Manner.nasheed});
+  });
+
+  test('a presenter who reads out a list slowly over music is known by the voice', () {
+    const list = 'عصري لکه جغرافیه تاریخ بیولوژي فزیک پښتو ریاضي مدني معلومات';
+    for (final (seed, manner) in [(3, Manner.talk), (11, Manner.nasheed)]) {
+      final scribe = Scribe(heard([sound.speechLike(14, seed: 3), sound.speechLike(16, seed: seed)], music: 14));
+      final talk = scribe.write(
+          Hearing(from: 0, to: 14 * s, parts: [say('spk:0', 'درنو اورېدونکو زموږ د نن ورځې سیالۍ ته ښه راغلاست وایو، پوښتنې له لسو برخو څخه دي، هره برخه چې غواړئ انتخابولی یې شئ او موږ ته زنګ راووهئ. مهرباني وکړئ لږ انتظار وباسئ چې لومړی زنګ وصل شي.', 0.5, 13.5)]), const []);
+      expect(speech(talk).map((l) => l.speaker), everyElement(1));
+      // Heard twice: the second time it is no refrain either.
+      for (var i = 0; i < 2; i++) {
+        final read = speech(scribe.write(Hearing(from: 14 * s, to: 30 * s, parts: [say('spk:0', list, 15.5, 24)]), const []));
+        expect(read.map((l) => l.manner), everyElement(manner));
+        expect(read.map((l) => l.speaker), everyElement(manner == Manner.talk ? 1 : null));
+      }
+    }
+  });
+
+  test('a list has a comma and a pause after every word: that is no melody', () {
+    HeardPart list(String text, double from) {
+      var at = from;
+      return HeardPart('spk:0', [
+        for (final w in text.split(' '))
+          () {
+            final a = at;
+            at += w.length * 0.08 + (w.endsWith('،') ? 0.6 : 0);
+            return HeardWord(w, (a * s).round(), (at * s).round());
+          }(),
+      ]);
+    }
+
+    final lines = speech(Scribe(analysed(30, music: 0.95))
+        .write(Hearing(from: 0, to: 30 * s, parts: [list('زموږ برخې دا دي جغرافیه، تاریخ، بیولوژي، فزیک، پښتو، ریاضي، مدني معلومات او داسې نور', 1)]), const []));
+    expect({for (final l in lines) l.manner}, {Manner.talk});
   });
 
   test('a recited verse stands as in the Quran, with its place; a quoted one stays with its speaker', () {
