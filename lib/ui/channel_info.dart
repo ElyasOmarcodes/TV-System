@@ -15,7 +15,7 @@ import 'widgets.dart';
 Future<void> showChannelInfo(BuildContext context, Channel c) {
   if (MediaQuery.sizeOf(context).width >= 760) {
     Tooltip.dismissAllToolTips();
-    return showDialog<void>(
+    return showGlassDialog<void>(
       context: context,
       builder: (d) => Dialog(
         clipBehavior: Clip.antiAlias,
@@ -26,11 +26,9 @@ Future<void> showChannelInfo(BuildContext context, Channel c) {
       ),
     );
   }
-  return showModalBottomSheet<void>(
+  return showGlassSheet<void>(
     context: context,
     isScrollControlled: true,
-    showDragHandle: true,
-    useSafeArea: true,
     builder: (_) => DraggableScrollableSheet(
       expand: false,
       initialChildSize: 0.72,
@@ -174,7 +172,7 @@ class _Part extends StatelessWidget {
           const SizedBox(height: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            decoration: BoxDecoration(color: Palette.of(context).sunken, borderRadius: BorderRadius.circular(18)),
+            decoration: ShapeDecoration(color: Palette.of(context).glass, shape: GlassBorder(radius: 22, dark: Palette.of(context).dark)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
           ),
         ]),

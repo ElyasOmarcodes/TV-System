@@ -82,6 +82,9 @@ class Channel {
   bool get isRadio => kind == ChannelKind.radio;
   bool get playable => sources.isNotEmpty;
 
+  /// Known by its wave only: heard through an FM receiver.
+  bool get waveOnly => sources.isNotEmpty && sources.every((s) => s.startsWith('fm://'));
+
   CaptionTarget get captionTarget =>
       CaptionTarget(id: id, name: name, urls: sources, langs: langs, isRadio: isRadio);
 
@@ -150,12 +153,13 @@ class SatEntry {
 
 /// An FM frequency heard somewhere in Afghanistan.
 class FmEntry {
-  FmEntry({required this.mhz, required this.place, required this.name, this.channelId, this.unconfirmed = false});
+  FmEntry({required this.mhz, required this.place, required this.name, this.latin = '', this.channelId, this.unconfirmed = false});
 
   factory FmEntry.fromJson(Map<String, dynamic> j) => FmEntry(
         mhz: (j['mhz'] as num).toDouble(),
         place: j['place'] as String? ?? '',
         name: j['name'] as String? ?? '',
+        latin: j['latin'] as String? ?? '',
         channelId: j['channel'] as String?,
         unconfirmed: j['unconfirmed'] == true,
       );
@@ -165,6 +169,7 @@ class FmEntry {
   /// Province id ("kabul", "logar").
   final String place;
   final String name;
+  final String latin;
 
   /// The channel with an online stream, when there is one.
   final String? channelId;

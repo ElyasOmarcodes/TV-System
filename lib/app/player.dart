@@ -144,7 +144,7 @@ class PlayerController {
 
   /// A finger or the pointer is on [c]: get its stream ready.
   void warm(Channel c) {
-    if (!enabled || current.value?.id == c.id || c.sources.isEmpty) return;
+    if (!enabled || current.value?.id == c.id || c.sources.isEmpty || c.waveOnly) return;
     final good = lastGood?.call(c.id);
     relay?.warm(good != null && c.sources.contains(good) ? good : c.sources.first,
         maxBitrate: _quality() == StreamQuality.auto ? autoCap : _cap, soundOnly: _soundOnly(c));
@@ -214,11 +214,24 @@ class PlayerController {
     _lastBuffer = Duration.zero;
     _arm(const Duration(seconds: 15));
     if (!enabled) return;
+    if (relay?.supported != true && fmWave(u) != null) {
+      _watchdog?.cancel();
+      status.value = PlayerStatus.error;
+      message.value = 'د FM څپه یوازې د وینډوز یا اندرایډ اپ اورېدلی شي.';
+      return;
+    }
     RelayLink? link;
     try {
       link = await relay?.open(u, role: RelayRole.player, maxBitrate: _cap, soundOnly: _soundOnly(c));
     } on RelayRefused catch (e) {
       if (n == _opening) _next('$e');
+      return;
+    } on NoReceiver catch (e) {
+      if (n != _opening) return;
+      if (_source + 1 < _order.length) return _next('$e');
+      _watchdog?.cancel();
+      status.value = PlayerStatus.error;
+      message.value = 'د ${e.mhz} FM لپاره رسیور ونه موندل شو.';
       return;
     } catch (e) {
       debugPrint('relay: $e'); // mpv may still manage

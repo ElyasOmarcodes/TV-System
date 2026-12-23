@@ -12,6 +12,7 @@ import 'live_page.dart';
 import 'rules_page.dart';
 import 'settings_page.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 final _items = <BarItem>[
   const BarItem('چینلونه', Icons.podcasts_outlined, Icons.podcasts_rounded),
@@ -55,7 +56,7 @@ class _AppShellState extends State<AppShell> {
       valueListenable: app.settings.introSeen,
       builder: (context, seen, _) => AnimatedSwitcher(
         duration: const Duration(milliseconds: 500),
-        child: !seen ? const Intro() : _shell(context, app),
+        child: !seen ? const Intro() : Ambient(child: _shell(context, app)),
       ),
     );
   }
@@ -73,6 +74,7 @@ class _AppShellState extends State<AppShell> {
         final size = MediaQuery.sizeOf(context);
         if (size.width >= 760) {
           return Scaffold(
+            backgroundColor: Colors.transparent,
             body: AlertBanner(
               onOpen: openAlerts,
               child: Row(children: [
@@ -85,6 +87,7 @@ class _AppShellState extends State<AppShell> {
         final media = MediaQuery.of(context);
         final gap = media.padding.bottom > 0 ? media.padding.bottom : 12.0;
         return Scaffold(
+          backgroundColor: Colors.transparent,
           resizeToAvoidBottomInset: false,
           body: AlertBanner(
             onOpen: openAlerts,
@@ -222,12 +225,16 @@ class _Side extends StatelessWidget {
       child: AnimatedContainer(
         duration: Motion.medium,
         curve: Motion.enter,
-        width: open ? 208 : 84,
-        padding: const EdgeInsets.fromLTRB(12, 16, 12, 14),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        width: open ? 216 : 92,
+        padding: const EdgeInsetsDirectional.fromSTEB(12, 12, 4, 12),
+        child: Panel(
+          radius: 32,
+          padding: const EdgeInsets.fromLTRB(8, 14, 8, 10),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SizedBox(
             height: 48,
             child: Row(mainAxisAlignment: open ? MainAxisAlignment.start : MainAxisAlignment.center, children: [
+              if (open) const SizedBox(width: 6),
               const AppLogo(size: 44),
               if (open) ...[
                 const SizedBox(width: 12),
@@ -238,17 +245,7 @@ class _Side extends StatelessWidget {
             ]),
           ),
           const SizedBox(height: 22),
-          Stack(children: [
-            AnimatedPositioned(
-              duration: Motion.medium,
-              curve: Motion.enter,
-              top: selected * _h + 3,
-              left: 0,
-              right: 0,
-              height: _h - 6,
-              child: DecoratedBox(decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(17))),
-            ),
-            Column(children: [
+          DropColumn(selected: selected, children: [
               for (var i = 0; i < _items.length; i++)
                 Pressable(
                   scale: 0.96,
@@ -261,7 +258,7 @@ class _Side extends StatelessWidget {
                       if (open) const SizedBox(width: 16),
                       () {
                         final icon = Icon(i == selected ? _items[i].selectedIcon : _items[i].icon,
-                            size: 23, color: i == selected ? scheme.onPrimary : scheme.onSurfaceVariant);
+                            size: 23, color: i == selected ? scheme.primary : scheme.onSurface.withValues(alpha: 0.72));
                         return _items[i].badge?.call(icon) ?? icon;
                       }(),
                       if (open) ...[
@@ -274,14 +271,13 @@ class _Side extends StatelessWidget {
                                 fontSize: 14.5,
                                 height: 1.3,
                                 fontWeight: i == selected ? FontWeight.w800 : FontWeight.w600,
-                                color: i == selected ? scheme.onPrimary : scheme.onSurface),
+                                color: i == selected ? scheme.primary : scheme.onSurface),
                           ),
                         ),
                       ],
                     ]),
                   ),
                 ),
-            ]),
           ]),
           const Spacer(),
           ValueListenableBuilder<ThemeMode>(
@@ -295,7 +291,8 @@ class _Side extends StatelessWidget {
               );
             },
           ),
-        ]),
+          ]),
+        ),
       ),
     );
   }

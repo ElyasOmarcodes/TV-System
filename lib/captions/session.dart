@@ -6,12 +6,16 @@ import 'assembler.dart';
 import 'capture/capture.dart';
 import 'dsp/analyzer.dart';
 import 'engines/engine.dart';
+import 'engines/model_router.dart';
+import 'engines/passage.dart';
 import 'engines/refiner.dart';
 import 'observable.dart';
 import 'policy.dart';
 import 'presenter.dart';
+import 'quran.dart';
 import 'recent_audio.dart';
 import 'spelling.dart';
+import 'text_fix.dart';
 import 'transcript.dart';
 import 'types.dart';
 
@@ -20,8 +24,10 @@ import 'types.dart';
 ///   stream URL → capture (headless libmpv, own isolate) → jitter buffer
 ///   → analyser (speech / music / phone, voice activity) → engine
 ///   (Gemini Live or clips) → assembler → UI and transcript file;
-///   each finished line with its audio → correction pass ([Refiner]) →
-///   the line's checked text.
+///   the finished lines of half a minute with their audio → passage check
+///   ([PassageChecker]) → checked text, who speaks, what is sung or recited;
+///   while requests are plenty, the heard channel's lines are first checked
+///   one by one ([Refiner]), before they are heard.
 ///
 /// The channel you are listening to is released in step with the player:
 /// both read the same download ([AudioRoute]), so the session knows which
@@ -35,6 +41,7 @@ class CaptionSession with Observable {
     required this.target,
     required CaptionEngine Function() engine,
     Refiner? Function(RefineResult onResult)? refiner,
+    PassageChecker? Function(PassageAudio audio, PassageResult onResult)? passage,
     this.checkWhenNotHeard = true,
     bool audible = false,
     this.lead = Duration.zero,
@@ -44,17 +51,21 @@ class CaptionSession with Observable {
     DateTime Function()? clock,
   })  : _engineFactory = engine,
         _refinerFactory = refiner,
+        _passageFactory = passage,
         // ignore: prefer_initializing_formals
         _audible = audible,
         _capture = capture ?? captureAudio,
         _now = clock ?? DateTime.now {
     _writer = TranscriptWriter(transcriptDir, target.id, target.name);
-    captions = CaptionAssembler(onLine: _writer.add, clock: _now);
+    captions = CaptionAssembler(onLine: _writer.add, shape: _shape, clock: _now);
   }
 
   final CaptionTarget target;
   final CaptionEngine Function() _engineFactory;
   final Refiner? Function(RefineResult onResult)? _refinerFactory;
+
+  final PassageChecker? Function(PassageAudio audio, PassageResult onResult)? _passageFactory;
+  PassageChecker? _passage;
 
   /// Lines of a channel nobody is listening to are checked too.
   final bool checkWhenNotHeard;
@@ -180,6 +191,7 @@ class CaptionSession with Observable {
     if (v == _audible) return;
     _audible = v;
     _refiner?.watched = v;
+    _passage?.watched = v;
     _due = _now();
     notifySoon();
   }
@@ -188,7 +200,8 @@ class CaptionSession with Observable {
   int get checking => captions.checking;
 
   /// Lines replaced by the correction pass, and kept as they were.
-  int get checked => _refiner?.replaced ?? 0;
+  int get checked => _passage == null ? _refiner?.replaced ?? 0 : _checkedLines;
+  int _checkedLines = 0;
 
   /// The player is paused or buffering: hold the audio so text stays in
   /// step with what is heard.
@@ -212,8 +225,13 @@ class CaptionSession with Observable {
     final refiner = _refinerFactory?.call(_onChecked);
     _refiner = refiner;
     refiner?.watched = _audible;
+    final passage = _passageFactory?.call(recent.slice, _onPassage);
+    _passage = passage;
+    passage
+      ?..watched = _audible
+      ..nextVerse = _nextVerse;
     captions
-      ..refine = refiner != null
+      ..refine = refiner != null || passage != null
       ..onClosed = _onLineClosed;
     _engineSub = engine.events.listen(_onEngine);
     await engine.start();
@@ -322,9 +340,9 @@ class CaptionSession with Observable {
         _show();
       case FinalText(:final text, :final lang, :final latency, :final phone, :final audio, :final from, :final to):
         int? piece;
-        if (audio != null && _refiner != null) {
+        if (audio != null && (_refiner != null || _passage != null)) {
           piece = _pieceId++;
-          _pieces[piece] = audio;
+          if (_refiner != null) _pieces[piece] = audio;
           // Pieces that never made it into a line (dropped as repeats).
           if (_pieces.length > 40) _pieces.remove(_pieces.keys.first);
         }
@@ -362,9 +380,20 @@ class CaptionSession with Observable {
   /// A line is closed: its audio goes to the correction pass.
   void _onLineClosed(CaptionLine line) {
     final refiner = _refiner;
+    final passage = _passage;
+    final from = line.from, to = line.to;
+    final byPassage = passage != null && from != null && to != null && to > from && (_audible || checkWhenNotHeard);
+    if (byPassage) {
+      passage.add(PassageLine(id: line.id, text: line.text, from: from, to: to, manner: line.manner, phone: line.phone));
+      // Line by line only for the ear, and only while requests are plenty.
+      if (refiner == null || !_audible || refiner.router.usedToday(ModelUse.clip) > 120 || line.manner != Manner.talk) {
+        line.segments.forEach(_pieces.remove);
+        return;
+      }
+    }
     final parts = [for (final id in line.segments) _pieces.remove(id)];
     if (refiner == null || parts.any((p) => p == null) || (!_audible && !checkWhenNotHeard)) {
-      captions.keep(line.id);
+      if (!byPassage) captions.keep(line.id);
       return;
     }
     final n = parts.fold<int>(0, (s, p) => s + p!.length);
@@ -380,13 +409,68 @@ class CaptionSession with Observable {
   }
 
   void _onChecked(int lineId, String? text, String? model) {
-    if (text == null) {
+    if (_passage != null) {
+      // Not the last word: the passage check follows.
+      if (text != null && text.isNotEmpty) captions.improve(lineId, _spell(text), model: model);
+    } else if (text == null) {
       captions.keep(lineId);
     } else {
       captions.revise(lineId, _spell(text), model: model);
     }
     _show();
     notifySoon();
+  }
+
+  void _onPassage(List<PassageLine> lines, List<CheckedLine>? checked, String? model) {
+    if (checked == null) {
+      for (final l in lines) {
+        captions.keep(l.id);
+      }
+    } else {
+      for (final l in lines) {
+        _checkedLines++;
+        captions.settle(
+          l.id,
+          [
+            for (final c in checked)
+              if (c.id == l.id) (text: _spell(c.text), manner: c.manner, speaker: c.speaker, who: c.who),
+          ],
+          model: model,
+        );
+      }
+    }
+    _show();
+    notifySoon();
+  }
+
+  /// The words of the Quran a reciter comes to next.
+  String? _nextVerse() {
+    for (final l in captions.lines.reversed.where((l) => l.kind == LineKind.speech).take(8)) {
+      final v = l.verse;
+      if (v != null && l.manner == Manner.quran) return Quran.shared?.following(v);
+    }
+    return null;
+  }
+
+  /// Verses written as they stand in the Quran; songs told from talk.
+  LineShape? _shape(CaptionLine line, List<CaptionLine> before, {required bool last}) {
+    final spoken = [for (final l in before.reversed) if (l.kind == LineKind.speech) l];
+    final after = spoken.firstOrNull?.verse;
+    final around = after ?? [for (final l in spoken) ?l.verse].firstOrNull;
+    final q = target.afghan || target.langs.contains('ar') ? Quran.shared?.write(line.text, after: after, around: around) : null;
+    if (q != null) {
+      final recited = q.share >= 0.7;
+      return LineShape(q.text, recited ? (line.manner == Manner.talk && line.speaker != null ? Manner.talk : Manner.quran) : (line.manner == Manner.quran ? Manner.talk : line.manner),
+          place: q.place, verse: q.end);
+    }
+    var manner = line.manner;
+    final from = line.from, to = line.to;
+    if (line.state != TextState.verified && manner == Manner.talk && from != null && to != null && recent.mostly(AudioScene.music, from, to)) {
+      manner = Manner.nasheed;
+    }
+    // Scraps heard in a song or a recitation that nobody could check.
+    if (last && line.state != TextState.verified && manner == Manner.nasheed && wordsOf(line.text).length <= 3) return null;
+    return LineShape(line.text, manner);
   }
 
   void _tick() {
@@ -421,6 +505,8 @@ class CaptionSession with Observable {
     }
     final rev = captions.revision;
     captions.tick();
+    final quiet = recent.last;
+    _passage?.tick(pause: quiet != null && !quiet.info.isVoiced && captions.open.isEmpty);
     if (captions.revision != rev) notifySoon(); // a pause closed the line
     _show();
     _hear();
@@ -494,6 +580,8 @@ class CaptionSession with Observable {
     captions.flush();
     _refiner?.stop();
     _refiner = null;
+    _passage?.stop();
+    _passage = null;
     captions.keepAll();
     _view = CaptionView(lines: captions.lines.length);
     _pieces.clear();

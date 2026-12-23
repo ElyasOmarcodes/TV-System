@@ -9,7 +9,25 @@ on up to eight channels at once, and be warned (with text, sound or video
 saved) when something you chose is said. Dart/Flutter: **Windows** is the main
 app; **Android** is for testing; the **web** build previews the interface.
 
-## حالت: v0.8 / Status
+## حالت: v0.9 / Status
+
+- **یوه بڼه:** ټول اپ د لاندې ښیښه‌يي بار په سبک دی: رڼا، ښیښه، او یو «څاڅکی» چې ټاکلي
+  ځای ته بهېږي. تت انځور یوازې په هغو څیزونو کې دی چې پر نورو ولاړ وي، نو اپ سپک پاتې دی.
+- **قرآن کریم:** کله چې تلاوت وشي، اپ آیت په خپل دننه کې پېژني، سم متن یې د سورې او آیت
+  له شمېرې سره لیکي. متن: [Tanzil Project](https://tanzil.net) (CC BY 3.0).
+- **څوک خبرې کوي؟** د اوږدې ټوټې کتنه متن له موضوع او نومونو سره سموي، او ویاندونه، نشید او
+  تلاوت سره بېلوي. متن د `.txt` تر څنګ د `.md` (Markdown) په بڼه هم ساتل کېږي.
+- **سټېشن په نوم یا څپه زیات کړئ:** «زینت 105.7» ولیکئ؛ اپ یې آنلاین جریان لټوي. که جریان
+  نه وي، د RTL-SDR رسیور له لارې نېغه څپه غږوي او لیکي.
+
+In English: one glass style everywhere; recited verses are recognised offline
+and written from the [Tanzil](https://tanzil.net) text with their reference;
+long-passage checks separate speakers, nasheeds and recitation (also saved as
+Markdown); stations can be added by name or FM wave, looked up in
+[radio-browser](https://www.radio-browser.info), or heard straight from the air
+through an RTL-SDR stick (`rtl_tcp`).
+
+### v0.8
 
 - **متن له غږ سره یو ځای:** اپ د جریان یوازې یوه کاپي اخلي، هم یې غږوي او هم یې
   لیکي. نو متن د غږ له ساعت سره تړلی دی: کلمه هغه وخت روښانه کېږي چې واورېدل شي،
@@ -72,6 +90,8 @@ flutter test
 dart run tool/caption_probe.dart --seconds 60 radio-rta radio-bbc-pashto radio-taranum
 GEMINI_API_KEY=... dart run tool/caption_probe.dart radio-rta    # real captions in the terminal
 dart run tool/sync_probe.dart radio-shariat          # how far the text is from the sound
+dart run tool/fake_rtl_tcp.dart 1234 sound.raw       # a pretend FM stick (105.7, 94.0, 98.1)
+dart run tool/quran_try.dart lines.txt               # which verses are found in lines of text
 dart run tool/analyze_pcm.dart file.raw              # scene per second of raw 16 kHz audio
 ```
 
@@ -94,3 +114,8 @@ On `main` it also updates the `latest` release.
 > Fonts (`assets/fonts/*.ttf`) and binary scaffold pieces are not stored in
 > the repository; `.github/scripts/restore.sh` restores them. For a local
 > build, put the Vazirmatn and Manrope TTFs in `assets/fonts/`.
+
+## منندویي / Credits
+
+Quran text: © [Tanzil Project](https://tanzil.net), CC BY 3.0, unchanged.
+Station search: [radio-browser.info](https://www.radio-browser.info).

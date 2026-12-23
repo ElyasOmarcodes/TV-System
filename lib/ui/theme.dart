@@ -1,3 +1,5 @@
+import 'dart:ui' show lerpDouble;
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
 import 'package:material_ui/material_ui.dart';
 
@@ -6,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 /// calm blue-greys.
 abstract final class AppColors {
   // Light.
-  static const background = Color(0xFFF1F3F9);
+  static const background = Color(0xFFE9EDF8);
   static const card = Color(0xFFFFFFFF);
   static const sunken = Color(0xFFE8EBF4);
   static const border = Color(0xFFDDE2EE);
@@ -15,7 +17,7 @@ abstract final class AppColors {
   static const faint = Color(0xFF969DB4);
 
   // Dark.
-  static const darkBackground = Color(0xFF080C1D);
+  static const darkBackground = Color(0xFF070B1C);
   static const darkCard = Color(0xFF111731);
   static const darkSunken = Color(0xFF1A2140);
   static const darkBorder = Color(0xFF252D50);
@@ -83,7 +85,11 @@ class Palette extends ThemeExtension<Palette> {
     required this.faint,
     required this.accentSoft,
     required this.dark,
+    required this.glass,
   });
+
+  /// The body of a pane: the colours behind shine through it.
+  final Color glass;
 
   final Color sunken;
   final Color border;
@@ -94,12 +100,13 @@ class Palette extends ThemeExtension<Palette> {
   static Palette of(BuildContext context) => Theme.of(context).extension<Palette>()!;
 
   @override
-  Palette copyWith({Color? sunken, Color? border, Color? faint, Color? accentSoft, bool? dark}) => Palette(
+  Palette copyWith({Color? sunken, Color? border, Color? faint, Color? accentSoft, bool? dark, Color? glass}) => Palette(
         sunken: sunken ?? this.sunken,
         border: border ?? this.border,
         faint: faint ?? this.faint,
         accentSoft: accentSoft ?? this.accentSoft,
         dark: dark ?? this.dark,
+        glass: glass ?? this.glass,
       );
 
   @override
@@ -111,8 +118,110 @@ class Palette extends ThemeExtension<Palette> {
       faint: Color.lerp(faint, other.faint, t)!,
       accentSoft: Color.lerp(accentSoft, other.accentSoft, t)!,
       dark: t < 0.5 ? dark : other.dark,
+      glass: Color.lerp(glass, other.glass, t)!,
     );
   }
+}
+
+/// The edge of a pane of glass: it catches light at the top left and,
+/// weaker, at the bottom right. As a shape, every card, button, chip, menu
+/// and dialog of the app gets it from the theme.
+class GlassBorder extends OutlinedBorder {
+  const GlassBorder({this.radius = 24, this.dark = false, this.strength = 1, this.bottom = true, super.side});
+
+  final double radius;
+  final bool dark;
+  final double strength;
+
+  /// False for sheets that stand on the lower edge of the screen.
+  final bool bottom;
+
+  RRect _r(Rect rect, [double inset = 0]) {
+    final r = Radius.circular((radius > rect.shortestSide / 2 ? rect.shortestSide / 2 : radius) - inset);
+    final box = rect.deflate(inset);
+    return bottom ? RRect.fromRectAndRadius(box, r) : RRect.fromRectAndCorners(box, topLeft: r, topRight: r);
+  }
+
+  @override
+  EdgeInsetsGeometry get dimensions => EdgeInsets.zero;
+
+  @override
+  GlassBorder copyWith({BorderSide? side}) =>
+      GlassBorder(radius: radius, dark: dark, strength: strength, bottom: bottom, side: side ?? this.side);
+
+  @override
+  GlassBorder scale(double t) => GlassBorder(radius: radius * t, dark: dark, strength: strength, bottom: bottom, side: side.scale(t));
+
+  @override
+  ShapeBorder? lerpFrom(ShapeBorder? a, double t) => a is GlassBorder
+      ? GlassBorder(
+          radius: lerpDouble(a.radius, radius, t)!,
+          dark: dark,
+          strength: lerpDouble(a.strength, strength, t)!,
+          bottom: bottom,
+          side: BorderSide.lerp(a.side, side, t))
+      : super.lerpFrom(a, t);
+
+  @override
+  ShapeBorder? lerpTo(ShapeBorder? b, double t) => b is GlassBorder ? b.lerpFrom(this, t) : super.lerpTo(b, t);
+
+  @override
+  Path getInnerPath(Rect rect, {TextDirection? textDirection}) => Path()..addRRect(_r(rect));
+
+  @override
+  Path getOuterPath(Rect rect, {TextDirection? textDirection}) => Path()..addRRect(_r(rect));
+
+  @override
+  void paintInterior(Canvas canvas, Rect rect, Paint paint, {TextDirection? textDirection}) => canvas.drawRRect(_r(rect), paint);
+
+  @override
+  bool get preferPaintInterior => true;
+
+  @override
+  void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) {
+    if (rect.isEmpty) return;
+    if (side.style != BorderStyle.none && side.width > 0) {
+      canvas.drawRRect(_r(rect, side.width / 2), side.toPaint());
+      return;
+    }
+    // From the middle: far coordinates break gradients on some chips.
+    canvas
+      ..save()
+      ..translate(rect.center.dx, rect.center.dy);
+    final here = rect.shift(-rect.center);
+    final a = (dark ? 0.30 : 0.95) * strength;
+    canvas
+      ..drawRRect(
+        _r(here, 0.55),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.1
+          ..shader = LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Colors.white.withValues(alpha: a),
+              Colors.white.withValues(alpha: a * 0.22),
+              Colors.white.withValues(alpha: a * 0.18),
+              Colors.white.withValues(alpha: a * 0.6),
+            ],
+            stops: const [0, 0.35, 0.7, 1],
+          ).createShader(here),
+      )
+      ..restore();
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is GlassBorder &&
+      other.radius == radius &&
+      other.dark == dark &&
+      other.strength == strength &&
+      other.bottom == bottom &&
+      other.side == side;
+
+  @override
+  int get hashCode => Object.hash(radius, dark, strength, bottom, side);
 }
 
 /// Built once per brightness (not on every rebuild).
@@ -128,13 +237,20 @@ ThemeData _build({required bool dark}) {
   final ink = dark ? AppColors.darkInk : AppColors.ink;
   final muted = dark ? AppColors.darkMuted : AppColors.muted;
   final faint = dark ? AppColors.darkFaint : AppColors.faint;
-  final accentSoft = dark ? const Color(0xFF1E2A66) : const Color(0xFFE1E7FF);
+  final accentSoft = dark ? const Color(0x4D6C86FF) : const Color(0x294C6BFF);
+  final glass = dark ? const Color(0x14C9D4FF) : const Color(0x8FFFFFFF);
+  // Panes that stand over text (menus, dialogs) let less through.
+  final thick = dark ? const Color(0xEB141B38) : const Color(0xEBF9FAFF);
+  GlassBorder rim(double radius, {double strength = 1, bool bottom = true}) =>
+      GlassBorder(radius: radius, dark: dark, strength: strength, bottom: bottom);
+  const pill = 99.0;
+  final field = BorderRadius.circular(22);
 
   final scheme = ColorScheme(
     brightness: dark ? Brightness.dark : Brightness.light,
     primary: accent,
     onPrimary: dark ? const Color(0xFF0A1140) : Colors.white,
-    primaryContainer: accentSoft,
+    primaryContainer: dark ? const Color(0xFF1E2A66) : const Color(0xFFE1E7FF),
     onPrimaryContainer: dark ? const Color(0xFFDCE3FF) : const Color(0xFF14257F),
     secondary: accent,
     onSecondary: Colors.white,
@@ -162,7 +278,6 @@ ThemeData _build({required bool dark}) {
   TextStyle t(double size, FontWeight w, Color c, {double height = 1.45}) =>
       TextStyle(fontSize: size, fontWeight: w, color: c, fontFamily: 'Vazirmatn', height: height);
 
-  final radius = BorderRadius.circular(16);
   return ThemeData(
     useMaterial3: true,
     brightness: scheme.brightness,
@@ -177,7 +292,7 @@ ThemeData _build({required bool dark}) {
     hoverColor: ink.withValues(alpha: 0.04),
     focusColor: accent.withValues(alpha: 0.12),
     highlightColor: Colors.transparent,
-    extensions: [Palette(sunken: sunken, border: border, faint: faint, accentSoft: accentSoft, dark: dark)],
+    extensions: [Palette(sunken: sunken, border: border, faint: faint, accentSoft: accentSoft, dark: dark, glass: glass)],
     pageTransitionsTheme: const PageTransitionsTheme(builders: {
       TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
       TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(),
@@ -186,7 +301,7 @@ ThemeData _build({required bool dark}) {
       TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
     }),
     appBarTheme: AppBarTheme(
-      backgroundColor: bg,
+      backgroundColor: Colors.transparent,
       foregroundColor: ink,
       elevation: 0,
       scrolledUnderElevation: 0,
@@ -194,42 +309,34 @@ ThemeData _build({required bool dark}) {
       titleTextStyle: t(18, FontWeight.w800, ink),
     ),
     cardTheme: CardThemeData(
-      color: card,
+      color: glass,
       elevation: 0,
       surfaceTintColor: Colors.transparent,
       margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide.none),
+      shape: rim(26),
     ),
     chipTheme: ChipThemeData(
-      backgroundColor: card,
+      backgroundColor: glass,
       selectedColor: accentSoft,
-      side: BorderSide(color: border),
-      shape: const StadiumBorder(),
-      labelStyle: t(13, FontWeight.w600, ink),
+      side: BorderSide.none,
+      shape: rim(pill),
+      labelStyle: t(13, FontWeight.w700, WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? accent : ink)),
       showCheckmark: false,
       padding: const EdgeInsets.symmetric(horizontal: 6),
     ),
-    segmentedButtonTheme: SegmentedButtonThemeData(
-      style: ButtonStyle(
-        visualDensity: VisualDensity.compact,
-        side: WidgetStatePropertyAll(BorderSide(color: border)),
-        backgroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? accentSoft : card),
-        foregroundColor: WidgetStateProperty.resolveWith(
-            (s) => s.contains(WidgetState.selected) ? scheme.onPrimaryContainer : ink),
-        textStyle: WidgetStatePropertyAll(t(13, FontWeight.w600, ink)),
-      ),
-    ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        shape: RoundedRectangleBorder(borderRadius: radius),
+        shape: rim(pill, strength: dark ? 1.4 : 0.6),
+        elevation: 0,
         textStyle: t(14, FontWeight.w700, Colors.white),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        shape: RoundedRectangleBorder(borderRadius: radius),
-        side: BorderSide(color: border),
+        shape: rim(pill),
+        side: BorderSide.none,
+        backgroundColor: glass,
         foregroundColor: ink,
         textStyle: t(14, FontWeight.w600, ink),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -237,38 +344,52 @@ ThemeData _build({required bool dark}) {
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        shape: RoundedRectangleBorder(borderRadius: radius),
-        textStyle: t(14, FontWeight.w600, ink),
+        shape: const StadiumBorder(),
+        textStyle: t(14, FontWeight.w700, ink),
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+      style: IconButton.styleFrom(shape: const CircleBorder()),
+    ),
+    floatingActionButtonTheme: FloatingActionButtonThemeData(
+      backgroundColor: accent,
+      foregroundColor: scheme.onPrimary,
+      elevation: 0,
+      highlightElevation: 0,
+      hoverElevation: 0,
+      shape: rim(pill, strength: dark ? 1.4 : 0.6),
+      extendedTextStyle: t(14, FontWeight.w800, scheme.onPrimary),
     ),
     listTileTheme: ListTileThemeData(
       iconColor: muted,
-      shape: RoundedRectangleBorder(borderRadius: radius),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(20))),
       titleTextStyle: t(15, FontWeight.w700, ink),
       subtitleTextStyle: t(12.5, FontWeight.w400, muted),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: sunken,
+      fillColor: dark ? const Color(0x1AC9D4FF) : const Color(0x99FFFFFF),
       hintStyle: t(14, FontWeight.w400, faint),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-      border: OutlineInputBorder(borderRadius: radius, borderSide: BorderSide.none),
-      enabledBorder: OutlineInputBorder(borderRadius: radius, borderSide: BorderSide(color: Colors.transparent)),
-      focusedBorder: OutlineInputBorder(borderRadius: radius, borderSide: BorderSide(color: accent, width: 1.4)),
+      border: OutlineInputBorder(borderRadius: field, borderSide: BorderSide.none),
+      enabledBorder: OutlineInputBorder(
+          borderRadius: field, borderSide: BorderSide(color: dark ? const Color(0x2EFFFFFF) : const Color(0xE6FFFFFF))),
+      focusedBorder: OutlineInputBorder(borderRadius: field, borderSide: BorderSide(color: accent, width: 1.4)),
     ),
     switchTheme: SwitchThemeData(
-      trackOutlineColor: WidgetStateProperty.resolveWith(
-          (st) => st.contains(WidgetState.selected) ? Colors.transparent : faint),
-      thumbColor: WidgetStateProperty.resolveWith((st) => st.contains(WidgetState.selected) ? Colors.white : faint),
-      trackColor: WidgetStateProperty.resolveWith((st) => st.contains(WidgetState.selected) ? accent : sunken),
+      trackOutlineColor: WidgetStatePropertyAll(dark ? const Color(0x40FFFFFF) : const Color(0xF2FFFFFF)),
+      trackOutlineWidth: const WidgetStatePropertyAll(1.2),
+      // The same size on and off, like a bead in a glass tube.
+      thumbIcon: const WidgetStatePropertyAll(Icon(Icons.circle, color: Colors.transparent)),
+      thumbColor: const WidgetStatePropertyAll(Colors.white),
+      trackColor: WidgetStateProperty.resolveWith((st) => st.contains(WidgetState.selected)
+          ? (dark ? AppColors.lapis : accent)
+          : (dark ? const Color(0x33C9D4FF) : const Color(0x33596BA8))),
     ),
     sliderTheme: SliderThemeData(
       activeTrackColor: accent,
       thumbColor: accent,
-      inactiveTrackColor: border,
+      inactiveTrackColor: dark ? const Color(0x33C9D4FF) : const Color(0x33596BA8),
       trackHeight: 4,
       overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
     ),
@@ -281,24 +402,26 @@ ThemeData _build({required bool dark}) {
       behavior: SnackBarBehavior.floating,
       backgroundColor: dark ? const Color(0xFF26305A) : AppColors.ink,
       contentTextStyle: t(14, FontWeight.w500, Colors.white),
-      shape: RoundedRectangleBorder(borderRadius: radius),
+      shape: const GlassBorder(radius: pill, dark: true),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: card,
+      color: thick,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: radius, side: BorderSide(color: border)),
+      shape: rim(24),
       textStyle: t(14, FontWeight.w500, ink),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: card,
+      backgroundColor: dark ? const Color(0xC4141B38) : const Color(0xC7F6F8FF),
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      elevation: 0,
+      shape: rim(32),
     ),
     bottomSheetTheme: BottomSheetThemeData(
-      backgroundColor: card,
+      backgroundColor: dark ? const Color(0xC4141B38) : const Color(0xC7F6F8FF),
       surfaceTintColor: Colors.transparent,
+      elevation: 0,
       showDragHandle: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      shape: rim(34, bottom: false),
     ),
     scrollbarTheme: ScrollbarThemeData(
       thickness: const WidgetStatePropertyAll(6),

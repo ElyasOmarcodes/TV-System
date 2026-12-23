@@ -23,7 +23,7 @@ const transcriberRules =
     'Arabic script; English in Latin letters. Never use Urdu letters (ہ ے ھ ڈ ٹ ڑ) or the Arabic letter ك in Pashto or Dari.\n'
     '- Write numbers as digits.\n'
     '- If a word is unclear, write the most likely word; do not leave words out and do not add notes.\n'
-    '- If there is no speech (music, singing, noise, silence), write nothing.\n'
+    '- If there are only instruments, noise or silence, write nothing. Sung or chanted words are written only when they are clear.\n'
     'Reply with the transcript only: no quotes, labels, timestamps or explanations.';
 
 /// Added to [transcriberRules] when each clip comes with the streaming
@@ -78,6 +78,15 @@ class TranscribeHints {
   static String _tail(String s) => s.length <= 160 ? s : '…${s.substring(s.length - 160)}';
 }
 
+/// Gemini 3 and later think before they answer unless told how little.
+bool thinksByDefault(String name) =>
+    !name.contains('transcribe') &&
+    (name.startsWith('gemini-3') ||
+        name.startsWith('gemini-4') ||
+        name.contains('latest') ||
+        name.contains('helium') ||
+        name.contains('omni'));
+
 /// A `generateContent` body for one clip, or for several consecutive
 /// clips answered as a JSON array (one request instead of several: the
 /// free tier counts requests). With [drafts] (one per clip), the model
@@ -106,8 +115,6 @@ Map<String, Object?> transcribeRequest(ModelInfo model, List<Int16List> clips, T
             : 'Transcribe this audio. ${hints.text}',
   });
   final name = model.name;
-  final thinks = name.startsWith('gemini-3') || name.startsWith('gemini-4') || name.contains('latest') ||
-      name.contains('helium') || name.contains('omni');
   return {
     if (model.systemPrompt)
       'systemInstruction': {
@@ -122,7 +129,7 @@ Map<String, Object?> transcribeRequest(ModelInfo model, List<Int16List> clips, T
       'temperature': 0,
       'maxOutputTokens': 768 * clips.length,
       // Gemini 3 thinks for ~6 s by default; minimal takes 0.4 s.
-      if (thinks && !name.contains('transcribe')) 'thinkingConfig': {'thinkingLevel': 'minimal'},
+      if (thinksByDefault(name)) 'thinkingConfig': {'thinkingLevel': 'minimal'},
       if (many) ...{
         'responseMimeType': 'application/json',
         'responseSchema': {

@@ -4,6 +4,7 @@ import 'engines/engine.dart';
 import 'engines/gemini_chunk.dart';
 import 'engines/gemini_live.dart';
 import 'engines/model_router.dart';
+import 'engines/passage.dart';
 import 'engines/refiner.dart';
 
 /// How a channel is captioned.
@@ -124,6 +125,20 @@ Refiner? buildRefiner(CaptionTarget t, EngineSettings s, RefineResult onResult, 
     afghan: t.afghan,
     latinOk: t.latinOk,
     watched: heard,
+  );
+}
+
+/// The check of whole passages for [t], or null when lines are not checked.
+PassageChecker? buildPassage(CaptionTarget t, EngineSettings s, PassageAudio audio, PassageResult onResult) {
+  if (s.mode != EngineMode.auto || s.apiKey.isEmpty) return null;
+  return PassageChecker(
+    router: routerFor(s),
+    audio: audio,
+    onResult: onResult,
+    channel: t.name,
+    languages: t.langs.map(languageName).toList(),
+    afghan: t.afghan,
+    latinOk: t.latinOk,
   );
 }
 

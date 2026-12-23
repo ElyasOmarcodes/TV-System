@@ -60,7 +60,7 @@ class _AlertsPageState extends State<AlertsPage> {
         await Clipboard.setData(ClipboardData(text: text));
         if (mounted) toast(context, 'لېست کاپي شو');
       case 'clear':
-        final ok = await showDialog<bool>(
+        final ok = await showGlassDialog<bool>(
           context: context,
           builder: (d) => AlertDialog(
             title: const Text('ټول خبرداري پاک شي؟'),
@@ -441,7 +441,7 @@ class _Evidence extends StatelessWidget {
         Expanded(
           child: Container(
             height: 46,
-            decoration: BoxDecoration(color: Palette.of(context).sunken, borderRadius: BorderRadius.circular(23)),
+            decoration: ShapeDecoration(color: Palette.of(context).glass, shape: GlassBorder(radius: 23, dark: Palette.of(context).dark)),
             child: ValueListenableBuilder<String?>(
               valueListenable: _Recording.now,
               builder: (context, now, _) {
@@ -494,7 +494,7 @@ Future<void> _showVideo(BuildContext context, Alert a) async {
   final video = VideoController(player);
   unawaited(player.open(Media(path)));
   if (context.mounted) {
-    await showDialog<void>(
+    await showGlassDialog<void>(
       context: context,
       builder: (d) => Dialog(
         clipBehavior: Clip.antiAlias,
@@ -601,7 +601,7 @@ class _AlertBannerState extends State<AlertBanner> {
                   }),
                   child: Glass(
                     radius: 24,
-                    tint: Theme.of(context).colorScheme.surface.withValues(alpha: 0.9),
+                    tint: Theme.of(context).colorScheme.surface.withValues(alpha: Palette.of(context).dark ? 0.62 : 0.68),
                     child: InkWell(
                       onTap: () {
                         _hide();

@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'channel.dart';
+import 'station_search.dart';
 
 /// The channel directory.
 ///
@@ -97,6 +98,22 @@ class Catalog extends ChangeNotifier {
 
   /// Channels matching [query] by name, Latin name or FM frequency, and
   /// the FM entries for a typed frequency ("105.2", "۱۰۵٫۲").
+  /// Stations known by their wave only, by name or province in either
+  /// writing: «زینت» finds "Radio Zinat".
+  Iterable<FmEntry> fmNamed(String query) {
+    final words = [for (final w in foldForSearch(query).split(' ')) if (w.length > 1 && w != 'راډیو' && w != 'radio') w];
+    if (words.isEmpty) return const [];
+    return fm.where((f) {
+      if (f.channelId != null) return false;
+      final name = foldForSearch('${f.name} ${f.latin}'), place = foldForSearch(provinces[f.place] ?? f.place);
+      return words.every((w) {
+        if (name.contains(w) || place.contains(w) || f.place.contains(w)) return true;
+        final k = StationSearch.skeleton(w);
+        return k.length >= 2 && name.split(' ').any((n) => StationSearch.skeleton(n) == k);
+      });
+    });
+  }
+
   SearchResult search(String query, {ChannelKind? kind, Set<String> favourites = const {}}) {
     final q = foldForSearch(query);
     final mhz = double.tryParse(q.replaceAll('fm', '').replaceAll('mhz', '').trim());
@@ -112,6 +129,7 @@ class Catalog extends ChangeNotifier {
         }
       }
     }
+    if (mhz == null && q.length >= 2) fmHits.addAll(fmNamed(q));
     final list = channels.where((c) {
       if (kind != null && c.kind != kind) return false;
       if (q.isEmpty) return true;

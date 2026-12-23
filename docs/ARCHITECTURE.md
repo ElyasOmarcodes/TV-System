@@ -298,8 +298,40 @@
 **سپکوالی.** یوازې ښکاره پاڼه نوې کېږي، او ټول چینلونه پر یوه ټک رسمېږي
 (`lib/ui/listenable.dart`). ۸ چینلونه، پټ مخ: مخکې ۲۸۶٪، اوس ۲۰–۲۸٪ د یوې هستې.
 
+## ۱۵. نهم پړاو: v0.9
+
+**قرآن** (`lib/captions/quran.dart`, `assets/quran.txt`). د تلاوت هره کرښه د قرآن له
+ټول متن سره پر وسیله پرتله کېږي (شاوخوا ۲ ملي ثانیې). یوازې ډاډمن مطابقت لیکل کېږي: د
+FLEURS په ۲۳۲ عادي جملو کې هېڅ ناسم مطابقت نه و. وروسته آیت مخکې له مخکې پېژندل کېږي.
+متن د Tanzil دی، بې بدلونه.
+
+**د اوږدې ټوټې کتنه** (`lib/captions/engines/passage.dart`). پخوا هره کرښه جلا غوښتنه وه
+او یوازې خپل لنډ غږ یې درلود. اوس ۲۸ ثانیې (د نه اورېدل کېدونکو چینلونو لپاره ۴۵) له
+مخکیني متن، موضوع، نومونو او د پېژندل شویو ویاندونو له غږ سره یو ځای ځي. ځواب هره کرښه
+د خبرو، نشید یا تلاوت په توګه نښه کوي او د ویاند شمېره ورکوي. ناسم ځوابونه (ډېر لنډ،
+ډېر اوږد، بې‌ربطه) نه منل کېږي. د ورځې د غوښتنو شمېر هم راټیټېږي.
+
+**نشید.** د سندرې پر مهال نامعلومې یوه تر درې کلمو ټوټې نه لیکل کېږي؛ پاتې یې د «نشید»
+په بېله بڼه ښکاري.
+
+**Markdown** (`lib/captions/transcript_md.dart`): ویاند، نشید او تلاوت بېل سرلیکونه لري.
+
+**د FM څپه** (`lib/media/fm_dsp.dart`, `fm_receiver.dart`). FM په انټرنېټ کې نشته؛ یا آنلاین
+جریان پکار دی، یا د خپرونې په سیمه کې رسیور. اپ د `rtl_tcp` له لارې RTL-SDR اوري، خپله یې
+غږ ته اړوي او `fm://105.7` د بل هر جریان په شان چلوي، لیکي او ثبتوي. د ټول بانډ لټون هره
+څپه دوه ځله ګوري. تر اوسه یوازې له ازمایښتي رسیور (`tool/fake_rtl_tcp.dart`) سره ازمویل شوی.
+
+**د سټېشن لټون** (`lib/app/station_search.dart`): نوم په څو لاتیني املاوو په radio-browser کې،
+یا جریان د راډیو په وېبپاڼه کې.
+
+**بڼه** (`lib/ui/glass.dart`, `theme.dart`). شالید یو ځل رسمېږي؛ کارتونه روڼه ښیښه ده بې له
+تتولو؛ تتول یوازې د لاندې بار، سرلیک، پاڼو او خبرتیا لپاره دي.
+
 ## سرچینې
 
+- Quran text: https://tanzil.net (licence: https://tanzil.net/docs/text_license)
+- rtl_tcp: https://cgit.osmocom.org/rtl-sdr/tree/src/rtl_tcp.c
+- Station directory: https://www.radio-browser.info
 - Gemini Live transcription: https://ai.google.dev/gemini-api/docs/live-api/live-transcribe
 - Gemini Transcribe Live 1: https://aistudio.google.com/docs/models/gemini-transcribe-live-1
 - Launch post: https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-transcribe-1/
@@ -558,3 +590,39 @@ MP4 (`lib/media/mp4.dart`).
 **Lightness** (`lib/ui/listenable.dart`). Only the visible page redraws, and
 all channels share one beat. Eight channels with their page hidden: 286 % of
 one core before, 20–28 % now.
+
+## v0.9
+
+**Quran** (`lib/captions/quran.dart`, `assets/quran.txt`). Recited lines are
+aligned on the device with the whole text (about 2 ms a line) and written from
+it, with the reference. A refrain (a verse that comes back with new sound) is
+kept; only echoes of the engine are dropped. One recorded recitation (Ar-Rahman
+35–46, 64 words, letters without vowel marks): 14 % word errors before the
+matcher, none after. No false match in 232 ordinary FLEURS sentences. The
+text is Tanzil's, unchanged.
+
+**Passage check** (`lib/captions/engines/passage.dart`). Before, each line was
+one request with only its own short sound. Now 28 s (45 s for channels nobody
+hears) go together, with the text before, the subject, names, and a sample of
+each known voice. The answer marks every line as speech, nasheed or recitation
+and numbers the speakers. Implausible answers are refused. It also needs far
+fewer requests a day.
+
+**Nasheeds.** Unchecked scraps of one to three words during a song are not
+written; the rest has its own style.
+
+**Markdown** (`lib/captions/transcript_md.dart`): own headings for speakers,
+nasheeds and recitation.
+
+**FM waves** (`lib/media/fm_dsp.dart`, `fm_receiver.dart`). An FM wave is not on
+the internet: a station needs an online stream, or a receiver where it can be
+heard. The app reads an RTL-SDR stick through `rtl_tcp`, demodulates it, and
+plays, captions and records `fm://105.7` like any stream. Tested only with a
+pretend stick so far (`tool/fake_rtl_tcp.dart`).
+
+**Station search** (`lib/app/station_search.dart`): several Latin spellings of a
+name in radio-browser, or the streams named in a station's web page.
+
+**Look** (`lib/ui/glass.dart`, `theme.dart`). The lights behind are painted
+once; cards are clear glass without blur; only what floats (bar, header,
+sheets, banner) blurs.

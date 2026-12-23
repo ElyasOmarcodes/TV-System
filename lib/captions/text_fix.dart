@@ -34,9 +34,16 @@ String fixAfghanScript(String text) {
   var changed = false;
   final words = text.split(' ');
   final out = <String>[];
+  var verse = false;
   for (final w in words) {
     if (w.runes.any(_foreign)) {
       changed = true;
+      continue;
+    }
+    if (verse || w.startsWith('﴿') || isArabicWord(w)) {
+      // Arabic keeps its own letters.
+      verse = (verse || w.contains('﴿')) && !w.contains('﴾');
+      out.add(w);
       continue;
     }
     final b = StringBuffer();
@@ -54,6 +61,19 @@ String fixAfghanScript(String text) {
   if (!changed) return text;
   return out.where((w) => w.isNotEmpty).join(' ').trim();
 }
+
+/// A word written as Arabic, with its vowel signs (two and more: «مثلاً»
+/// is ordinary Pashto and Dari).
+bool isArabicWord(String w) {
+  var signs = 0;
+  for (final r in w.runes) {
+    if ((r >= 0x064B && r <= 0x0652) || r == 0x0670) signs++;
+    if (_notArabic.contains(r)) return false;
+  }
+  return signs >= 2;
+}
+
+final _notArabic = 'پټچځڅډړږژښګڼېۍئگہھے'.runes.where((r) => r != 0x0626).toSet();
 
 /// True when [text] has letters of a script no Afghan channel uses, or
 /// Urdu-only letters (a sign the model guessed the wrong language).

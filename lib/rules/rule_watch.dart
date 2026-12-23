@@ -79,24 +79,32 @@ class RuleWatch {
 
   void _lines(_Channel c, List<Rule> mine, DateTime now) {
     for (final l in c.session.captions.lines) {
-      if (l.id <= c.last || l.kind != LineKind.speech) continue;
+      if (l.kind != LineKind.speech || l.id <= c.last) continue;
+      // Again when the check found other words.
+      final again = c.seen.containsKey(l.id);
+      if (again && c.seen[l.id] == l.text) continue;
       // The checked text comes a moment after the live text: it decides.
       final first = c.waiting.putIfAbsent(l.id, () => now);
-      if (l.state == TextState.checking && now.difference(first) < const Duration(seconds: 12)) return;
-      c.waiting.removeWhere((id, _) => id <= l.id);
-      c.last = l.id;
+      if (!again && l.state == TextState.checking && now.difference(first) < const Duration(seconds: 12)) return;
+      c.waiting.remove(l.id);
+      c.seen[l.id] = l.text;
+      while (c.seen.length > 400) {
+        c.seen.remove(c.seen.keys.first);
+      }
       final line = _Line(l, _heardIn(c.session, l));
       final text = c.tail.isEmpty ? l.text : '${c.tail} ${l.text}';
       for (final r in mine) {
-        if (r.words.isEmpty) continue;
+        if (r.words.isEmpty || c.hit.contains((l.id, r.id))) continue;
         final hits = [for (final h in findWords(text, r.words)) if (h.end > text.length - l.text.length) h];
         if (hits.isEmpty) continue;
         line.words.add(r.id);
         if (r.join == JoinMode.all && (r.judged || (r.sounds.isNotEmpty && r.sounds.intersection(line.sounds).isEmpty))) continue;
         if (r.exclude.isNotEmpty && findWords(text, r.exclude).isNotEmpty) continue;
+        c.hit.add((l.id, r.id));
         _fire(c, r, now,
             text: l.text, from: l.from, to: l.to, found: {for (final h in hits) text.substring(h.start, h.end)}.toList());
       }
+      if (again) continue;
       c.tail = l.text.split(' ').reversed.take(3).toList().reversed.join(' ');
       c.lines.add(line);
       c.oldest ??= now;
@@ -322,6 +330,10 @@ class _Channel {
 
   /// The last words of the line before, for phrases cut in two.
   String tail = '';
+
+  /// The text each line had when it was looked at, and what it set off.
+  final seen = <int, String>{};
+  final hit = <(int, String)>{};
 
   /// Lines not yet judged.
   final lines = <_Line>[];

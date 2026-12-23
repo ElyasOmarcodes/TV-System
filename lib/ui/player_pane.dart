@@ -6,6 +6,7 @@ import '../app/player.dart';
 import '../app/scope.dart';
 import '../app/settings.dart';
 import '../captions/hub.dart';
+import 'add_station.dart';
 import 'channel_info.dart';
 import 'glass.dart';
 import 'listenable.dart';
@@ -135,7 +136,7 @@ class _VideoBox extends StatelessWidget {
             width: w,
             height: w * 9 / 16,
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(compact ? 0 : 24),
+              borderRadius: BorderRadius.circular(compact ? 0 : 28),
               child: Stack(fit: StackFit.expand, children: [
                 RepaintBoundary(
                   child: app.player.enabled
@@ -209,11 +210,21 @@ class _Failed extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 10),
-      FilledButton.icon(
-        onPressed: app.player.retry,
-        icon: const Icon(Icons.refresh_rounded),
-        label: const Text('بیا هڅه'),
-      ),
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        FilledButton.icon(
+          onPressed: app.player.retry,
+          icon: const Icon(Icons.refresh_rounded),
+          label: const Text('بیا هڅه'),
+        ),
+        if (app.player.current.value case final c? when c.waveOnly) ...[
+          const SizedBox(width: 8),
+          FilledButton.icon(
+            onPressed: () => showAddStation(context, station: c),
+            icon: const Icon(Icons.travel_explore_rounded),
+            label: const Text('جریان ولټوئ'),
+          ),
+        ],
+      ]),
     ]);
   }
 }
@@ -265,7 +276,8 @@ class _RadioStage extends StatelessWidget {
     final app = AppScope.of(context);
     return Container(
       width: double.infinity,
-      decoration: const ColorField([Color(0xFF2F4FDD), AppColors.lapisDeep, AppColors.stage], stops: [0, 0.55, 1], radius: 24),
+      decoration: const ColorField([Color(0xFF2F4FDD), AppColors.lapisDeep, AppColors.stage], stops: [0, 0.55, 1], radius: 28),
+      foregroundDecoration: const ShapeDecoration(shape: GlassBorder(radius: 28, dark: true, strength: 1.6)),
       child: LayoutBuilder(builder: (context, box) {
         final small = box.maxHeight < 260;
         return Stack(alignment: Alignment.center, children: [
@@ -757,7 +769,7 @@ class PlayerPage extends StatelessWidget {
     final app = AppScope.of(context);
     return ValueListenableBuilder<Channel?>(
       valueListenable: app.player.current,
-      builder: (context, c, _) => Scaffold(
+      builder: (context, c, _) => GlassScaffold(
         appBar: AppBar(
           leading: IconButton(
             tooltip: 'ښکته یې کړئ (غږ روان پاتې کېږي)',

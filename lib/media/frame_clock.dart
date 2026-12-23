@@ -1,5 +1,26 @@
 import 'dart:typed_data';
 
+/// The same for plain 16-bit mono sound, 48000 samples a second (an FM
+/// receiver in this device).
+class PcmClock extends FrameClock {
+  static const _perSecond = 96000;
+
+  @override
+  bool get locked => bytes >= _perSecond ~/ 5;
+
+  @override
+  void add(List<int> data) {
+    bytes += data.length;
+    seconds = bytes / _perSecond;
+  }
+
+  @override
+  (int, double)? before(int byte) => (byte & ~1, (byte & ~1) / _perSecond);
+
+  @override
+  (int, double)? at(double time) => time < 0 ? (0, 0) : before((time * _perSecond).round());
+}
+
 /// Counts the playing time of an MP3 or AAC (ADTS) stream from its frame
 /// headers, so that a byte position can be turned into a time and back.
 ///

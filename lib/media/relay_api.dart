@@ -25,6 +25,17 @@ class RelayRefused implements Exception {
   String toString() => 'HTTP $status';
 }
 
+/// `fm://…` without a receiver to hear it.
+class NoReceiver implements Exception {
+  const NoReceiver(this.mhz);
+  final double mhz;
+  @override
+  String toString() => 'no FM receiver for $mhz MHz';
+}
+
+/// The wave of an `fm://105.7` address.
+double? fmWave(String url) => url.startsWith('fm://') ? double.tryParse(url.substring(5)) : null;
+
 /// One download of a broadcast, shared by everybody who wants it.
 abstract interface class RelaySource {
   /// The original address.
@@ -65,6 +76,13 @@ abstract interface class RelayLink {
 /// * what was broadcast in the last minute or two can be kept as evidence.
 abstract interface class StreamRelay {
   bool get supported;
+
+  /// Where an FM receiver is: `fm://105.7` is heard through it.
+  String get receiver;
+  set receiver(String where);
+
+  /// How clean the FM station is that is heard, 0–1.
+  Stream<double>? signalOf(String url);
 
   /// Returns null when this stream cannot be relayed (play it directly).
   /// Throws [RelayRefused] when the server says no.

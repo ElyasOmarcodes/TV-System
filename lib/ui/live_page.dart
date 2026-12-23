@@ -144,7 +144,7 @@ Future<void> addChannels(BuildContext context) async {
         ),
       ]);
   if (MediaQuery.sizeOf(context).width >= 760) {
-    await showDialog<void>(
+    await showGlassDialog<void>(
       context: context,
       builder: (d) => Dialog(
         clipBehavior: Clip.antiAlias,
@@ -152,10 +152,9 @@ Future<void> addChannels(BuildContext context) async {
       ),
     );
   } else {
-    await showModalBottomSheet<void>(
+    await showGlassSheet<void>(
       context: context,
       isScrollControlled: true,
-      useSafeArea: true,
       builder: (sheet) => SizedBox(height: MediaQuery.sizeOf(sheet).height * 0.86, child: list(sheet)),
     );
   }

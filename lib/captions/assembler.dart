@@ -16,10 +16,15 @@ import 'types.dart';
 ///   says there is none); lines are made of whole engine finals so each
 ///   line's audio is known.
 class CaptionAssembler {
-  CaptionAssembler({this.maxLines = 300, this.onLine, this.onClosed, this.refine = false, DateTime Function()? clock})
+  CaptionAssembler({this.maxLines = 300, this.onLine, this.onClosed, this.refine = false, this.shape, DateTime Function()? clock})
       : _now = clock ?? DateTime.now;
 
   final int maxLines;
+
+  /// Gives a line's text its last form (verses of the Quran written right,
+  /// songs told from talk); null: the line is not worth keeping. [last]:
+  /// no better text will come.
+  final LineShape? Function(CaptionLine line, List<CaptionLine> before, {required bool last})? shape;
 
   /// Called with every finished line (for the transcript file): at once,
   /// or once its text is checked.
@@ -47,7 +52,7 @@ class CaptionAssembler {
   Duration? _openLatency;
   AudioScene _scene = AudioScene.unknown;
   int _id = 0;
-  final List<String> _recent = [];
+  final List<(String, int?)> _recent = [];
   final List<int> _latenciesMs = [];
   final List<int> _openSegments = [];
   bool _openNoAudio = false;
@@ -109,10 +114,18 @@ class CaptionAssembler {
     } else {
       if (t.isEmpty || _isJunk(t)) return false;
       final norm = normalizeForCompare(t);
-      if (norm.isEmpty || _recent.contains(norm)) return false;
+      if (norm.isEmpty) return false;
+      // Said again right away, or with no sound of its own: an echo of the
+      // engine. The refrain of a sura or a song comes back after other
+      // words, with new sound, and stays.
+      final again = _recent.lastIndexWhere((r) => r.$1 == norm);
+      if (again >= 0) {
+        final heard = _recent[again].$2;
+        if (again == _recent.length - 1 || heard == null || from == null || from < heard) return false;
+      }
       t = _stripOverlap(open.isNotEmpty ? open : (lines.isEmpty ? '' : lines.last.text), t);
       if (t.isEmpty) return false;
-      _recent.add(norm);
+      _recent.add((norm, to));
       if (_recent.length > 4) _recent.removeAt(0);
     }
     if (latency != null && latency.inMilliseconds >= 0 && latency.inSeconds < 60) {
@@ -125,6 +138,21 @@ class CaptionAssembler {
     // A cut between turns can fall inside a joined word (a zero-width
     // non-joiner starts the piece: «بنیادی» + «‌ترین») or before a comma.
     final joined = t.startsWith('\u200c');
+    final ends = _firstEnd.firstMatch(t);
+    if (ends != null) {
+      // A full stop at the start belongs to the words before it.
+      final mark = ends[1]!;
+      if (open.isNotEmpty) {
+        if (!_endsSentence(open)) open = '$open$mark';
+        if (open.length >= 24) _close();
+      } else if (lines.isNotEmpty) {
+        final l = lines.last;
+        if (l.kind == LineKind.speech && l.state == TextState.live && !_endsSentence(l.text)) {
+          lines[lines.length - 1] = l.copyWith(text: '${l.text}$mark');
+        }
+      }
+      t = t.substring(ends.end);
+    }
     t = t.replaceFirst(_leadingMarks, '');
     if (t.isEmpty) return false;
     // A line holds whole pieces: one that would make it too long starts a
@@ -169,6 +197,87 @@ class CaptionAssembler {
     return true;
   }
 
+  /// A better text for line [id], which is still being checked.
+  void improve(int id, String text, {String? model}) {
+    final line = _checking[id];
+    final i = _indexOf(id);
+    final t = _collapseLoops(text.trim());
+    if (line == null || i < 0 || t.isEmpty || _isJunk(t) || t == line.text) return;
+    final now = _shaped(line.copyWith(text: t, model: model, liveText: line.liveText ?? line.text), i, last: false);
+    if (now == null) return;
+    lines[i] = now;
+    _checking[id] = now;
+    final w = _toWrite.indexWhere((l) => l.id == id);
+    if (w >= 0) _toWrite[w] = now;
+    revision++;
+  }
+
+  /// The checked form of line [id]: nothing (it was a repeat or only
+  /// instruments), one line, or several when the speaker changed in it.
+  void settle(int id, List<({String text, Manner manner, int? speaker, String? who})> parts, {String? model}) {
+    final line = _checking.remove(id);
+    if (line == null) return;
+    var i = _indexOf(id);
+    final done = <CaptionLine>[];
+    final total = parts.fold<int>(0, (n, p) => n + p.text.length);
+    var before = 0;
+    for (final p in parts) {
+      final t = _collapseLoops(p.text.trim());
+      final from = line.from, to = line.to;
+      int? place(int chars) =>
+          from == null || to == null || total == 0 ? null : from + (to - from) * chars ~/ total;
+      final a = place(before), b = place(before + p.text.length);
+      before += p.text.length;
+      if (t.isEmpty || _isJunk(t)) continue;
+      final first = done.isEmpty;
+      final at = first || a == null || from == null ? line.at : line.at.add(Duration(milliseconds: (a - from) * 1000 ~/ kSampleRate));
+      final live = line.liveText ?? line.text;
+      final made = CaptionLine(
+        id: first ? id : _id++,
+        text: t,
+        at: at,
+        kind: line.kind,
+        lang: line.lang,
+        latency: line.latency,
+        phone: line.phone,
+        segments: line.segments,
+        state: TextState.verified,
+        model: model,
+        liveText: !first || t == live ? null : live,
+        from: parts.length == 1 ? from : a,
+        to: parts.length == 1 ? to : b,
+        manner: p.manner,
+        speaker: p.speaker,
+        who: p.who,
+      );
+      final s = _shaped(made, i >= 0 ? i : lines.length, last: true, extra: done);
+      if (s != null) done.add(s);
+    }
+    if (i >= 0) {
+      lines.replaceRange(i, i + 1, done);
+      // «♪» between two verses or two lines of a song says nothing.
+      if (done.isNotEmpty && done.first.manner != Manner.talk) i = _dropMark(i);
+    }
+    revision++;
+    _finishAs(line, done);
+  }
+
+  /// Removes a music mark before the sung or recited line at [i].
+  int _dropMark(int i) {
+    if (i < 1 || lines[i - 1].kind != LineKind.music) return i;
+    final mark = lines.removeAt(i - 1);
+    _toWrite.removeWhere((l) => l.id == mark.id);
+    return i - 1;
+  }
+
+  CaptionLine? _shaped(CaptionLine line, int i, {required bool last, List<CaptionLine> extra = const []}) {
+    final f = shape;
+    if (f == null) return line;
+    final from = i > 20 ? i - 20 : 0;
+    final s = f(line, [...lines.sublist(from, i.clamp(0, lines.length)), ...extra], last: last);
+    return s == null ? null : line.shaped(s);
+  }
+
   /// The checked text of line [id]. An empty text removes the line (the
   /// check heard no speech in it). Returns false if the line is not
   /// waiting for a check.
@@ -181,19 +290,19 @@ class CaptionAssembler {
       if (wordsOf(line.text).length <= 2 && i >= 0) {
         lines.removeAt(i);
         revision++;
-        _toWrite.removeWhere((l) => l.id == id);
-        _finish(line);
+        _finishAs(line, const []);
         return true;
       }
       _keepLine(line, i);
       return true;
     }
-    final done = line.copyWith(
+    final next = line.copyWith(
       text: t,
       state: TextState.verified,
       model: model,
       liveText: t == line.text ? null : line.text,
     );
+    final done = _shaped(next, i < 0 ? lines.length : i, last: true) ?? next;
     if (i >= 0) lines[i] = done;
     revision++;
     _finish(done);
@@ -210,23 +319,29 @@ class CaptionAssembler {
   void _keepLine(CaptionLine line, int i) {
     // A mark nobody filled in goes away (with its line if nothing is left).
     final text = withoutUnheard(line.text);
-    if (text == null) {
+    final done = text == null
+        ? null
+        : _shaped(line.copyWith(state: TextState.kept, text: text), i < 0 ? lines.length : i, last: true);
+    if (done == null) {
       if (i >= 0) lines.removeAt(i);
       revision++;
-      _toWrite.removeWhere((l) => l.id == line.id);
-      _finish(line);
+      _finishAs(line, const []);
       return;
     }
-    final done = line.copyWith(state: TextState.kept, text: text);
-    if (i >= 0) lines[i] = done;
+    if (i >= 0) {
+      lines[i] = done;
+      if (done.manner != Manner.talk) _dropMark(i);
+    }
     revision++;
     _finish(done);
   }
 
-  /// Writes [line] once the lines before it are written.
-  void _finish(CaptionLine line) {
+  void _finish(CaptionLine line) => _finishAs(line, [line]);
+
+  /// Writes what became of [line] once the lines before it are written.
+  void _finishAs(CaptionLine line, List<CaptionLine> done) {
     final at = _toWrite.indexWhere((l) => l.id == line.id);
-    if (at >= 0) _toWrite[at] = line;
+    if (at >= 0) _toWrite.replaceRange(at, at + 1, done);
     while (_toWrite.isNotEmpty && !_checking.containsKey(_toWrite.first.id)) {
       onLine?.call(_toWrite.removeAt(0));
     }
@@ -242,7 +357,6 @@ class CaptionAssembler {
   int _indexOf(int id) {
     for (var i = lines.length - 1; i >= 0; i--) {
       if (lines[i].id == id) return i;
-      if (lines[i].id < id - 4) break; // (a marker can stand after its line)
     }
     return -1;
   }
@@ -322,7 +436,7 @@ class CaptionAssembler {
       revision++;
       return;
     }
-    final line = CaptionLine(
+    var line = CaptionLine(
       id: _id++,
       text: text,
       at: _openStarted ?? _now(),
@@ -342,6 +456,13 @@ class CaptionAssembler {
     _openLatency = null;
     _openSegments.clear();
     _openNoAudio = false;
+    final s = _shaped(line, lines.length, last: !check);
+    if (s == null) {
+      revision++;
+      return;
+    }
+    line = s;
+    if (line.manner != Manner.talk) _dropMark(lines.length);
     if (check) {
       _checking[line.id] = line;
       _push(line, finished: false);
@@ -359,6 +480,11 @@ class CaptionAssembler {
       while (i > 0 && lines[i - 1].kind != LineKind.speech && (lines[i - 1].from ?? 0) > from) {
         i--;
       }
+    }
+    // The clock never runs backwards on the page.
+    if (i > 0 && lines[i - 1].at.isAfter(line.at)) line = line.copyWith(at: lines[i - 1].at);
+    for (var k = i; k < lines.length && lines[k].at.isBefore(line.at); k++) {
+      lines[k] = lines[k].copyWith(at: line.at);
     }
     lines.insert(i, line);
     if (lines.length > maxLines) lines.removeRange(0, lines.length - maxLines);
@@ -401,6 +527,7 @@ class CaptionAssembler {
     'زیرنویس', 'سبسکرایب', 'سابسکرایب', 'مشترک شوید', 'ترجمه از', 'لایک کنید',
   ].map(normalizeForCompare).toList();
 
+  static final RegExp _firstEnd = RegExp(r'^[\s\u200c]*([.!?؟۔])(?![.\d])[\s.!?؟۔،,]*');
   static final RegExp _leadingMarks = RegExp('^[\\s\u200c،,;؛]+');
 
   static final RegExp _twoLetters = RegExp(r'\p{L}{2,}', unicode: true);
@@ -467,8 +594,33 @@ class CaptionAssembler {
       }
       if (same) return b.sublist(k).join(' ');
     }
+    // The same words heard a little differently: five and more, one in five
+    // may differ.
+    for (var k = (a.length < b.length ? a.length : b.length).clamp(0, 24); k >= 5; k--) {
+      var same = 0, other = false;
+      for (var i = 0; i < k && !other; i++) {
+        final x = _fold(na[a.length - k + i]), y = _fold(nb[i]);
+        if (x == y) {
+          same++;
+        } else {
+          other = !_near(x, y);
+        }
+      }
+      if (!other && same * 5 >= k * 4) return b.sublist(k).join(' ');
+    }
     return next;
   }
+
+  /// Two hearings of one word: most letters are the same.
+  static bool _near(String a, String b) {
+    final n = a.length > b.length ? a.length : b.length;
+    if (n < 3 || (a.length - b.length).abs() > 2) return false;
+    final rest = [...b.split('')];
+    final common = a.split('').where(rest.remove).length;
+    return common * 3 >= n * 2;
+  }
+
+  static String _fold(String w) => w.replaceAll(RegExp('[ېۍئي]'), 'ی');
 }
 
 /// Lower-case, without punctuation, diacritics or zero-width joiners, and

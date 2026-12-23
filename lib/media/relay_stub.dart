@@ -8,6 +8,12 @@ class _NoRelay implements StreamRelay {
   bool get supported => false;
 
   @override
+  String receiver = '';
+
+  @override
+  Stream<double>? signalOf(String url) => null;
+
+  @override
   Future<RelayLink?> open(String url,
           {required RelayRole role, int maxBitrate = 0, bool soundOnly = false, double? Function()? from}) async =>
       null;

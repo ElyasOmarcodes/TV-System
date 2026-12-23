@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../app/channel.dart';
@@ -5,6 +7,7 @@ import '../app/player.dart';
 import '../app/scope.dart';
 import '../captions/session.dart';
 import 'brand.dart';
+import 'add_station.dart';
 import 'channel_info.dart';
 import 'glass.dart';
 import 'listenable.dart';
@@ -136,7 +139,8 @@ class _ChannelBrowserState extends State<ChannelBrowser> {
         SliverPersistentHeader(
           pinned: true,
           delegate: _SearchBar(
-            child: _SearchField(_query, onChanged: _update, filter: _filter, count: _channels.length, onFilter: (f) {
+            child: _SearchField(_query, onChanged: _update, filter: _filter, count: _channels.length,
+                onAdd: widget.picking ? null : () => showAddStation(context, query: _query.text.trim()), onFilter: (f) {
               buzz(context);
               _filter = f;
               _update();
@@ -153,7 +157,15 @@ class _ChannelBrowserState extends State<ChannelBrowser> {
                 title: _filter == _Filter.favourites ? 'تر اوسه خوښ چینل نشته' : 'هېڅ ونه موندل شو',
                 text: _filter == _Filter.favourites
                     ? 'یو چینل ونیسئ او د ستوري ☆ تڼۍ کېکاږئ؛ بیا به تل دلته وي.'
-                    : 'بل نوم یا د FM څپه، لکه 105.2، ولیکئ.',
+                    : 'بل نوم یا د FM څپه، لکه 105.2، ولیکئ؛ یا یې پخپله زیات کړئ.',
+                actions: [
+                  if (_filter != _Filter.favourites && !widget.picking)
+                    FilledButton.icon(
+                      onPressed: () => showAddStation(context, query: _query.text.trim()),
+                      icon: const Icon(Icons.add_rounded),
+                      label: const Text('سټېشن زیات کړئ'),
+                    ),
+                ],
               ),
             ),
           )
@@ -197,14 +209,45 @@ class _SearchBar extends SliverPersistentHeaderDelegate {
 
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) =>
-      ColoredBox(color: Theme.of(context).scaffoldBackgroundColor, child: child);
+      _Head(over: overlapsContent || shrinkOffset > 0, child: child);
 
   @override
   bool shouldRebuild(_SearchBar old) => true;
 }
 
+/// Clear while the list rests; a pane of glass once channels pass under it.
+class _Head extends StatelessWidget {
+  const _Head({required this.over, required this.child});
+  final bool over;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final bg = Theme.of(context).scaffoldBackgroundColor;
+    return ValueListenableBuilder<bool>(
+      valueListenable: AppScope.of(context).settings.effects,
+      builder: (context, on, child) {
+        final pane = DecoratedBox(
+          decoration: BoxDecoration(
+            color: !over ? null : bg.withValues(alpha: on ? (p.dark ? 0.45 : 0.4) : 1),
+            border: !over ? null : Border(bottom: BorderSide(color: Colors.white.withValues(alpha: p.dark ? 0.1 : 0.7))),
+          ),
+          child: child,
+        );
+        return ClipRect(
+          child: BackdropFilter(enabled: on && over, filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16), child: pane),
+        );
+      },
+      child: child,
+    );
+  }
+}
+
 class _SearchField extends StatelessWidget {
-  const _SearchField(this.query, {required this.onChanged, required this.filter, required this.onFilter, required this.count});
+  const _SearchField(this.query, {required this.onChanged, required this.filter, required this.onFilter, required this.count, this.onAdd});
+
+  final VoidCallback? onAdd;
 
   final TextEditingController query;
   final VoidCallback onChanged;
@@ -219,7 +262,8 @@ class _SearchField extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
         child: SizedBox(
           height: 48,
-          child: TextField(
+          child: Row(children: [
+            Expanded(child: TextField(
             controller: query,
             onChanged: (_) => onChanged(),
             textInputAction: TextInputAction.search,
@@ -238,7 +282,23 @@ class _SearchField extends StatelessWidget {
                       },
                     ),
             ),
-          ),
+          )),
+            if (onAdd != null) ...[
+              const SizedBox(width: 8),
+              Pressable(
+                label: 'سټېشن زیات کړئ',
+                onTap: onAdd,
+                child: Container(
+                  key: const Key('add-station'),
+                  width: 48,
+                  height: 48,
+                  decoration: ShapeDecoration(
+                      color: Palette.of(context).glass, shape: GlassBorder(radius: 24, dark: Palette.of(context).dark)),
+                  child: Icon(Icons.add_rounded, color: Theme.of(context).colorScheme.primary),
+                ),
+              ),
+            ],
+          ]),
         ),
       ),
       SizedBox(
@@ -276,7 +336,8 @@ class _Chip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final ink = on ? scheme.onPrimary : scheme.onSurface;
+    final p = Palette.of(context);
+    final ink = on ? scheme.primary : scheme.onSurface;
     return Pressable(
       scale: 0.94,
       selected: on,
@@ -285,10 +346,7 @@ class _Chip extends StatelessWidget {
         duration: Motion.fast,
         alignment: Alignment.center,
         padding: const EdgeInsets.symmetric(horizontal: 13),
-        decoration: BoxDecoration(
-          color: on ? scheme.primary : scheme.surface,
-          borderRadius: BorderRadius.circular(99),
-        ),
+        decoration: ShapeDecoration(color: on ? p.accentSoft : p.glass, shape: GlassBorder(radius: 99, dark: p.dark)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(icon, size: 16, color: on ? ink : scheme.onSurfaceVariant),
           const SizedBox(width: 6),
@@ -356,7 +414,8 @@ class _NowCard extends StatelessWidget {
             onTap: () => _openOnPhone(context, c),
             child: Container(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-              decoration: const ColorField([Color(0xFF3B5BEF), AppColors.lapis, AppColors.lapisDeep], radius: 26),
+              decoration: const ColorField([Color(0xE63B5BEF), Color(0xD92340C9), Color(0xE6131F6B)], radius: 30),
+              foregroundDecoration: const ShapeDecoration(shape: GlassBorder(radius: 30, dark: true, strength: 1.7)),
               child: Row(children: [
                 ChannelAvatar(c, size: 64),
                 const SizedBox(width: 14),
@@ -485,10 +544,13 @@ class _Tile extends StatelessWidget {
       child: ValueListenableBuilder<Channel?>(
         valueListenable: app.player.current,
         builder: (context, now, child) => DecoratedBox(
-          decoration: BoxDecoration(
-            color: scheme.surface,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: now?.id == c.id ? scheme.primary : Colors.transparent, width: 2),
+          decoration: ShapeDecoration(
+            color: now?.id == c.id ? Palette.of(context).accentSoft : Palette.of(context).glass,
+            shape: GlassBorder(
+              radius: 24,
+              dark: Palette.of(context).dark,
+              side: now?.id == c.id ? BorderSide(color: scheme.primary, width: 1.8) : BorderSide.none,
+            ),
           ),
           child: child,
         ),
@@ -510,7 +572,6 @@ class ChannelRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
     final sub = [
       channel.isRadio ? 'راډیو' : 'تلویزیون',
       if (channel.fm != null) channel.fm!,
@@ -542,13 +603,14 @@ class ChannelRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Material(
           color: !picking && playing?.id == channel.id ? Palette.of(context).accentSoft : Colors.transparent,
-          borderRadius: BorderRadius.circular(18),
+          shape: GlassBorder(
+              radius: 22, dark: Palette.of(context).dark, strength: !picking && playing?.id == channel.id ? 1 : 0),
           child: InkWell(
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(22),
             onHover: picking ? null : (v) => v ? app.player.warm(channel) : null,
             onTapDown: picking ? null : (_) => app.player.warm(channel),
             onTap: () => onOpen(channel),
-            hoverColor: scheme.surface,
+            hoverColor: Palette.of(context).glass,
             child: Padding(padding: const EdgeInsetsDirectional.fromSTEB(8, 6, 2, 6), child: child),
           ),
         ),
@@ -594,10 +656,10 @@ class _FmHits extends StatelessWidget {
     final app = AppScope.of(context);
     final t = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+      child: Panel(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-      decoration: BoxDecoration(color: Palette.of(context).sunken, borderRadius: BorderRadius.circular(18)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Icon(Icons.sensors_rounded, size: 16, color: scheme.primary),
@@ -609,7 +671,7 @@ class _FmHits extends StatelessWidget {
           InkWell(
             borderRadius: BorderRadius.circular(10),
             onTap: f.channelId == null || app.catalog.byId(f.channelId!)?.playable != true
-                ? null
+                ? () => showAddStation(context, entry: f)
                 : () => onOpen(app.catalog.byId(f.channelId!)!),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
@@ -627,14 +689,15 @@ class _FmHits extends StatelessWidget {
                   ),
                 ),
                 Icon(
-                  f.channelId != null ? Icons.play_circle_rounded : Icons.cloud_off_rounded,
+                  f.channelId != null ? Icons.play_circle_rounded : Icons.add_circle_outline_rounded,
                   size: 20,
-                  color: f.channelId != null ? scheme.primary : scheme.onSurfaceVariant,
+                  color: scheme.primary,
                 ),
               ]),
             ),
           ),
       ]),
+      ),
     );
   }
 }

@@ -319,11 +319,23 @@ class ModelRouter with Observable {
     return null;
   }
 
+  /// Requests sent today to all models for [use].
+  int usedToday(ModelUse use) {
+    final day = quotaDay(_now());
+    var n = 0;
+    for (final m in models(use)) {
+      final s = _state[m.name];
+      if (s != null && s.day == day) n += s.today;
+    }
+    return n;
+  }
+
   /// How long until some model for [use] may take a request.
-  Duration untilReady(ModelUse use) {
+  Duration untilReady(ModelUse use, {bool Function(ModelInfo)? where}) {
     final now = _now();
     Duration? best;
     for (final m in models(use)) {
+      if (where != null && !where(m)) continue;
       final s = _of(m.name);
       Duration wait;
       if (!_isReady(s, now)) {

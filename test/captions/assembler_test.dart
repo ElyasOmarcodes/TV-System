@@ -57,6 +57,16 @@ void main() {
     expect(a.addFinal('ولسمشر نَن وويل'), isFalse);
   });
 
+  test('a refrain with new sound stays; an echo of it does not', () {
+    const s = kSampleRate;
+    expect(a.addFinal('فبای الاء ربکما تکذبان', from: 0, to: 5 * s), isTrue);
+    expect(a.addFinal('فاذا انشقت السماء', from: 5 * s, to: 10 * s), isTrue);
+    expect(a.addFinal('فبای الاء ربکما تکذبان', from: 10 * s, to: 15 * s), isTrue);
+    expect(a.addFinal('فبای الاء ربکما تکذبان', from: 15 * s, to: 16 * s), isFalse);
+    expect(a.addFinal('فاذا انشقت السماء', from: 8 * s, to: 9 * s), isFalse);
+    expect('فبای'.allMatches([for (final l in a.lines) l.text, a.open].join(' ')).length, 2);
+  });
+
   test('a clip that repeats the end of the previous one is trimmed', () {
     a.addFinal('نن په کابل کې د سولې غونډه جوړه شوه');
     a.addFinal('غونډه جوړه شوه او ګډونوالو وویل');

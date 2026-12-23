@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/channel.dart';
 import '../captions/session.dart';
 import '../captions/types.dart';
+import 'glass.dart';
 import 'listenable.dart';
 import 'theme.dart';
 
@@ -55,9 +56,10 @@ class ChannelAvatar extends StatelessWidget {
   }
 }
 
-/// A rounded panel with a hairline border (no shadow: cheap to paint).
+/// A clear pane lying on the lights of the page: the same glass as the bar
+/// below, without a blur (nothing sharp is behind it), so it costs nothing.
 class Panel extends StatelessWidget {
-  const Panel({super.key, required this.child, this.padding, this.color, this.radius = 24, this.clip = false});
+  const Panel({super.key, required this.child, this.padding, this.color, this.radius = 26, this.clip = false});
 
   final Widget child;
   final EdgeInsetsGeometry? padding;
@@ -69,14 +71,25 @@ class Panel extends StatelessWidget {
   Widget build(BuildContext context) {
     // A Material (not a decorated box), so list tiles and ink splashes
     // inside paint on it.
-    return Material(
-      color: color ?? Theme.of(context).colorScheme.surface,
-      clipBehavior: clip ? Clip.antiAlias : Clip.none,
-      shape: RoundedRectangleBorder(
+    final p = Palette.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
-        side: BorderSide(color: Palette.of(context).border, width: Palette.of(context).dark ? 1 : 0.6),
+        boxShadow: [
+          // Around it only: under clear glass a shadow would show.
+          BoxShadow(
+              color: const Color(0xFF1A2A7A).withValues(alpha: p.dark ? 0.0 : 0.09),
+              blurRadius: 18,
+              offset: const Offset(0, 6),
+              blurStyle: BlurStyle.outer),
+        ],
       ),
-      child: padding == null ? child : Padding(padding: padding!, child: child),
+      child: Material(
+        color: color ?? p.glass,
+        clipBehavior: clip ? Clip.antiAlias : Clip.none,
+        shape: GlassBorder(radius: radius, dark: p.dark),
+        child: padding == null ? child : Padding(padding: padding!, child: child),
+      ),
     );
   }
 }
@@ -126,7 +139,7 @@ class Tag extends StatelessWidget {
     final c = color ?? Theme.of(context).colorScheme.onSurfaceVariant;
     final tag = Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(color: Palette.of(context).sunken, borderRadius: BorderRadius.circular(7)),
+      decoration: BoxDecoration(color: Palette.of(context).glass, borderRadius: BorderRadius.circular(99)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         if (icon != null) ...[Icon(icon, size: 13, color: c), const SizedBox(width: 4)],
         Text(
@@ -331,9 +344,9 @@ class EmptyState extends StatelessWidget {
           child: FadeSlideIn(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Container(
-                width: 72,
-                height: 72,
-                decoration: BoxDecoration(color: Palette.of(context).accentSoft, borderRadius: BorderRadius.circular(24)),
+                width: 76,
+                height: 76,
+                decoration: DropDecoration(scheme.primary, dark: Palette.of(context).dark, radius: 28),
                 child: Icon(icon, size: 34, color: scheme.primary),
               ),
               const SizedBox(height: 16),

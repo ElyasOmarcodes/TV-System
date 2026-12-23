@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'fm_receiver.dart';
 import 'frame_clock.dart';
 import 'hls.dart';
 import 'mp4.dart';
@@ -20,6 +21,12 @@ class IoRelay implements StreamRelay {
 
   @override
   bool get supported => true;
+
+  @override
+  String receiver = '127.0.0.1:1234';
+
+  @override
+  Stream<double>? signalOf(String url) => _sources[url]?._fm?.quality;
 
   /// How much of each stream stays in memory.
   static const keepSeconds = 150.0;
@@ -60,6 +67,12 @@ class IoRelay implements StreamRelay {
       await known.ready;
       return known;
     }
+    // One receiver hears one wave.
+    if (url.startsWith('fm://')) {
+      for (final s in [..._sources.values.where((s) => s._fm != null)]) {
+        s.dispose();
+      }
+    }
     final s = _Source(this, url);
     _sources[url] = s;
     try {
@@ -80,7 +93,7 @@ class IoRelay implements StreamRelay {
     bool soundOnly = false,
     double? Function()? from,
   }) async {
-    if (_closed || !url.startsWith('http')) return null;
+    if (_closed || !(url.startsWith('http') || url.startsWith('fm://'))) return null;
     await _serve();
     final s = await _source(url);
     if (s.kind == _Kind.other) return null;
@@ -187,6 +200,32 @@ class IoRelay implements StreamRelay {
     await _server?.close(force: true);
     http.close(force: true);
   }
+}
+
+/// The head of a WAV file: 48 kHz, mono, 16 bit.
+Uint8List wavHead(int bytes) {
+  final b = ByteData(44);
+  void tag(int at, String s) {
+    for (var i = 0; i < 4; i++) {
+      b.setUint8(at + i, s.codeUnitAt(i));
+    }
+  }
+
+  tag(0, 'RIFF');
+  b.setUint32(4, bytes + 36, Endian.little);
+  tag(8, 'WAVE');
+  tag(12, 'fmt ');
+  b
+    ..setUint32(16, 16, Endian.little)
+    ..setUint16(20, 1, Endian.little)
+    ..setUint16(22, 1, Endian.little)
+    ..setUint32(24, 48000, Endian.little)
+    ..setUint32(28, 96000, Endian.little)
+    ..setUint16(32, 2, Endian.little)
+    ..setUint16(34, 16, Endian.little);
+  tag(36, 'data');
+  b.setUint32(40, bytes, Endian.little);
+  return b.buffer.asUint8List();
 }
 
 enum _Kind { hls, radio, other }
@@ -382,7 +421,51 @@ class _Source implements RelaySource {
         return p;
       });
 
+  FmReceiver? _fm;
+
+  Future<void> _tune(double mhz) async {
+    try {
+      final fm = await FmReceiver.open(mhz, relay.receiver);
+      if (dead) return fm.close();
+      _fm = fm;
+      _fmSub = fm.pcm.listen((d) {
+        bytesIn += d.length;
+        _append(d);
+      }, onDone: () => _fmLost(mhz));
+    } on NoFmReceiver {
+      throw NoReceiver(mhz);
+    }
+  }
+
+  StreamSubscription<Uint8List>? _fmSub;
+
+  /// The stick was taken out: look for it for a while.
+  void _fmLost(double mhz) {
+    if (dead) return;
+    if (_tries++ > 6) {
+      dead = true;
+      _wake();
+      return;
+    }
+    Timer(Duration(seconds: 1 + _tries), () async {
+      if (dead) return;
+      try {
+        await _tune(mhz);
+        _tries = 0;
+      } catch (_) {
+        _fmLost(mhz);
+      }
+    });
+  }
+
   Future<void> _probe() async {
+    if (fmWave(url) case final mhz?) {
+      clock = PcmClock();
+      extension = '.wav';
+      kind = _Kind.radio;
+      _contentType = ContentType('audio', 'wav');
+      return _tune(mhz);
+    }
     final (res, to) = await relay.get(Uri.parse(url));
     at = to;
     final type = (res.headers.contentType?.mimeType ?? '').toLowerCase();
@@ -411,7 +494,8 @@ class _Source implements RelaySource {
 
   // ---- one endless file (Icecast, Shoutcast)
 
-  final clock = FrameClock();
+  FrameClock clock = FrameClock();
+  bool get _pcm => clock is PcmClock;
   ContentType? _contentType;
   final _chunks = <(int, Uint8List)>[]; // (position, bytes)
   int _end = 0;
@@ -468,7 +552,7 @@ class _Source implements RelaySource {
     clock.add(d);
     _chunks.add((_end, d));
     _end += d.length;
-    while (_chunks.length > 2 && _end - _chunks.first.$1 > 4 * 1024 * 1024) {
+    while (_chunks.length > 2 && _end - _chunks.first.$1 > (_pcm ? 12 : 4) * 1024 * 1024) {
       _chunks.removeAt(0);
     }
     _wake();
@@ -527,7 +611,7 @@ class _Source implements RelaySource {
         link.origin = m.$2;
       } else {
         // The first whole frame still in memory.
-        final f = clock.marks.where((e) => e.$1 >= pos).firstOrNull;
+        final f = _pcm ? clock.before(pos) : clock.marks.where((e) => e.$1 >= pos).firstOrNull;
         if (f != null) {
           pos = f.$1;
           link.origin = f.$2;
@@ -536,6 +620,7 @@ class _Source implements RelaySource {
     }
     res.headers.contentType = _contentType;
     res.bufferOutput = false;
+    if (_pcm) res.add(wavHead(0x7FFFFF00));
     var gone = false;
     unawaited(res.done.then((_) => gone = true, onError: (_) => gone = true));
     while (!gone && !dead && !link.closed) {
@@ -565,6 +650,12 @@ class _Source implements RelaySource {
         final end = c.$1 + c.$2.length;
         if (end <= a.$1 || c.$1 >= b.$1) continue;
         out.add(Uint8List.sublistView(c.$2, max(0, a.$1 - c.$1), min(c.$2.length, b.$1 - c.$1)));
+      }
+      if (_pcm && out.isNotEmpty) {
+        final sound = out.takeBytes();
+        out
+          ..add(wavHead(sound.length))
+          ..add(sound);
       }
       return out.isEmpty ? null : MediaClip(out.takeBytes(), extension.substring(1), a.$2, b.$2);
     }
@@ -623,6 +714,8 @@ class _Source implements RelaySource {
     _idle.cancel();
     _silent?.cancel();
     _sub?.cancel();
+    _fmSub?.cancel();
+    _fm?.close();
     _wake();
     if (relay._sources[url] == this) relay._sources.remove(url);
     for (final p in playlists.values) {

@@ -10,10 +10,12 @@ import '../captions/hub.dart';
 import '../captions/policy.dart';
 import 'brand.dart';
 import 'listenable.dart';
+import 'add_station.dart';
+import 'glass.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-const appVersion = '0.8';
+const appVersion = '0.9';
 
 class _Topic {
   const _Topic(this.title, this.text, this.icon, this.cards);
@@ -29,7 +31,7 @@ final _topics = <_Topic>[
   _Topic('غږ او ویډیو', 'کیفیت او د انټرنېټ کارول', Icons.high_quality_rounded, (s) => [_VideoCard(s)]),
   _Topic('خبرداري', 'غږ، د ثبت ځای', Icons.notifications_rounded, (s) => [_AlertsCard(s)]),
   _Topic('بڼه او حس', 'رنګ، ښیښه، لړزه', Icons.palette_rounded, (s) => [_LookCard(s)]),
-  _Topic('خپل چینلونه', 'د هر جریان پته اضافه کړئ', Icons.add_link_rounded, (_) => const [_CustomChannels()]),
+  _Topic('خپل سټېشنونه', 'نوم، FM څپه، پته، رسیور', Icons.add_link_rounded, (_) => const [_CustomChannels()]),
   _Topic('ظرفیت', 'په یو وخت کې څو چینلونه؟', Icons.speed_rounded, (_) => const [_CapacityCard()]),
   _Topic('د اپ په اړه', 'نسخه، لېست، معرفي', Icons.info_rounded, (_) => const [_About()]),
 ];
@@ -58,10 +60,12 @@ class _SettingsPageState extends State<SettingsPage> {
         final x = _topics[i];
         final on = two && i == _open;
         return Material(
-          color: on ? Palette.of(context).accentSoft : (two ? Colors.transparent : scheme.surface),
-          borderRadius: BorderRadius.circular(20),
+          color: two ? Colors.transparent : Palette.of(context).glass,
+          shape: GlassBorder(radius: 26, dark: Palette.of(context).dark, strength: two ? 0 : 1),
           child: ListTile(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            shape: const RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(26))),
+            selected: on,
+            selectedColor: scheme.primary,
             contentPadding: const EdgeInsetsDirectional.fromSTEB(12, 3, 12, 3),
             leading: Container(
               width: 42,
@@ -69,7 +73,7 @@ class _SettingsPageState extends State<SettingsPage> {
               decoration: BoxDecoration(color: pastelFor(x.title, Palette.of(context).dark), borderRadius: BorderRadius.circular(14)),
               child: Icon(x.icon, size: 22, color: pastelInkFor(x.title, Palette.of(context).dark)),
             ),
-            title: Text(x.title, style: t.titleSmall),
+            title: Text(x.title, style: on ? t.titleSmall?.copyWith(color: scheme.primary, fontWeight: FontWeight.w800) : t.titleSmall),
             subtitle: Text(x.text, style: t.bodySmall),
             trailing: two ? null : const Icon(Icons.chevron_right_rounded),
             onTap: () => two
@@ -82,7 +86,16 @@ class _SettingsPageState extends State<SettingsPage> {
       final list = ListView(padding: EdgeInsets.fromLTRB(14, 14, 14, 14 + bottom), children: [
         const PageTitle('تنظیمات'),
         const SizedBox(height: 12),
-        for (var i = 0; i < _topics.length; i++) Padding(padding: const EdgeInsets.only(bottom: 8), child: row(i)),
+        if (two)
+          Panel(
+            radius: 34,
+            padding: const EdgeInsets.all(8),
+            child: DropColumn(selected: _open, children: [
+              for (var i = 0; i < _topics.length; i++) SizedBox(height: 72, child: Center(child: row(i))),
+            ]),
+          )
+        else
+          for (var i = 0; i < _topics.length; i++) Padding(padding: const EdgeInsets.only(bottom: 8), child: row(i)),
       ]);
       if (!two) return list;
       return Row(children: [
@@ -100,7 +113,7 @@ class _TopicPage extends StatelessWidget {
   final _Topic topic;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => GlassScaffold(
         appBar: AppBar(title: Text(topic.title)),
         body: SafeArea(top: false, child: _Cards(topic.cards(AppScope.of(context).settings))),
       );
@@ -285,7 +298,7 @@ class _Section extends StatelessWidget {
             Container(
               width: 34,
               height: 34,
-              decoration: BoxDecoration(color: Palette.of(context).accentSoft, borderRadius: BorderRadius.circular(11)),
+              decoration: DropDecoration(scheme.primary, dark: Palette.of(context).dark, radius: 12),
               child: Icon(icon, size: 19, color: scheme.primary),
             ),
             const SizedBox(width: 10),
@@ -453,8 +466,7 @@ class _AccuracyCard extends StatelessWidget {
         ValueListenableBuilder<EngineMode>(
           valueListenable: s.engineMode,
           builder: (context, mode, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            SegmentedButton<EngineMode>(
-              showSelectedIcon: false,
+            GlassSegments<EngineMode>(
               segments: const [
                 ButtonSegment(value: EngineMode.auto, label: Text('دقیق'), icon: Icon(Icons.verified_rounded)),
                 ButtonSegment(value: EngineMode.live, label: Text('یوازې ژوندی'), icon: Icon(Icons.bolt_rounded)),
@@ -589,7 +601,7 @@ class _ModelGroup extends StatelessWidget {
       Text(title, style: t.labelLarge),
       const SizedBox(height: 6),
       Container(
-        decoration: BoxDecoration(color: Palette.of(context).sunken, borderRadius: BorderRadius.circular(14)),
+        decoration: ShapeDecoration(color: Palette.of(context).glass, shape: GlassBorder(radius: 18, dark: Palette.of(context).dark)),
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Column(children: [
           for (var i = 0; i < models.length; i++)
@@ -686,8 +698,7 @@ class _VideoCard extends StatelessWidget {
         ValueListenableBuilder<StreamQuality>(
           valueListenable: s.quality,
           builder: (context, q, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            SegmentedButton<StreamQuality>(
-              showSelectedIcon: false,
+            GlassSegments<StreamQuality>(
               segments: const [
                 ButtonSegment(value: StreamQuality.auto, label: Text('اتومات')),
                 ButtonSegment(value: StreamQuality.low, label: Text('ټیټ')),
@@ -735,8 +746,7 @@ class _LookCard extends StatelessWidget {
       children: [
         ValueListenableBuilder<ThemeMode>(
           valueListenable: s.themeMode,
-          builder: (context, m, _) => SegmentedButton<ThemeMode>(
-            showSelectedIcon: false,
+          builder: (context, m, _) => GlassSegments<ThemeMode>(
             segments: const [
               ButtonSegment(value: ThemeMode.system, label: Text('سیستم'), icon: Icon(Icons.brightness_auto_rounded)),
               ButtonSegment(value: ThemeMode.light, label: Text('روښانه'), icon: Icon(Icons.light_mode_rounded)),
@@ -754,105 +764,30 @@ class _LookCard extends StatelessWidget {
   }
 }
 
-class _CustomChannels extends StatefulWidget {
+/// What the user added, by stream or by wave.
+class _CustomChannels extends StatelessWidget {
   const _CustomChannels();
-
-  @override
-  State<_CustomChannels> createState() => _CustomChannelsState();
-}
-
-class _CustomChannelsState extends State<_CustomChannels> {
-  final _name = TextEditingController();
-  final _url = TextEditingController();
-  final _fm = TextEditingController();
-  bool _radio = true;
-  final Set<String> _langs = {'ps'};
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _url.dispose();
-    _fm.dispose();
-    super.dispose();
-  }
-
-  void _add() {
-    final s = AppScope.of(context).settings;
-    final url = _url.text.trim();
-    final name = _name.text.trim();
-    final uri = Uri.tryParse(url);
-    if (name.isEmpty || uri == null || !uri.hasScheme || uri.host.isEmpty) {
-      toast(context, 'نوم او سمه پته (https://…) ولیکئ');
-      return;
-    }
-    final f = double.tryParse(foldForSearch(_fm.text).replaceAll('fm', '').trim());
-    final c = Channel(
-      id: 'custom-${DateTime.now().millisecondsSinceEpoch}',
-      kind: _radio ? ChannelKind.radio : ChannelKind.tv,
-      name: name,
-      langs: _langs.toList(),
-      sources: [url],
-      fm: f == null ? null : '${f.toStringAsFixed(1)} FM',
-      custom: true,
-    );
-    s.customChannels.value = [...s.customChannels.value, c];
-    _name.clear();
-    _url.clear();
-    _fm.clear();
-    toast(context, '«$name» د چینلونو په سر کې اضافه شو');
-  }
 
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context).settings;
     return _Section(
-      title: 'خپل چینل',
+      title: 'خپل سټېشنونه',
       icon: Icons.add_link_rounded,
       children: [
-        Text('د هر راډیو یا تلویزیون مستقیم جریان (m3u8، mp3، aac) دلته اضافه کېدای شي.',
+        Text('یو راډیو یا تلویزیون د نوم، د FM څپې (لکه 105.7)، د جریان د پتې یا د خپلې وېبپاڼې له لارې زیات کړئ.',
             style: Theme.of(context).textTheme.bodySmall),
-        const SizedBox(height: 12),
-        TextField(controller: _name, decoration: const InputDecoration(labelText: 'نوم')),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _url,
-          textDirection: TextDirection.ltr,
-          keyboardType: TextInputType.url,
-          decoration: const InputDecoration(labelText: 'د جریان پته', hintText: 'https://…/stream.m3u8'),
-        ),
-        const SizedBox(height: 8),
-        Row(children: [
-          Expanded(
-            child: TextField(
-              controller: _fm,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'FM څپه (اختیاري)', hintText: '105.2'),
-            ),
-          ),
-          const SizedBox(width: 8),
-          SegmentedButton<bool>(
-            showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(value: true, label: Text('راډیو')),
-              ButtonSegment(value: false, label: Text('TV')),
-            ],
-            selected: {_radio},
-            onSelectionChanged: (v) => setState(() => _radio = v.first),
-          ),
-        ]),
-        const SizedBox(height: 8),
-        Wrap(spacing: 6, runSpacing: 6, children: [
-          for (final l in ['ps', 'fa', 'en', 'ar', 'ur'])
-            FilterChip(
-              label: Text(langName(l)),
-              selected: _langs.contains(l),
-              onSelected: (v) => setState(() => v ? _langs.add(l) : _langs.remove(l)),
-            ),
-        ]),
         const SizedBox(height: 12),
         Align(
           alignment: AlignmentDirectional.centerStart,
-          child: FilledButton.icon(onPressed: _add, icon: const Icon(Icons.add_rounded), label: const Text('اضافه')),
+          child: Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton.icon(
+                onPressed: () => showAddStation(context), icon: const Icon(Icons.add_rounded), label: const Text('سټېشن زیات کړئ')),
+            OutlinedButton.icon(
+                onPressed: () => showAddStation(context, receiver: true),
+                icon: const Icon(Icons.sensors_rounded),
+                label: const Text('د FM رسیور')),
+          ]),
         ),
         ValueListenableBuilder<List<Channel>>(
           valueListenable: s.customChannels,
@@ -862,13 +797,21 @@ class _CustomChannelsState extends State<_CustomChannels> {
                 contentPadding: EdgeInsets.zero,
                 leading: ChannelAvatar(c, size: 36),
                 title: Text(c.name),
-                subtitle: Text(c.sources.first,
-                    maxLines: 1, overflow: TextOverflow.ellipsis, textDirection: TextDirection.ltr),
-                trailing: IconButton(
-                  tooltip: 'لرې کړئ',
-                  icon: const Icon(Icons.delete_outline_rounded),
-                  onPressed: () => s.customChannels.value = [...list]..remove(c),
-                ),
+                subtitle: Text(c.waveOnly ? '${c.fm} — یوازې د څپې له لارې' : c.sources.first,
+                    maxLines: 1, overflow: TextOverflow.ellipsis, textDirection: c.waveOnly ? null : TextDirection.ltr),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (c.waveOnly)
+                    IconButton(
+                      tooltip: 'جریان یې ولټوئ',
+                      icon: const Icon(Icons.travel_explore_rounded),
+                      onPressed: () => showAddStation(context, station: c),
+                    ),
+                  IconButton(
+                    tooltip: 'لرې کړئ',
+                    icon: const Icon(Icons.delete_outline_rounded),
+                    onPressed: () => s.customChannels.value = [...list]..remove(c),
+                  ),
+                ]),
               ),
           ]),
         ),
@@ -897,6 +840,8 @@ class _About extends StatelessWidget {
             style: t.bodySmall,
           ),
         ),
+        const SizedBox(height: 4),
+        Text('د قرآن کریم متن: Tanzil Project — tanzil.net (CC BY 3.0) · د سټېشنونو لټون: radio-browser.info', style: t.bodySmall),
         if (app.transcriptDir != null)
           Padding(
             padding: const EdgeInsets.only(top: 4),

@@ -132,8 +132,8 @@ class _Big extends StatelessWidget {
         height: 112,
         padding: const EdgeInsets.all(14),
         decoration: filled
-            ? const ColorField([Color(0xFF3B5BEF), AppColors.lapis, AppColors.lapisDeep], radius: 24)
-            : BoxDecoration(borderRadius: BorderRadius.circular(24), color: scheme.surface),
+            ? const ColorField([Color(0xFF3B5BEF), AppColors.lapis, AppColors.lapisDeep], radius: 26)
+            : ShapeDecoration(color: Palette.of(context).glass, shape: GlassBorder(radius: 26, dark: Palette.of(context).dark)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Icon(icon, color: filled ? AppColors.saffron : scheme.primary, size: 26),
           const Spacer(),
@@ -271,7 +271,7 @@ class _TemplatesPageState extends State<TemplatesPage> {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
+    return GlassScaffold(
       appBar: AppBar(title: const Text('چمتو اصول')),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
       floatingActionButton: AnimatedScale(
@@ -335,10 +335,12 @@ class _TemplatesPageState extends State<TemplatesPage> {
       child: AnimatedContainer(
         duration: Motion.fast,
         padding: const EdgeInsetsDirectional.fromSTEB(10, 9, 14, 9),
-        decoration: BoxDecoration(
-          color: on ? (have ? Palette.of(context).sunken : Palette.of(context).accentSoft) : scheme.surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: on && !have ? scheme.primary : Colors.transparent, width: 1.6),
+        decoration: ShapeDecoration(
+          color: on && !have ? Palette.of(context).accentSoft : Palette.of(context).glass,
+          shape: GlassBorder(
+              radius: 99,
+              dark: Palette.of(context).dark,
+              side: on && !have ? BorderSide(color: scheme.primary, width: 1.4) : BorderSide.none),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(on ? Icons.check_circle_rounded : ruleIcon(r.icon),
@@ -441,8 +443,7 @@ class _RuleEditorState extends State<RuleEditor> {
       ]),
       if ([_r.words.isNotEmpty, _r.topic.trim().isNotEmpty, _r.moods.isNotEmpty, _r.sounds.isNotEmpty].where((x) => x).length > 1)
         _box('شرطونه څنګه یو ځای شي؟', Icons.join_inner_rounded, null, [
-          SegmentedButton<JoinMode>(
-            showSelectedIcon: false,
+          GlassSegments<JoinMode>(
             segments: const [
               ButtonSegment(value: JoinMode.any, label: Text('یو یې هم بس دی')),
               ButtonSegment(value: JoinMode.all, label: Text('ټول باید وي')),
@@ -454,8 +455,7 @@ class _RuleEditorState extends State<RuleEditor> {
     ];
     final then = [
       _box('څه ثبت شي؟', Icons.save_rounded, null, [
-        SegmentedButton<Evidence>(
-          showSelectedIcon: false,
+        GlassSegments<Evidence>(
           segments: const [
             ButtonSegment(value: Evidence.text, label: Text('متن'), icon: Icon(Icons.notes_rounded)),
             ButtonSegment(value: Evidence.audio, label: Text('+ غږ'), icon: Icon(Icons.mic_rounded)),
@@ -472,8 +472,7 @@ class _RuleEditorState extends State<RuleEditor> {
           Text('ویډیو یوازې د هغه تلویزیون ثبتېږي چې همدا اوس یې ګورئ؛ د نورو یوازې غږ.', style: t.bodySmall),
       ]),
       _box('څومره مهم دی؟', Icons.priority_high_rounded, null, [
-        SegmentedButton<Severity>(
-          showSelectedIcon: false,
+        GlassSegments<Severity>(
           segments: [
             for (final s in Severity.values)
               ButtonSegment(value: s, label: Text(severityName(s)), icon: Icon(Icons.circle, size: 12, color: severityColor(s))),
@@ -535,7 +534,7 @@ class _RuleEditorState extends State<RuleEditor> {
       ]),
     ];
     Widget col(List<Widget> c) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: c);
-    return Scaffold(
+    return GlassScaffold(
       appBar: AppBar(
         title: Text(widget.rule == null ? 'نوی اصل' : 'د اصل سمون'),
         actions: [
@@ -653,7 +652,7 @@ class _RuleEditorState extends State<RuleEditor> {
       );
 
   Future<void> _pickIcon() async {
-    final v = await showDialog<String>(
+    final v = await showGlassDialog<String>(
       context: context,
       builder: (d) => Dialog(
         child: SizedBox(
@@ -681,7 +680,7 @@ class _RuleEditorState extends State<RuleEditor> {
 
   Future<void> _pickChannels() async {
     final chosen = {..._r.channels};
-    await showDialog<void>(
+    await showGlassDialog<void>(
       context: context,
       builder: (d) => StatefulBuilder(
         builder: (d, set) => AlertDialog(

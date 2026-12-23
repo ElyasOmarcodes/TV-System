@@ -14,6 +14,7 @@ import 'app/settings.dart';
 import 'captions/capture/capture.dart' as capture;
 import 'captions/hub.dart';
 import 'captions/offload.dart';
+import 'captions/quran.dart';
 import 'captions/spelling.dart';
 import 'media/relay.dart';
 import 'ui/brand.dart';
@@ -65,6 +66,7 @@ Future<void> _loadWords() async {
   try {
     final data = await rootBundle.load('assets/ps_lexicon.bin');
     PashtoSpeller.shared = await compute(PashtoSpeller.parse, Uint8List.sublistView(data));
+    Quran.shared = await compute(Quran.parse, await rootBundle.loadString('assets/quran.txt', cache: false));
   } catch (e) {
     debugPrint('word list: $e');
   }

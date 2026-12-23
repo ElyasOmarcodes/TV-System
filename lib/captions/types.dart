@@ -107,6 +107,18 @@ enum TextState {
   kept,
 }
 
+/// How a line is said: written apart from each other.
+enum Manner {
+  /// Talking, reading.
+  talk,
+
+  /// A nasheed, tarana or song.
+  nasheed,
+
+  /// The Quran, recited.
+  quran,
+}
+
 /// One caption line: a finished sentence or segment, or a marker such as
 /// "music" or "caller on the phone".
 class CaptionLine {
@@ -124,6 +136,11 @@ class CaptionLine {
     this.liveText,
     this.from,
     this.to,
+    this.manner = Manner.talk,
+    this.speaker,
+    this.who,
+    this.place,
+    this.verse,
   });
 
   final int id;
@@ -132,6 +149,18 @@ class CaptionLine {
   final int? from;
   final int? to;
   final String text;
+
+  final Manner manner;
+
+  /// The number of the voice (1, 2, …) once the check has told it, and
+  /// what is known of the person («کوربه»).
+  final int? speaker;
+  final String? who;
+
+  /// The verses in it («الرحمن 35–36»), and the word of the Quran after
+  /// the last one.
+  final String? place;
+  final int? verse;
   final TextState state;
 
   /// The engine's pieces of text (finals) this line is made of.
@@ -143,10 +172,26 @@ class CaptionLine {
   /// The streaming text before it was checked (when it differed).
   final String? liveText;
 
-  CaptionLine copyWith({String? text, TextState? state, String? model, String? liveText}) => CaptionLine(
-        id: id,
+  bool get recited => kind == LineKind.speech && manner == Manner.quran;
+
+  CaptionLine copyWith({
+    int? id,
+    String? text,
+    DateTime? at,
+    TextState? state,
+    String? model,
+    String? liveText,
+    int? from,
+    int? to,
+    Manner? manner,
+    int? speaker,
+    String? who,
+    String? place,
+  }) =>
+      CaptionLine(
+        id: id ?? this.id,
         text: text ?? this.text,
-        at: at,
+        at: at ?? this.at,
         kind: kind,
         lang: lang,
         latency: latency,
@@ -155,8 +200,35 @@ class CaptionLine {
         segments: segments,
         model: model ?? this.model,
         liveText: liveText ?? this.liveText,
+        from: from ?? this.from,
+        to: to ?? this.to,
+        manner: manner ?? this.manner,
+        speaker: speaker ?? this.speaker,
+        who: who ?? this.who,
+        place: place ?? this.place,
+        verse: verse,
+      );
+
+  /// With the text in its last form.
+  CaptionLine shaped(LineShape s) => CaptionLine(
+        id: id,
+        text: s.text,
+        at: at,
+        kind: kind,
+        lang: lang,
+        latency: latency,
+        phone: phone,
+        state: state,
+        segments: segments,
+        model: model,
+        liveText: liveText,
         from: from,
         to: to,
+        manner: s.manner,
+        speaker: s.manner == Manner.talk ? speaker : null,
+        who: s.manner == Manner.talk ? who : null,
+        place: s.place,
+        verse: s.verse,
       );
 
   /// Wall-clock time the line was finished.
@@ -171,6 +243,15 @@ class CaptionLine {
 
   /// Spoken while the analyser heard telephone-band audio.
   final bool phone;
+}
+
+/// What a line looks like after the verses in it were found.
+class LineShape {
+  const LineShape(this.text, this.manner, {this.place, this.verse});
+  final String text;
+  final Manner manner;
+  final String? place;
+  final int? verse;
 }
 
 /// State of a caption session, for the UI.

@@ -51,6 +51,9 @@ class Settings {
   /// A short buzz under the finger (phones).
   final haptics = ValueNotifier<bool>(true);
 
+  /// Where the FM receiver (rtl_tcp) is.
+  final receiver = ValueNotifier<String>('127.0.0.1:1234');
+
   /// A sound with every new warning.
   final alertSound = ValueNotifier<bool>(true);
 
@@ -88,6 +91,7 @@ class Settings {
     showAhead.value = _p.getBool('captions.ahead') ?? true;
     effects.value = _p.getBool('look.effects') ?? true;
     haptics.value = _p.getBool('look.haptics') ?? true;
+    receiver.value = _p.getString('fm.receiver') ?? '127.0.0.1:1234';
     alertSound.value = _p.getBool('alerts.sound') ?? true;
     try {
       final raw = _p.getString('rules');
@@ -98,6 +102,7 @@ class Settings {
 
     effects.addListener(() => _p.setBool('look.effects', effects.value));
     haptics.addListener(() => _p.setBool('look.haptics', haptics.value));
+    receiver.addListener(() => _p.setString('fm.receiver', receiver.value));
     alertSound.addListener(() => _p.setBool('alerts.sound', alertSound.value));
     introSeen.addListener(() => _p.setBool('intro.seen', introSeen.value));
     lastChannel.addListener(() => lastChannel.value == null ? null : _p.setString('player.last', lastChannel.value!));

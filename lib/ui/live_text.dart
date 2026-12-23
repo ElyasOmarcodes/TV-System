@@ -4,8 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import '../app/scope.dart';
 import '../captions/presenter.dart';
 import '../captions/session.dart';
+import '../captions/transcript_md.dart';
 import '../captions/types.dart';
 import 'listenable.dart';
+import 'glass.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -96,7 +98,22 @@ class _LinesState extends State<_Lines> {
                   : const SizedBox(width: double.infinity);
             }
             final line = lines[over - i];
+            // Verses that follow one another are one text: the last of
+            // them shows it, the others are empty.
+            if (line.recited) {
+              if (over - i + 1 < over && _goesOn(line, lines[over - i + 1])) return const SizedBox(width: double.infinity);
+              var from = over - i;
+              while (from > 0 && _goesOn(lines[from - 1], lines[from])) {
+                from--;
+              }
+              if (from < over - i) {
+                final (text, place) = joinRecited(lines.sublist(from, over - i + 1));
+                return _Line(line.copyWith(text: text, place: place), widget.fontSize,
+                    key: ValueKey(line.id), before: from > 0 ? lines[from - 1] : null);
+              }
+            }
             return _Line(line, widget.fontSize,
+                before: over - i > 0 ? lines[over - i - 1] : null,
                 key: ValueKey(line.id), fresh: i <= 2 && now.difference(line.at) < const Duration(seconds: 20));
           },
         ),
@@ -124,6 +141,10 @@ class _LinesState extends State<_Lines> {
     ]);
   }
 }
+
+/// Two lines of one recitation (a long one is cut now and then, so that
+/// no single text grows without end).
+bool _goesOn(CaptionLine a, CaptionLine b) => a.recited && b.recited && b.id % 16 != 0;
 
 class _Waiting extends StatelessWidget {
   const _Waiting(this.s, {required this.bottom});
@@ -175,9 +196,9 @@ class _NowLine extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsetsDirectional.fromSTEB(14, 8, 12, 10),
-      decoration: BoxDecoration(
-        color: p.accentSoft.withValues(alpha: p.dark ? 0.55 : 0.6),
-        borderRadius: BorderRadius.circular(20),
+      decoration: ShapeDecoration(
+        color: p.accentSoft,
+        shape: GlassBorder(radius: 24, dark: p.dark),
       ),
       child: Text.rich(
         TextSpan(children: [
@@ -196,13 +217,68 @@ class _NowLine extends StatelessWidget {
 }
 
 class _Line extends StatelessWidget {
-  const _Line(this.line, this.fontSize, {super.key, this.fresh = false});
+  const _Line(this.line, this.fontSize, {super.key, this.fresh = false, this.before});
+
+  /// The line above it: a name or a heading stands only where it changes.
+  final CaptionLine? before;
 
   final CaptionLine line;
   final double fontSize;
 
   /// Just finished: it fades in.
   final bool fresh;
+
+  static const _voices = [AppColors.lapis, AppColors.turquoise, AppColors.saffronInk, Color(0xFFA62A3C), Color(0xFF5B3FA8), Color(0xFF3F6A24)];
+  static const _voicesDark = [AppColors.lapisDark, Color(0xFF4FD6D2), AppColors.saffron, Color(0xFFFF9AAA), Color(0xFFC3A9FF), Color(0xFFA9DB85)];
+
+  /// Who begins to speak, or that a song or a recitation begins.
+  Widget? get _heading {
+    final b = before?.kind == LineKind.speech ? before : null;
+    if (line.manner != Manner.talk) {
+      if (b?.manner == line.manner) return null;
+      return line.manner == Manner.quran
+          ? const _Head(Icons.auto_stories_rounded, 'تلاوت', AppColors.turquoise)
+          : const _Head(Icons.music_note_rounded, 'نشید', AppColors.checking);
+    }
+    final n = line.speaker;
+    if (n == null || b != null && b.manner == Manner.talk && b.speaker == n && b.who == line.who) return null;
+    return Builder(builder: (context) {
+      final all = Palette.of(context).dark ? _voicesDark : _voices;
+      return _Head(line.phone ? Icons.phone_in_talk_rounded : Icons.person_rounded,
+          MarkdownScript.speakerName(line).replaceFirst(RegExp('^[^ ]+ ', unicode: true), ''), all[(n - 1) % all.length]);
+    });
+  }
+
+  Widget _body(BuildContext context) {
+    final ink = Theme.of(context).colorScheme.onSurface;
+    final dark = Palette.of(context).dark;
+    if (line.manner == Manner.talk) {
+      return Text(line.text, style: TextStyle(fontSize: fontSize, height: 1.62, color: ink.withValues(alpha: 0.86)));
+    }
+    final quran = line.manner == Manner.quran;
+    final color = quran ? AppColors.turquoise : AppColors.checking;
+    // Sung and recited words stand apart, with a line of colour beside them.
+    return Container(
+      padding: const EdgeInsetsDirectional.fromSTEB(12, 2, 4, 2),
+      decoration: BoxDecoration(border: BorderDirectional(start: BorderSide(color: color.withValues(alpha: 0.6), width: 3))),
+      child: Text.rich(
+        TextSpan(children: [
+          TextSpan(text: line.text),
+          if (quran && line.place != null)
+            TextSpan(
+                text: '  ${line.place}',
+                style: TextStyle(fontSize: fontSize * 0.66, color: color, fontWeight: FontWeight.w700)),
+        ]),
+        style: TextStyle(
+          fontSize: quran ? fontSize * 1.08 : fontSize,
+          height: quran ? 1.95 : 1.62,
+          fontStyle: quran ? null : FontStyle.italic,
+          fontWeight: quran ? FontWeight.w600 : FontWeight.w500,
+          color: Color.lerp(ink, color, dark ? 0.35 : 0.3),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -238,6 +314,7 @@ class _Line extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          ?_heading,
           // A corrected line lights up softly once.
           TweenAnimationBuilder<double>(
             key: ValueKey(line.text),
@@ -251,8 +328,7 @@ class _Line extends StatelessWidget {
               ),
               child: child,
             ),
-            child: Text(line.text,
-                style: TextStyle(fontSize: fontSize, height: 1.62, color: theme.colorScheme.onSurface.withValues(alpha: 0.86))),
+            child: _body(context),
           ),
           const SizedBox(height: 1),
           Row(children: [
@@ -271,6 +347,39 @@ class _Line extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A small coloured label over the first line of a person, a song or a
+/// recitation.
+class _Head extends StatelessWidget {
+  const _Head(this.icon, this.text, this.color);
+  final IconData icon;
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 8, bottom: 4),
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            color: color.withValues(alpha: Palette.of(context).dark ? 0.2 : 0.12),
+            shape: GlassBorder(radius: 99, dark: Palette.of(context).dark),
+          ),
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(8, 3, 11, 3),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, size: 14, color: color),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(text,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, height: 1.4, fontWeight: FontWeight.w800, color: color)),
+              ),
+            ]),
+          ),
+        ),
+      );
 }
 
 /// Being checked (a small ring), or checked by a stronger model (a tick;
@@ -388,11 +497,15 @@ class LiveTextMenu extends StatelessWidget {
           case 'ahead':
             app.settings.showAhead.value = !app.settings.showAhead.value;
           case 'find':
-            await showDialog<void>(context: context, builder: (_) => _FindDialog(session));
+            await showGlassDialog<void>(context: context, builder: (_) => _FindDialog(session));
           case 'copy':
             final text = session.captions.lines.map((l) => '[${clock(l.at)}] ${l.text}').join('\n');
             await Clipboard.setData(ClipboardData(text: text));
             if (context.mounted) toast(context, 'متن کاپي شو');
+          case 'markdown':
+            await Clipboard.setData(
+                ClipboardData(text: MarkdownScript.document(session.target.name, session.captions.lines)));
+            if (context.mounted) toast(context, 'د ویاندونو، نشید او تلاوت په بېلولو کاپي شو (Markdown)');
           case 'file':
             final p = session.transcriptPath;
             toast(context, p == null ? 'تر اوسه فایل نشته' : 'متن دلته ساتل کېږي: $p');
@@ -400,7 +513,7 @@ class LiveTextMenu extends StatelessWidget {
             session.captions.clear();
             session.notify();
           case 'log':
-            await showDialog<void>(
+            await showGlassDialog<void>(
               context: context,
               builder: (_) => AlertDialog(
                 title: const Text('د انجن پیغامونه'),
@@ -422,7 +535,8 @@ class LiveTextMenu extends StatelessWidget {
             app.settings.showAhead.value ? 'راتلونکې کلمې پټې کړئ' : 'راتلونکې کلمې ښکاره کړئ'),
         const PopupMenuDivider(),
         item('find', Icons.search_rounded, 'په متن کې لټون'),
-        item('copy', Icons.copy_rounded, 'ټول متن کاپي کړئ'),
+        item('copy', Icons.copy_rounded, 'ساده متن کاپي کړئ'),
+        item('markdown', Icons.article_outlined, 'Markdown: ویاندونه، نشید، تلاوت'),
         item('file', Icons.folder_open_rounded, 'د متن فایل چېرې دی؟'),
         item('clear', Icons.clear_all_rounded, 'متن پاک کړئ'),
         const PopupMenuDivider(),

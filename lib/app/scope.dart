@@ -37,6 +37,9 @@ class AppServices {
     // Keep the heard caption session in step with the player.
     player.status.addListener(_syncCaptions);
     player.current.addListener(_syncCaptions);
+    void receiver() => player.relay?.receiver = settings.receiver.value;
+    receiver();
+    settings.receiver.addListener(receiver);
     settings.customChannels.addListener(() => catalog.setCustom(settings.customChannels.value));
     catalog.setCustom(settings.customChannels.value);
   }
