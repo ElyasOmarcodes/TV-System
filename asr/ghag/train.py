@@ -41,8 +41,9 @@ class TrainConfig:
     dev: str = "data/dev.jsonl"
     out: str = "out/ps-300m"
     # Share of each language in an epoch's hours. Keeping some of the others
-    # stops the model from forgetting them.
-    lang_share: dict = field(default_factory=lambda: {"ps": 0.75, "fa": 0.12, "ar": 0.07, "en": 0.06})
+    # stops the model from forgetting them: at 7 % and 6 % Arabic and English
+    # lost 8 to 13 points of WER in 2000 steps.
+    lang_share: dict = field(default_factory=lambda: {"ps": 0.62, "fa": 0.14, "ar": 0.13, "en": 0.11})
     max_steps: int = 10000
     max_hours: float = 11.0
     lr: float = 5e-5
@@ -71,7 +72,7 @@ class TrainConfig:
 def balance(rows: list[dict], share: dict, rng: random.Random) -> list[dict]:
     """One epoch: all Pashto, and as much of the others as ``share`` asks for.
 
-    A language with too few hours is repeated, at most four times.
+    A language with too few hours is repeated, at most eight times.
     """
     by = {}
     for r in rows:
@@ -85,7 +86,7 @@ def balance(rows: list[dict], share: dict, rng: random.Random) -> list[dict]:
         if lang == main or lang not in by or s <= 0:
             continue
         need, pool = hours * s / share[main], by[lang]
-        need = min(need, 4 * sum(r["duration"] for r in pool))
+        need = min(need, 8 * sum(r["duration"] for r in pool))
         while need > 0:
             for r in rng.sample(pool, len(pool)):
                 if need <= 0:

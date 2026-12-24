@@ -44,3 +44,15 @@ def test_a_clip_longer_than_stated_cannot_blow_up_the_batch(tmp_path, capsys):
 def test_an_honest_batch_stays_whole():
     assert fits([np.zeros(16000 * 3)] * 4, 12) == [0, 1, 2, 3]
     assert fits([np.zeros(16000 * 30)], 12) == [0]
+
+
+def test_other_languages_keep_their_share_next_to_much_pashto():
+    import random
+
+    from ghag.train import balance
+
+    hours = {"ps": 460, "fa": 40, "ar": 31, "en": 5.5}
+    rows = [dict(lang=l, duration=360.0) for l, h in hours.items() for _ in range(int(h * 10))]
+    out = balance(rows, TrainConfig().lang_share, random.Random(0))
+    share = {l: sum(r["lang"] == l for r in out) / len(out) for l in hours}
+    assert share["fa"] > 0.13 and share["ar"] > 0.12 and share["en"] > 0.05 and 0.6 < share["ps"] < 0.7
