@@ -17,6 +17,7 @@ import collections
 import csv
 import json
 import tarfile
+import time
 import zlib
 from pathlib import Path
 
@@ -236,27 +237,86 @@ def add_cv22(w: Writer, langs, splits, limit):
 
 # ---------------------------------------------------------------- Mozilla Data Collective
 # All CC0. Free account, one click on each dataset's page to accept its terms.
+# Most useful first, in case the server allows only some of them today.
 MOZILLA_SMALL = {
-    "vlog": "cmw55bnm300vs07nukjj2iykd",  # 1.9 h, street noise, spontaneous
     "presenters": "cmvgn9zo7000x07o4w7lexs8z",  # 8.9 h, five regions, report style
-    "poetry": "cmw24dnk8000q08mqbqk2x6kz",  # 0.6 h, recited poems
-    "books": "cmvgn8l8u000t08nwtq4u9tr6",  # 5.5 h, narration
+    "vlog": "cmw55bnm300vs07nukjj2iykd",  # 1.9 h, street noise, spontaneous
     "av": "cmuzrhfbd006l07nxoe3inrzq",  # 12.7 h, nine speakers
+    "books": "cmvgn8l8u000t08nwtq4u9tr6",  # 5.5 h, narration
     "spontaneous": "cmxnwwv3n00he06mn3uug53ec",  # Common Voice, answers to questions
+    "poetry": "cmw24dnk8000q08mqbqk2x6kz",  # 0.6 h, recited poems
 }
 MOZILLA_FULL = "cmxnwyrtq00hl06mnd2vqupqy"  # Common Voice Scripted Speech 28.0 - Pashto, 106 GB
 
 
-def add_mozilla(w: Writer, which: set[str], splits, limit):
-    from datacollective import download_dataset
+def retry_after(response) -> float | None:
+    """Seconds the server asks us to wait, from the header or the JSON body."""
+    if response is None:
+        return None
+    try:
+        body = response.json()
+    except ValueError:
+        body = {}
+    for v in (response.headers.get("Retry-After"), body.get("retryAfter") if isinstance(body, dict) else None):
+        try:
+            return max(0.0, float(v))
+        except (TypeError, ValueError):
+            pass
+    return None
 
-    store = w.out / "mozilla"
-    store.mkdir(parents=True, exist_ok=True)
+
+class Mozilla:
+    """Downloads that survive the server's rate limit.
+
+    ``fetch`` may be called again for what is still missing. All waiting
+    together stays under ``patience`` seconds: a rented GPU idles meanwhile.
+    """
+
+    def __init__(self, store: Path, patience: float):
+        self.store, self.patience, self.got = store, patience, {}
+        store.mkdir(parents=True, exist_ok=True)
+
+    def fetch(self, names: dict[str, str], wait: bool) -> dict[str, str]:
+        """Returns what could not be had, and why."""
+        from datacollective import RateLimitError, download_dataset
+
+        missing, pause = {}, 60.0
+        for name, id in names.items():
+            while name not in self.got:
+                try:
+                    self.got[name] = Path(download_dataset(id, str(self.store), extract=True, show_progress=False))
+                    print(f"{name}: downloaded", flush=True)
+                except PermissionError as e:
+                    missing[name] = str(e)
+                    break
+                except RateLimitError as e:
+                    said = e.response.text[:300] if e.response is not None else ""
+                    need = max(retry_after(e.response) or pause, 5.0)
+                    if not wait or need > self.patience:
+                        missing[name] = f"rate limit, asked to wait {need:.0f} s. {said}"
+                        if not wait:  # the others would be refused as well
+                            return missing | {n: "not tried" for n in names if n not in self.got and n not in missing}
+                        break
+                    print(f"{name}: rate limit, waiting {need:.0f} s. {said}", flush=True)
+                    time.sleep(need)
+                    self.patience -= need
+                    pause = min(pause * 2, 600)
+        return missing
+
+
+def add_mozilla(w: Writer, m: Mozilla, which: set[str], splits, limit):
     if "small" in which:
-        for name, id in MOZILLA_SMALL.items():
-            add_folder(w, Path(download_dataset(id, str(store), extract=True)), name, "ps", splits, limit)
+        missing = m.fetch(MOZILLA_SMALL, wait=True)
+        for name in MOZILLA_SMALL:
+            if name in m.got:
+                add_folder(w, m.got[name], name, "ps", splits, limit)
+        for name, why in missing.items():
+            print(f"WARNING: going on without {name}: {why}", flush=True)
     if "full" in which:
-        root = Path(download_dataset(MOZILLA_FULL, str(store), extract=True))
+        missing = m.fetch({"full": MOZILLA_FULL}, wait=True)
+        if missing:
+            raise SystemExit(f"Common Voice 28 is missing: {missing['full']}")
+        root = m.got["full"]
         found = [p.parent for p in root.rglob("validated.tsv")]
         if len(found) != 1:
             raise FileNotFoundError(f"expected one validated.tsv under {root}, found {len(found)}")
@@ -366,6 +426,7 @@ def main(argv=None):
     p.add_argument("--splits", default="train,dev,test,unchecked")
     p.add_argument("--cv-dir", action="append", default=[], metavar="[LANG=]DIR", help="unpacked Common Voice folder")
     p.add_argument("--mozilla", default="", help="small, full or both; reads MDC_API_KEY")
+    p.add_argument("--mozilla-wait", type=float, default=25, metavar="MINUTES", help="how long to sit out rate limits")
     p.add_argument("--folder", action="append", default=[], metavar="NAME[:LANG]=DIR", help="clips with their texts")
     p.add_argument("--max-repeats", type=int, default=12, help="recordings kept per sentence (train)")
     p.add_argument("--limit", type=int, help="clips per file, for a quick try")
@@ -373,13 +434,18 @@ def main(argv=None):
     langs, splits = a.langs.split(","), set(a.splits.split(","))
     a.out.mkdir(parents=True, exist_ok=True)
     w = Writer(a.out)
+    which = set(filter(None, a.mozilla.split(",")))
+    m = Mozilla(a.out / "mozilla", a.mozilla_wait * 60) if which else None
+    if "small" in which:
+        # First, so that a limit can pass while the other sources download.
+        m.fetch(MOZILLA_SMALL, wait=False)
     for s in filter(None, a.sources.split(",")):
         ADDERS[s](w, langs, splits, a.limit)
     for d in a.cv_dir:
         lang, _, path = d.rpartition("=")
         add_cv_dir(w, Path(path), lang or "ps", splits, a.limit)
-    if a.mozilla:
-        add_mozilla(w, set(a.mozilla.split(",")), splits, a.limit)
+    if which:
+        add_mozilla(w, m, which, splits, a.limit)
     for d in a.folder:
         name, eq, path = d.partition("=")
         if not eq:

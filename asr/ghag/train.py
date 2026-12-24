@@ -19,6 +19,7 @@ import math
 import random
 import shutil
 import time
+import zlib
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -260,6 +261,12 @@ def train(cfg: TrainConfig) -> dict:
     rows = [r for m in cfg.train for r in read_manifest(m) if r["duration"] <= cfg.max_seconds]
     dev = pick_dev([r for r in read_manifest(cfg.dev) if r["duration"] <= cfg.max_seconds], cfg.dev_clips, cfg.seed)
     n = dict(Counter(f"{r['lang']}/{r.get('source', '')}" for r in dev))
+    # A score only compares with scores on the same clips.
+    dev_id = zlib.crc32("\n".join(sorted(Path(r["audio"]).name for r in dev)).encode())
+    if resume and state.get("dev") != dev_id:
+        acc.print("the dev clips changed; best/ is chosen anew")
+        state["best"] = None
+    state["dev"] = dev_id
     hours = {l: round(sum(r["duration"] for r in rows if r["lang"] == l) / 3600, 1) for l in {r["lang"] for r in rows}}
     acc.print(f"train hours {hours}, dev clips {n}, {sum(p.numel() for p in params) / 1e6:.0f}M trainable, {acc.num_processes} process(es)")
     out.mkdir(parents=True, exist_ok=True)
