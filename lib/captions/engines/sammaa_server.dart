@@ -151,11 +151,23 @@ class SammaaServer {
         if (t.isNotEmpty && !t.contains('/')) return 'https://$t';
         space = t;
       }
-      if (space.isEmpty) {
-        if (token.trim().isEmpty) throw const SammaaError('ټوکن ورکړئ.', fatal: true);
-        space = '${(await _hub(c, '/api/whoami-v2', token))['name']}/sammaa';
+      final Map<String, dynamic> me;
+      if (token.trim().isNotEmpty) {
+        me = await _hub(c, '/api/whoami-v2', token);
+        // Who has it can change and delete everything of the account.
+        if (me case {'auth': {'accessToken': {'role': 'write'}}}) {
+          throw const SammaaError('دا د Write ټوکن دی. د خوندیتوب لپاره یوازې د Read ټوکن کاروئ.', fatal: true);
+        }
+      } else if (space.isEmpty) {
+        throw const SammaaError('ټوکن ورکړئ.', fatal: true);
+      } else {
+        me = const {};
       }
-      final host = (await _hub(c, '/api/spaces/$space', token))['host'];
+      final own = space.isEmpty;
+      if (own) space = '${me['name']}/sammaa';
+      final page = await _hub(c, '/api/spaces/$space', token,
+          missing: own ? 'ستاسو په Hugging Face حساب کې د سمّاع سرور لا نشته. لومړی یې د Kaggle په نوټبوک جوړ کړئ.' : '«$space» په Hugging Face کې ونه موندل شو.');
+      final host = page['host'];
       if (host == null) throw SammaaError('سرور «$space» لا نه دی چمتو. په Hugging Face کې یې پاڼه وګورئ.');
       return '$host';
     } on SammaaError {
@@ -168,14 +180,14 @@ class SammaaServer {
   }
 
   /// Asks huggingface.co itself.
-  static Future<Map<String, dynamic>> _hub(http.Client c, String path, String token) async {
+  static Future<Map<String, dynamic>> _hub(http.Client c, String path, String token, {String missing = 'ونه موندل شو.'}) async {
     final r = await c
         .get(Uri.https('huggingface.co', path), headers: {if (token.trim().isNotEmpty) 'authorization': 'Bearer ${token.trim()}'})
         .timeout(const Duration(seconds: 15));
     return switch (r.statusCode) {
       200 => jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>,
       401 || 403 => throw const SammaaError('ټوکن سم نه دی.', fatal: true),
-      404 => throw SammaaError('«${path.replaceFirst('/api/spaces/', '')}» په Hugging Face کې ونه موندل شو.', fatal: true),
+      404 => throw SammaaError(missing, fatal: true),
       _ => throw SammaaError('Hugging Face ستونزه لري (${r.statusCode}).'),
     };
   }

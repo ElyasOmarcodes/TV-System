@@ -333,7 +333,7 @@ FLEURS په ۲۳۲ عادي جملو کې هېڅ ناسم مطابقت نه و. 
 ## ۱۶. v1.1: زموږ خپل موډل، سمّاع
 
 موډل په `asr/` کې روزل کېږي او ستاسو په خپل Hugging Face Space کې چلېږي (`asr/space`). اپ یوازې
-د HTTP یوه پته پېژني: `POST /caption` کلپ (FLAC، شاوخوا ۸۰ kbit/s) ورکوي او کلمې له خپلو شېبو سره
+د HTTP یوه پته پېژني: `POST /caption` کلپ (FLAC، شاوخوا ۵۵ kbit/s) ورکوي او کلمې له خپلو شېبو سره
 بېرته اخلي؛ `GET /about` د سرور چټکتیا وایي. ټوکن (د Read ډول) او پته یوازې په وسیله کې ساتل کېږي.
 
 **کلپ څومره اوږد وي؟** (`lib/captions/dsp/clip_cutter.dart`) موډل ټول کلپ یو ځای اوري، نو اوږد کلپ ښه
@@ -348,7 +348,8 @@ FLEURS په ۲۳۲ عادي جملو کې هېڅ ناسم مطابقت نه و. 
 | ۱۴ ث («ژوندۍ خپرونې ته نږدې») | ۶.۵ ث | ۳۶.۷٪ |
 | ۳۰ ث (عادي) | ۱۱ ث | ۳۵.۴٪ |
 
-په ژوندي ملي راډیو او ازادي راډیو کې متن له اورېدو ۵ تر ۹ ثانیې مخکې (منځنی) چمتو و.
+وروسته د اپ د املا لېست (`spelling.dart`) غلطې کلمې له ۳۵.۴٪ نه ۳۱.۸٪ ته راټیټوي. په ژوندي ملي راډیو
+او ازادي راډیو کې متن له اورېدو ۵ تر ۹ ثانیې مخکې (منځنی) چمتو و.
 
 **سرور ویده وي؟** له دوه ورځو بې کارۍ وروسته Space ویده کېږي. لومړۍ غوښتنه یې ویښوي؛ تر هغه وخته
 اپ تر ۳ دقیقو غږ ساتي او وروسته یې په خپل ترتیب لیکي. که اړیکه پرې شي، کلپ بېرته خپل ځای ته ځي.
@@ -660,7 +661,7 @@ sheets, banner) blurs.
 
 The model is trained in `asr/` and runs on the user's own Hugging Face Space
 (`asr/space`). The app knows only an HTTP address: `POST /caption` takes a clip
-(FLAC, about 80 kbit/s) and gives the words with their times; `GET /about` tells
+(FLAC, about 55 kbit/s) and gives the words with their times; `GET /about` tells
 how fast the server is. The token (of the type Read) and the address stay on the
 device.
 
@@ -678,8 +679,8 @@ the model before its training:
 | 14 s ("closer to the live broadcast") | 6.5 s | 36.7 % |
 | 30 s (the default) | 11 s | 35.4 % |
 
-On live RTA radio and Radio Azadi the text was ready 5–9 s (median) before it
-was heard.
+The app's word list (`spelling.dart`) then lowers 35.4 % to 31.8 %. On live RTA
+radio and Radio Azadi the text was ready 5–9 s (median) before it was heard.
 
 **A server that sleeps.** A Space sleeps after two idle days. The first request
 wakes it; until then the app keeps up to 3 minutes of sound and captions it in

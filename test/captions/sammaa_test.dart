@@ -216,9 +216,15 @@ void main() {
   group('the server', () {
     Future<String> find(String typed, {String token = 'hf_read'}) => SammaaServer.find(typed, token,
         client: MockClient((r) async {
-          if (r.headers['authorization'] != 'Bearer hf_read') return json({'error': 'Invalid credentials'}, 401);
+          final (name, role) = switch (r.headers['authorization']) {
+            'Bearer hf_read' => ('someone', 'read'),
+            'Bearer hf_write' => ('someone', 'write'),
+            'Bearer hf_new' => ('newcomer', 'fineGrained'),
+            _ => ('', ''),
+          };
+          if (name.isEmpty) return json({'error': 'Invalid credentials'}, 401);
           return switch (r.url.path) {
-            '/api/whoami-v2' => json({'name': 'someone'}),
+            '/api/whoami-v2' => json({'name': name, 'auth': {'type': 'access_token', 'accessToken': {'displayName': 'app', 'role': role}}}),
             '/api/spaces/someone/sammaa' => json({'id': 'someone/sammaa', 'host': _space}),
             '/api/spaces/someone/new' => json({'id': 'someone/new'}),
             _ => json({'error': 'Repository not found'}, 404),
@@ -241,6 +247,8 @@ void main() {
       await expectLater(find('', token: ''), error('ټوکن ورکړئ'));
       await expectLater(find('', token: 'hf_other'), error('ټوکن سم نه دی'));
       await expectLater(find('someone/else'), error('«someone/else»'));
+      await expectLater(find('', token: 'hf_new'), error('Kaggle'));
+      await expectLater(find('', token: 'hf_write'), error('Write'));
       await expectLater(find('someone/new'), error('لا نه دی چمتو', fatal: false));
       final page = SammaaServer(_space, client: MockClient((_) async => http.Response('<html>', 200)));
       await expectLater(page.about(), error('زموږ موډل نشته'));

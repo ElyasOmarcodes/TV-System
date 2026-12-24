@@ -151,7 +151,8 @@ class SammaaEngine implements CaptionEngine {
     _pump();
   }
 
-  static Future<Uint8List> _pack(Int16List pcm) => Offload.run(() => flacBytes(pcm, keep: 48));
+  /// About 55 kbit/s; with 48 dB (80 kbit/s) the model made as many mistakes.
+  static Future<Uint8List> _pack(Int16List pcm) => Offload.run(() => flacBytes(pcm, keep: 36));
 
   /// The words of a clip as pieces of a line's length, cut at the longest
   /// pauses.
