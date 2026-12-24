@@ -3,9 +3,9 @@
 # app_icon.ico) are not stored in the repository; restore them before a build.
 set -euo pipefail
 mkdir -p assets/fonts android windows web
-curl -fL -o assets/fonts/vazirmatn.ttf \
+curl -fL --retry 6 -o assets/fonts/vazirmatn.ttf \
   "https://github.com/google/fonts/raw/main/ofl/vazirmatn/Vazirmatn%5Bwght%5D.ttf"
-curl -fL -o assets/fonts/manrope.ttf \
+curl -fL --retry 6 -o assets/fonts/manrope.ttf \
   "https://github.com/google/fonts/raw/main/ofl/manrope/Manrope%5Bwght%5D.ttf"
 tmp="$(mktemp -d)"
 flutter create --platforms=android,windows,web \
