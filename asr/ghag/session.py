@@ -201,6 +201,7 @@ class Session:
                 break
             if (self.out / "best/model.safetensors").exists():
                 base = str(self.out / "best")
+            time.sleep(20)  # until the machine has let go of its chips
         return False
 
 
@@ -272,7 +273,7 @@ def tpu(s: Session):
     packs = s.data / "packs"
     beside = [
         *open_sets(s),
-        s.program("packs", f"{PY} -m ghag.packs --out {packs} --cv26 web --cv24 120 --libri 14 --room 15 --workers {min(24, cores)}", tries=2),
+        s.program("packs", f"{PY} -m ghag.packs --out {packs} --cv26 web --cv24 120 --libri 14 --room 15 --workers {min(24, cores)}", tries=4),
         s.program("tests", f"{PY} -m pytest -q {TESTS}", env=dict(JAX_PLATFORMS="cpu")),
     ]
     base, ours = s.model(BASE)
@@ -304,7 +305,7 @@ def gpu(s: Session):
     if not many["dev"]:
         raise SystemExit("ډیټا رانغله. پورته لاګ راولېږئ.")
     held = f"--held {s.data}/dev.jsonl --held {s.data}/test.jsonl"
-    beside = [s.program("packs", f"{PY} -m ghag.packs --out {s.data}/packs --cv26 web --workers 4 --room 12 {held}", tries=2)]
+    beside = [s.program("packs", f"{PY} -m ghag.packs --out {s.data}/packs --cv26 web --workers 4 --room 12 --rounds 2 {held}", tries=2)]
     cut = [s.program(f"cut{k + 1}", f"{PY} -m ghag.align --model {SMALL_BASE} --part {k + 1}/{cards} --manifest {s.data}/train.jsonl "
                                     f"--manifest {s.data}/dev.jsonl --out {s.data}/cut-{k + 1} --clips {s.data}/cut", tries=2,
                      env=dict(CUDA_VISIBLE_DEVICES=str(k))) for k in range(cards)]

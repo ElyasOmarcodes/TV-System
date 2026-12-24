@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from ghag import feed as F
+from ghag import packs
 from ghag.audio import read_audio, slice_of
 from ghag.packs import held_texts, make, write_pack
 
@@ -40,14 +41,36 @@ def test_useless_clips_and_test_sentences_stay_out(tmp_path):
     assert got["dropped"] == {"length": 1, "silent": 1, "digits": 1, "in a test set": 1, "pace": 1}
 
 
-def test_common_voice_files_become_packs(tmp_path):
+def arrow(path):
     pa = pytest.importorskip("pyarrow")
     t = pa.table(dict(clip_id=["x", "y"], audio=pa.array([tone(2).tobytes(), tone(3).tobytes()], pa.binary()), sentence=["دا ښه دی", None]))
-    with pa.OSFile(str(tmp_path / "in.arrow"), "wb") as f, pa.ipc.new_stream(f, t.schema) as w:
+    with pa.OSFile(str(path), "wb") as f, pa.ipc.new_stream(f, t.schema) as w:
         w.write_table(t)
-    job = dict(kind="cv26", src=str(tmp_path / "in.arrow"), dst=str(tmp_path / "cv26-000"), held=None)
+    return dict(kind="cv26", src=str(path), dst=str(path.with_name("cv26-" + path.stem)), held=None)
+
+
+def test_common_voice_files_become_packs(tmp_path):
+    job = arrow(tmp_path / "in.arrow")
     assert make(job)["clips"] == 1 and make(job)["dropped"] == {"done before": 1}
     assert (tmp_path / "in.arrow").exists()  # not ours to delete
+
+
+def test_what_a_server_refuses_is_fetched_later(tmp_path, monkeypatch, capsys):
+    jobs, rests = [arrow(tmp_path / f"{i}.arrow") for i in range(3)], []
+    (tmp_path / "1.arrow").rename(tmp_path / "away")
+
+    def sleep(seconds):
+        rests.append(seconds)
+        if len(rests) == 2:
+            (tmp_path / "away").rename(tmp_path / "1.arrow")
+
+    monkeypatch.setattr(packs.time, "sleep", sleep)
+    packs.run(jobs, 2, 0)
+    assert rests == [60, 120] and [r["clip"] for r in rows(tmp_path / "cv26-1.jsonl")] == ["x"]
+    said = capsys.readouterr().out
+    assert said.count("WARNING: cv26-1 failed: FileNotFoundError") == 2 and "WARNING: 1 files failed, once more in 120 s" in said
+    packs.run([jobs[0] | dict(src="/nowhere", dst=str(tmp_path / "never"))], 1, 0, rounds=2)
+    assert rests == [60, 120, 60] and not (tmp_path / "never.jsonl").exists()
 
 
 def shelf(tmp_path, share, even=0.5, **kw):

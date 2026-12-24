@@ -182,11 +182,21 @@ def make(job: dict) -> dict:
             mine.unlink(missing_ok=True)
 
 
-def run(jobs: list[dict], workers: int, room_gb: float = 5.0) -> None:
-    """Works the jobs off, and stops early rather than fill the disk."""
-    t, hours, dropped = time.time(), 0.0, collections.Counter()
+def run(jobs: list[dict], workers: int, room_gb: float = 5.0, rounds: int = 4, rest: float = 60.0) -> None:
+    """Works the jobs off. Files that failed get another round after a while: a server that has had enough of us calms down."""
+    for k in range(rounds):
+        jobs = once(jobs, workers, room_gb)
+        if not jobs or k == rounds - 1:
+            break
+        print(f"WARNING: {len(jobs)} files failed, once more in {rest * 2**k:.0f} s", flush=True)
+        time.sleep(rest * 2**k)
+
+
+def once(jobs: list[dict], workers: int, room_gb: float) -> list[dict]:
+    """Returns the jobs that failed. Stops early rather than fill the disk."""
+    t, hours, dropped, failed = time.time(), 0.0, collections.Counter(), []
     with ProcessPoolExecutor(workers) as pool:
-        waiting, todo = set(), iter(jobs)
+        waiting, todo = {}, iter(jobs)
         out = Path(jobs[0]["dst"]).parent if jobs else Path(".")
         out.mkdir(parents=True, exist_ok=True)
 
@@ -195,24 +205,26 @@ def run(jobs: list[dict], workers: int, room_gb: float = 5.0) -> None:
                 return False
             job = next(todo, None)
             if job:
-                waiting.add(pool.submit(make, job))
+                waiting[pool.submit(make, job)] = job
             return job is not None
 
         while len(waiting) < workers and more():
             pass
         while waiting:
             f = next(as_completed(waiting))
-            waiting.discard(f)
+            job = waiting.pop(f)
             try:
                 r = f.result()
                 hours += r["hours"]
                 dropped.update(r["dropped"])
                 print(f"{r['pack']}: {r['clips']} clips, {r['hours']} h; together {hours:.0f} h after {time.time() - t:.0f} s", flush=True)
             except Exception as e:  # one bad file out of hundreds
-                print(f"WARNING: a pack failed: {type(e).__name__}: {e}", flush=True)
+                failed.append(job)
+                print(f"WARNING: {Path(job['dst']).name} failed: {type(e).__name__}: {str(e)[:300]}", flush=True)
             while len(waiting) < workers and more():
                 pass
     print(f"{hours:.0f} h of speech in packs; left out: {dict(dropped)}", flush=True)
+    return failed
 
 
 def held_texts(manifests) -> set[str]:
@@ -232,6 +244,7 @@ def main(argv=None):
     p.add_argument("--room", type=float, default=5.0, metavar="GB", help="stop when the disk has no more than this left")
     p.add_argument("--held", action="append", default=[], help="manifests of dev and test sets, whose texts must stay out")
     p.add_argument("--workers", type=int, default=os.cpu_count() or 4)
+    p.add_argument("--rounds", type=int, default=4, help="how often to try the files that failed")
     a = p.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
     jobs, held = [], a.out / "held.txt"
@@ -252,7 +265,7 @@ def main(argv=None):
         jobs += [dict(kind="cv24", src=CV24 + x, dst=str(a.out / f"cv24-{i:03d}"), held=str(held), tokenizer=tok) for i, x in enumerate(names)]
     jobs += [dict(kind="libri", src=x, dst=str(a.out / f"libri-{i:03d}"), held=str(held)) for i, x in enumerate(LIBRI[: a.libri])]
     random.Random(0).shuffle(jobs)  # some of each from the start
-    run(jobs, a.workers, a.room)
+    run(jobs, a.workers, a.room, a.rounds)
 
 
 if __name__ == "__main__":
