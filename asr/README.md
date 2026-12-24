@@ -80,7 +80,9 @@
 | `ghag/evaluate.py` | WER او CER، د هرې سرچینې او هر حالت لپاره جلا |
 | `ghag/live.py` | ژوندی متن، یا له فایل څخه SRT / VTT |
 | `ghag/server.py` | WebSocket سرور، چې د TV-System اپ ورسره ونښلي |
+| `ghag/space.py`, `space/` | موډل په Hugging Face کې چالانوي: د ازمویلو پاڼه، او هغه پته چې اپ ورته غږ لېږي |
 | `notebooks/kaggle_train.ipynb` | هر څه په یوه نوټبوک کې، د وړیا GPU لپاره |
+| `notebooks/kaggle_space.ipynb` | روزل شوی موډل په یوه تڼۍ Hugging Face ته وړي |
 
 ## ۳. ډیټا
 
@@ -152,6 +154,27 @@ python -m ghag.label pseudo --model out/ps-1b/best --second whisper:uzair0/Katib
 
 ## ۵. کارول
 
+### الف) په Hugging Face کې (سمّاع)
+
+`notebooks/kaggle_space.ipynb` په Kaggle کې وچلوئ (بې GPU، یوازې `HF_TOKEN` غواړي). شاوخوا ۱۵ دقیقې
+وروسته ستاسو په حساب کې یوه **شخصي** پاڼه جوړېږي: هلته فایل، مایکروفون یا ژوندۍ راډیو ازمویلی
+شئ. اپ همدې پتې ته غږ لېږي:
+
+```
+POST https://USER-sammaa.hf.space/caption?langs=ps,fa     Authorization: Bearer <Read ټوکن>
+  → {"text": "…", "words": [["کلمه", پیل, پای, ډاډ], …], "seconds": 8.5, "took": 0.9}
+GET  https://USER-sammaa.hf.space/about
+```
+
+- وړیا حساب دوه داسې پاڼې لرلی شي (ZeroGPU)، که حساب له ۳۰ ورځو زوړ وي. له ۴۸ ساعتو بې کارۍ
+  وروسته ویده کېږي، او په لومړۍ غوښتنه بېرته ویښېږي.
+- د اپ لنډ کلپونه په CPU لیکل کېږي (۸ بټه موډل)، نو د ورځې د GPU دقیقې نه لګوي. GPU یوازې تر یوې
+  دقیقې اوږدو ثبتونو ته کارېږي؛ که نه وي، CPU یې لیکي.
+- موډل په خپل شخصي ځای کې پاتې کېږي او پاڼې ته یوازې د لوستلو په بڼه نښلول کېږي. په پاڼه کې هېڅ
+  ټوکن نشته.
+
+### ب) په خپل کمپیوټر کې
+
 همدا نن، پرته له روزنې، هم کار کوي (`hf-audio/omniasr-ctc-1b-v2` پر ځای خپل موډل ورکړئ):
 
 ```bash
@@ -176,9 +199,9 @@ python -m ghag.server --model hf-audio/omniasr-ctc-1b-v2       # ws://127.0.0.1:
 |---|---|---|
 | ۱ | څېړنه، د موډلونو ازموینه، د ډیټا موندل | ✅ |
 | ۲ | د ډیټا، روزنې، اندازې او ژوندي متن کوډ | ✅ |
-| ۳ | په Kaggle کې د 300M روزل | ستاسو کیلي ته انتظار |
+| ۳ | په Kaggle کې د 300M روزل | لومړی پړاو وشو؛ د Common Voice 28 سره دوام لري |
 | ۴ | په A100 کې د 1B روزل، له ۳۰۰۰+ ساعتونو سره | وروسته |
-| ۵ | په `lib/captions/engines/` کې د `ghag.server` انجن | وروسته له ۳ |
+| ۵ | موډل په Hugging Face کې، او اپ ورسره نښلول | روان |
 | ۶ | **ریښتینی streaming:** [Nemotron 3.5 ASR](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) د پښتو لپاره، ځنډ ۰٫۳–۱٫۱ ث | وروسته له ۴ |
 
 پر ۶ پړاو باور لرو، ځکه یو چا همدا کار په [فارسي](https://huggingface.co/mehdi-hf/nemotron-asr-streaming-farsi)
@@ -196,6 +219,8 @@ radio. The main Pashto source is Common Voice 28 (98 GB, CC0, free Mozilla Data
 Collective account). We found no open transcribed Pashto nasheed, song or phone
 corpus; your own recordings with text (`--folder`) are the best fix. Training
 needs a GPU: `notebooks/kaggle_train.ipynb` runs on Kaggle's free one.
+`ghag/space.py` puts the trained model on a private Hugging Face Space, with a page to
+try it and the HTTP address the app sends its sound to.
 
 ```bash
 pip install -e .[dev] && pytest

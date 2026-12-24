@@ -1,4 +1,4 @@
-"""Writes kaggle_train.ipynb. Edit here, then run: python notebooks/make_notebook.py"""
+"""Writes kaggle_train.ipynb and kaggle_space.ipynb. Edit here, then run: python notebooks/make_notebook.py"""
 
 import json
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 REPO = "https://github.com/elyasomarcodes/tv-system"
 BRANCH = "claude/keen-planck-3471lt"
 
-CELLS = [
+TRAIN = [
     ("md", """# غږ — د پښتو کپشن موډل روزل
 
 **مخکې له پیله (یوازې یو ځل):**
@@ -89,19 +89,56 @@ upload()"""),
 ]
 
 
-def main():
+SPACE = [
+    ("md", """# سمّاع — موډل په Hugging Face کې چالانول
+
+دا کتابچه روزل شوی موډل په Hugging Face کې په یوه **شخصي** پاڼه (Space) کې چالانوي. هلته یې ازمویلی شئ، او د «غږلیک» اپ هم له همغه ځایه کپشن اخلي.
+
+**مخکې له پیله:**
+
+1. `Session options` → `Internet` → **On**. `Accelerator` → **None** (GPU ته اړتیا نشته، ستاسو د اوونۍ ساعتونه نه لګېږي).
+2. `Add-ons` → `Secrets` → د `HF_TOKEN` مخې ته نښه ولګوئ.
+3. `Save Version` → **Save & Run All (Commit)** → `Save`.
+
+شاوخوا ۱۵ دقیقې وروسته د لاګ په پای کې د پاڼې پته او د اپ پته لیکل کېږي. هر ځل چې موډل نوی شي، همدا بیا وچلوئ."""),
+    ("code", f"""import os, subprocess, sys
+from kaggle_secrets import UserSecretsClient
+
+def secret(name):
+    try:
+        return UserSecretsClient().get_secret(name)
+    except Exception:
+        return None
+
+assert secret('HF_TOKEN'), 'HF_TOKEN نشته: Add-ons → Secrets کې یې مخې ته نښه ولګوئ'
+for name in ('HF_TOKEN', 'HF_READ_TOKEN'):   # دویم یې یوازې هغه وخت په کار دی چې لاګ یې وغواړي
+    if secret(name):
+        os.environ[name] = secret(name)
+
+def sh(cmd):
+    print('$', cmd, flush=True)
+    subprocess.run(cmd, shell=True, check=True)
+
+sh('git clone -q --depth 1 -b {BRANCH} {REPO} /tmp/ghag')
+os.chdir('/tmp/ghag/asr')
+sh(f'{{sys.executable}} -m pip install -q "huggingface_hub>=2.8,<3"')
+sh(f'{{sys.executable}} -m ghag.space --run ghag-ps-300m --to sammaa')"""),
+]
+
+
+def notebook(name: str, parts: list, gpu: bool):
     cells = []
-    for i, (kind, text) in enumerate(CELLS):
+    for i, (kind, text) in enumerate(parts):
         c = dict(cell_type="markdown" if kind == "md" else "code", id=f"c{i}", metadata={}, source=text.splitlines(True))
         if kind == "code":
             c |= dict(execution_count=None, outputs=[])
         cells.append(c)
     nb = dict(cells=cells, nbformat=4, nbformat_minor=5, metadata=dict(
         kernelspec=dict(name="python3", display_name="Python 3", language="python"), language_info=dict(name="python"),
-        accelerator="GPU"))
-    out = Path(__file__).with_name("kaggle_train.ipynb")
-    out.write_text(json.dumps(nb, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        **(dict(accelerator="GPU") if gpu else {})))
+    Path(__file__).with_name(name).write_text(json.dumps(nb, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
-    main()
+    notebook("kaggle_train.ipynb", TRAIN, gpu=True)
+    notebook("kaggle_space.ipynb", SPACE, gpu=False)

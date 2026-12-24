@@ -20,8 +20,9 @@ from pathlib import Path
 import numpy as np
 
 from . import SAMPLE_RATE
-from .align import Word, words_from_ids
+from .align import Word
 from .captions import FORMATS, to_lines
+from .hear import MIN_PROB, SILENCE_DB, hear
 
 
 @dataclass
@@ -31,8 +32,8 @@ class LiveConfig:
     longest: float = 12.0  # a turn is cut before this
     min_turn: float = 1.0  # shorter turns wait for more words
     keep: float = 0.4  # audio kept in front of the next turn
-    min_prob: float = 0.45  # below this the "words" are music or noise
-    silence_db: float = -55.0
+    min_prob: float = MIN_PROB
+    silence_db: float = SILENCE_DB
 
 
 @dataclass
@@ -53,15 +54,7 @@ class LiveCaptioner:
         self.shown = ""
 
     def _decode(self) -> list[Word]:
-        x = self.buf
-        if len(x) < SAMPLE_RATE // 10 or 20 * np.log10(np.sqrt(np.mean(x**2)) + 1e-9) < self.cfg.silence_db:
-            return []
-        logits, _ = self.model.logits([x])
-        top = logits[0].softmax(-1).max(-1)
-        frame = len(x) / SAMPLE_RATE / logits.shape[1]
-        words = words_from_ids(top.indices.tolist(), top.values.tolist(), frame, self.model.processor.tokenizer,
-                               self.model.model.config.blank_token_id, self.t0)
-        return words if words and np.mean([w.prob for w in words]) >= self.cfg.min_prob else []
+        return hear(self.model, [self.buf], [self.t0], min_prob=self.cfg.min_prob, silence_db=self.cfg.silence_db)[0]
 
     def _drop_before(self, t: float):
         n = int(np.clip((t - self.t0) * SAMPLE_RATE, 0, len(self.buf)))

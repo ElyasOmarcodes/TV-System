@@ -41,17 +41,17 @@ class FakeCtc:
         self.processor = SimpleNamespace(tokenizer=Tokenizer())
         self.model = SimpleNamespace(config=SimpleNamespace(blank_token_id=0))
 
-    def logits(self, clips):
+    def logits(self, clips, langs=None):
         import torch
 
-        (x,) = clips
-        n = max(1, len(x) // FRAME)
-        out = torch.zeros(1, n, len(Tokenizer.vocab))
-        for i in range(n):
-            f = x[i * FRAME : (i + 1) * FRAME]
-            k = 0
-            if np.sqrt(np.mean(f**2)) > 0.05:
-                peak = np.argmax(np.abs(np.fft.rfft(f, 16000)))
-                k = int(np.clip(round((peak - 300) / 200), 1, len(Tokenizer.vocab) - 1))
-            out[0, i, k] = self.confidence
-        return out, [n]
+        frames = [max(1, len(x) // FRAME) for x in clips]
+        out = torch.zeros(len(clips), max(frames), len(Tokenizer.vocab))
+        for row, (x, n) in enumerate(zip(clips, frames)):
+            for i in range(n):
+                f = x[i * FRAME : (i + 1) * FRAME]
+                k = 0
+                if np.sqrt(np.mean(f**2)) > 0.05:
+                    peak = np.argmax(np.abs(np.fft.rfft(f, 16000)))
+                    k = int(np.clip(round((peak - 300) / 200), 1, len(Tokenizer.vocab) - 1))
+                out[row, i, k] = self.confidence
+        return out, frames

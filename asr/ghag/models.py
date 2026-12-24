@@ -27,25 +27,36 @@ class CtcModel:
         import torch
         from transformers import AutoModelForCTC, AutoProcessor
 
-        self.torch, self.device = torch, pick_device(device)
+        self.torch, self.device, self.path = torch, pick_device(device), path
         self.processor = AutoProcessor.from_pretrained(path)
         dtype = torch.float16 if self.device.startswith("cuda") else torch.float32
         self.model = AutoModelForCTC.from_pretrained(path, dtype=dtype).to(self.device).eval()
-        ok = letters(langs)
-        n = self.model.config.vocab_size
-        blank = self.model.config.blank_token_id
-        toks = self.processor.tokenizer.convert_ids_to_tokens(list(range(n)))
-        self.banned = torch.tensor([i != blank and t != " " and t not in ok for i, t in enumerate(toks)], device=self.device)
-        if self.banned.sum() > n - 1 - len(ok) // 2:
-            raise ValueError(f"{path} does not know the letters of {langs}")
+        self.tokens = self.processor.tokenizer.convert_ids_to_tokens(list(range(self.model.config.vocab_size)))
+        self.langs, self._banned = tuple(langs), {}
+        self.banned(self.langs)
 
-    def logits(self, clips: list[np.ndarray]):
+    def banned(self, langs: tuple[str, ...]):
+        """True for every token that none of ``langs`` is written with."""
+        if langs not in self._banned:
+            ok, blank = letters(langs), self.model.config.blank_token_id
+            row = [i != blank and t != " " and t not in ok for i, t in enumerate(self.tokens)]
+            if sum(row) > len(row) - 1 - len(ok) // 2:
+                raise ValueError(f"{self.path} does not know the letters of {langs}")
+            self._banned[langs] = self.torch.tensor(row, device=self.device)
+        return self._banned[langs]
+
+    def shrink(self):
+        """Eight-bit numbers in the big layers: almost twice as fast on a processor, no worse in our tests."""
+        self.model = self.torch.ao.quantization.quantize_dynamic(self.model, {self.torch.nn.Linear}, dtype=self.torch.qint8)
+        return self
+
+    def logits(self, clips: list[np.ndarray], langs=None):
         """(batch, frames, vocab) scores and the number of real frames per clip."""
         x = self.processor(clips, sampling_rate=SAMPLE_RATE, return_tensors="pt", padding=True)
         x = {k: v.to(self.device, self.model.dtype) if v.is_floating_point() else v.to(self.device) for k, v in x.items()}
         with self.torch.inference_mode():
             out = self.model(**x).logits
-        out = out.float().masked_fill(self.banned, -1e4)
+        out = out.float().masked_fill(self.banned(tuple(langs or self.langs)), -1e4)
         longest = max(map(len, clips))
         frames = [max(1, round(out.shape[1] * len(c) / longest)) for c in clips]
         return out, frames
