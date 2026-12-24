@@ -74,6 +74,9 @@ class FakeEngine implements CaptionEngine {
   bool stopped = false;
 
   @override
+  Duration? textDelay;
+
+  @override
   String get label => 'fake';
 
   @override
@@ -94,8 +97,13 @@ class FakeEngine implements CaptionEngine {
   }
 }
 
-BlockInfo info({bool voiced = true, AudioScene scene = AudioScene.speech}) =>
-    BlockInfo(db: voiced ? -20 : -70, voiced: voiced ? 1 : 0, scene: scene, speechScore: 0.8);
+/// Music blocks sound like clear music (no voice-like swings) unless
+/// [speechScore] says otherwise.
+BlockInfo info({bool voiced = true, AudioScene scene = AudioScene.speech, double? speechScore}) => BlockInfo(
+    db: voiced ? -20 : -70,
+    voiced: voiced ? 1 : 0,
+    scene: scene,
+    speechScore: speechScore ?? (scene == AudioScene.music ? 0.05 : 0.8));
 
 AudioBlock block(int i, {bool voiced = true, DateTime? at, AudioScene scene = AudioScene.speech}) =>
     AudioBlock(

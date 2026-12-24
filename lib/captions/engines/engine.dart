@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../types.dart';
 
 /// Something that turns audio blocks into caption text.
@@ -20,10 +22,20 @@ abstract class CaptionEngine {
 
   Future<void> start();
 
+  /// How long after a word its text comes, as measured so far (null: not
+  /// known yet). The session hands audio over this much before it is heard.
+  Duration? get textDelay;
+
   /// Audio in real time, in order. Must not block.
   void add(AudioBlock block);
 
   Future<void> stop();
+}
+
+/// An engine that can leave out sound whose text is there already.
+abstract interface class SkipsAhead {
+  /// Everything before [sample] is written.
+  void skipTo(int sample);
 }
 
 sealed class EngineEvent {
@@ -33,17 +45,32 @@ sealed class EngineEvent {
 /// Text heard so far in the current utterance; replaced by the next
 /// interim or by the final.
 class InterimText extends EngineEvent {
-  const InterimText(this.text);
+  const InterimText(this.text, {this.from, this.to});
   final String text;
+
+  /// The speech it covers so far, in samples of the session's clock.
+  final int? from;
+  final int? to;
 }
 
 /// A finished piece of caption text.
 class FinalText extends EngineEvent {
-  const FinalText(this.text, {this.lang, this.latency, this.phone = false});
+  const FinalText(this.text, {this.lang, this.latency, this.phone = false, this.audio, this.from, this.to, this.model});
   final String text;
   final String? lang;
   final Duration? latency;
   final bool phone;
+
+  /// The speech this text was heard in (16 kHz mono), so the correction
+  /// pass can transcribe it again with a stronger model.
+  final Int16List? audio;
+
+  /// The place of that speech on the session's audio clock, in samples.
+  final int? from;
+  final int? to;
+
+  /// The model that wrote the text.
+  final String? model;
 }
 
 /// Connection state, for the UI and for error messages.

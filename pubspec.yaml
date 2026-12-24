@@ -2,7 +2,7 @@ name: tv_system
 description: "Afghan live TV and radio with live captions (Windows, Android)."
 publish_to: 'none'
 
-version: 0.6.0+6
+version: 1.0.0+10
 
 environment:
   sdk: ^3.14.3
@@ -40,6 +40,9 @@ flutter:
     # Channel directory shipped with the app; refreshed from
     # catalog/channels.json in the GitHub repo when online.
     - assets/catalog.json
+    - assets/ps_lexicon.bin
+    - assets/quran.txt
+    - assets/logos/
 
   # Font binaries are not stored in the GitHub repo (text-only pushes);
   # CI downloads them before building. Locally, place the TTFs here.

@@ -23,6 +23,8 @@ import 'dart:typed_data';
 import 'package:tv_system/captions/capture/capture_api.dart';
 import 'package:tv_system/captions/dsp/segmenter.dart';
 import 'package:tv_system/captions/engines/engine.dart';
+import 'package:tv_system/captions/engines/model_router.dart';
+import 'package:tv_system/captions/engines/refiner.dart';
 import 'package:tv_system/captions/policy.dart';
 import 'package:tv_system/captions/session.dart';
 import 'package:tv_system/captions/types.dart';
@@ -33,8 +35,6 @@ Future<void> main(List<String> argv) async {
   var key = Platform.environment['GEMINI_API_KEY'] ?? '';
   var mode = EngineMode.auto;
   final verbose = args.remove('--verbose');
-  String? liveModel;
-  String? clipModel;
   final ids = <String>[];
   for (var i = 0; i < args.length; i++) {
     if (args[i] == '--seconds') {
@@ -43,10 +43,6 @@ Future<void> main(List<String> argv) async {
       key = args[++i];
     } else if (args[i] == '--mode') {
       mode = EngineMode.values.byName(args[++i]);
-    } else if (args[i] == '--live-model') {
-      liveModel = args[++i];
-    } else if (args[i] == '--clip-model') {
-      clipModel = args[++i];
     } else {
       ids.add(args[i]);
     }
@@ -85,31 +81,41 @@ Future<void> main(List<String> argv) async {
             langs: (c['langs'] as List).cast<String>(),
             isRadio: c['kind'] == 'radio',
           );
-    final defaults = EngineSettings(apiKey: key);
-    final settings = EngineSettings(
-      apiKey: key,
-      mode: mode,
-      liveModel: liveModel ?? defaults.liveModel,
-      clipModel: clipModel ?? defaults.clipModel,
-    );
+    final settings = EngineSettings(apiKey: key, mode: mode);
     final s = CaptionSession(
       target: target,
       capture: isFile ? _fileCapture : null,
       engine: () => key.isEmpty ? _DryEngine(id) : buildEngine(target, settings),
+      refiner: (onResult) {
+        final dump = Platform.environment['DUMP_DIR'];
+        final real = buildRefiner(target, settings, onResult, heard: true);
+        if (dump == null || real == null) return real;
+        return _DumpRefiner(real, dump, onResult, sendToo: Platform.environment['DUMP_ONLY'] != '1');
+      },
+      audible: Platform.environment['AUDIBLE'] == '1',
     );
     final kind = key.isEmpty ? 'audio only' : engineFor(target, settings).name;
     stdout.writeln('▶ $id (${target.langs.join('+')}, $kind) ${target.urls.first}');
-    var lines = 0;
+    final shown = <int>{};
+    final settled = <int>{};
     DateTime? firstAudio;
     s.addListener(() {
       if (firstAudio == null && s.state == SessionState.listening) {
         firstAudio = DateTime.now();
         stdout.writeln('  [$id] audio after ${firstAudio!.difference(started).inMilliseconds} ms');
       }
-      while (lines < s.captions.lines.length) {
-        final l = s.captions.lines[lines++];
+      for (final l in s.captions.lines) {
         final lag = l.latency == null ? '' : ' (+${(l.latency!.inMilliseconds / 1000).toStringAsFixed(1)} s)';
-        stdout.writeln('  [$id] ${l.text}$lag');
+        final t = DateTime.now().difference(started).inMilliseconds / 1000;
+        if (shown.add(l.id)) stdout.writeln('  [$id ${t.toStringAsFixed(1)}] #${l.id} ${l.state.name}: ${l.text}$lag');
+        if ((l.state == TextState.verified || l.state == TextState.kept) && settled.add(l.id) && l.state != TextState.live) {
+          if (l.state == TextState.verified) {
+            stdout.writeln('  [$id ${t.toStringAsFixed(1)}] #${l.id} ✓ ${l.model}: ${l.text}'
+                '${l.liveText == null ? '  (same)' : '\n        live was: ${l.liveText}'}');
+          } else {
+            stdout.writeln('  [$id ${t.toStringAsFixed(1)}] #${l.id} = kept');
+          }
+        }
       }
     });
     sessions.add(s);
@@ -123,6 +129,7 @@ Future<void> main(List<String> argv) async {
         AudioScene.speech => 'S',
         AudioScene.music => 'M',
         AudioScene.phone => 'P',
+      AudioScene.bed => 'B',
         AudioScene.silence => '.',
         AudioScene.unknown => '?',
       });
@@ -135,18 +142,55 @@ Future<void> main(List<String> argv) async {
     s.captions.flush();
     stdout.writeln('■ ${s.target.id}: ${s.state.name} ${s.message ?? ''}\n'
         '  scenes ${scenes[s.target.id]}\n'
-        '  latency ${s.captions.latency?.inMilliseconds ?? '-'} ms · lines ${s.captions.lines.length}');
+        '  latency ${s.captions.latency?.inMilliseconds ?? '-'} ms · lines ${s.captions.lines.length}'
+        ' · checked ${s.checked} · waiting ${s.checking}');
     for (final d in s.debug.where((d) => verbose || d.contains('capture') || d.contains('HTTP') || d.contains('closed') || d.contains('goAway') || d.contains('took over'))) {
       stdout.writeln('  · $d');
     }
   }
   stdout.writeln('memory ${(ProcessInfo.currentRss / 1e6).toStringAsFixed(0)} MB '
       '(start ${(rss0 / 1e6).toStringAsFixed(0)} MB)');
+  if (key.isNotEmpty) {
+    for (final m in routerFor(EngineSettings(apiKey: key)).status(ModelUse.clip).where((m) => m.today > 0 || !m.ready)) {
+      stdout.writeln('  model ${m.info.name}: ${m.today} sent, ${m.ok} ok'
+          '${m.ready ? '' : ', resting (${m.reason?.name}) until ${m.restingUntil}'}');
+    }
+  }
   for (final s in sessions) {
     await s.stop();
   }
   await Future<void>.delayed(const Duration(seconds: 1));
   exit(0);
+}
+
+/// Saves each line's audio and streaming text (for tool/refine_bench.dart).
+class _DumpRefiner extends Refiner {
+  _DumpRefiner(this.real, this.dir, RefineResult onResult, {required this.sendToo})
+      : super(router: real.router, onResult: onResult) {
+    Directory(dir).createSync(recursive: true);
+  }
+
+  final Refiner real;
+  final String dir;
+  final bool sendToo;
+
+  @override
+  void add(RefineJob job) {
+    final n = job.lineId.toString().padLeft(3, '0');
+    File('$dir/line_$n.raw').writeAsBytesSync(job.pcm.buffer.asUint8List(job.pcm.offsetInBytes, job.pcm.lengthInBytes));
+    File('$dir/line_$n.txt').writeAsStringSync(job.liveText);
+    if (sendToo) {
+      real.add(job);
+    } else {
+      onResult(job.lineId, null, null);
+    }
+  }
+
+  @override
+  set watched(bool v) => real.watched = v;
+
+  @override
+  void stop() => real.stop();
 }
 
 /// Shows the clips that would be sent, without sending them.
@@ -161,6 +205,9 @@ class _DryEngine implements CaptionEngine {
 
   @override
   String get label => 'dry run';
+
+  @override
+  Duration? get textDelay => null;
 
   @override
   Stream<EngineEvent> get events => _events.stream;

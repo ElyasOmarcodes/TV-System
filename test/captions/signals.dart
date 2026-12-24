@@ -83,6 +83,10 @@ Int16List musicLike(double seconds, {double level = 0.2}) {
   return out;
 }
 
+/// [a] with [b] under it.
+Int16List mixed(Int16List a, Int16List b) =>
+    Int16List.fromList([for (var i = 0; i < a.length; i++) (a[i] + (i < b.length ? b[i] : 0)).clamp(-32768, 32767)]);
+
 Int16List silence(double seconds) => Int16List((seconds * kSampleRate).round());
 
 Int16List concat(List<Int16List> parts) {

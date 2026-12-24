@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The one colour the app starts on, and the mark on it (lib/ui/intro.dart). -->
+    <color name="page">#131F6B</color>
+    <color name="ink">#FFFFFF</color>
+</resources>

@@ -3,14 +3,19 @@ import 'dart:typed_data';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:tv_system/captions/capture/capture_api.dart';
 import 'package:tv_system/captions/engines/engine.dart';
 import 'package:tv_system/captions/engines/gemini_live.dart';
+import 'package:tv_system/captions/engines/model_router.dart';
+import 'package:tv_system/captions/engines/second_ear.dart';
 import 'package:tv_system/captions/policy.dart';
 import 'package:tv_system/captions/session.dart';
 import 'package:tv_system/captions/types.dart';
 
 import 'fakes.dart';
+import 'second_ear_test.dart' show answer;
 import 'signals.dart';
 
 void main() {
@@ -83,6 +88,64 @@ void main() {
       expect(engine.blocks.length, 100);
       // Audio clock is continuous.
       expect(engine.blocks.last.startSample, 99 * kBlockSamples);
+    });
+  });
+
+  test('with a shared stream, the engine works ahead of the ear, never twice', () {
+    fakeAsync((async) {
+      final route = FakeRoute();
+      double? askedFrom;
+      final s = CaptionSession(
+        target: CaptionTarget(id: 'r1', name: 'Radio', urls: const ['http://a/1']),
+        engine: () => engine,
+        audible: true,
+        lead: const Duration(seconds: 1),
+        router: (url, {from}) async {
+          askedFrom = from?.call();
+          return route;
+        },
+        capture: (url, {userAgent}) {
+          opened.add(url);
+          final c = StreamController<CaptureEvent>();
+          captures.add(c);
+          return c.stream;
+        },
+        clock: () => now,
+      );
+      s.start();
+      async.flushMicrotasks();
+      expect(askedFrom, isNull);
+      expect(opened, ['http://127.0.0.1/x']);
+      // The capture begins at 96 s; the player is at 100 s.
+      route.origin = 96;
+      route.heard = 100;
+      captures.last.add(const CaptureStatus(CaptureState.opening));
+      push(120);
+      async.flushMicrotasks();
+      elapse(async, const Duration(milliseconds: 100));
+      // Everything that is there from what is heard now on (8 s).
+      expect(engine.blocks.length, inInclusiveRange(79, 81));
+      expect(engine.blocks.first.streamTime, closeTo(100, 0.11));
+      // The player is paused: at most 40 s are written in advance.
+      push(400);
+      async.flushMicrotasks();
+      elapse(async, const Duration(seconds: 3));
+      expect(engine.blocks.last.streamTime, closeTo(140, 0.15));
+      // The capture is opened again and repeats 2 s: they are not sent twice.
+      captures.last.add(const CaptureStatus(CaptureState.opening));
+      route.origin = 146;
+      route.heard = 120;
+      push(200);
+      async.flushMicrotasks();
+      elapse(async, const Duration(milliseconds: 100));
+      final times = [for (final b in engine.blocks) b.streamTime!];
+      for (var i = 1; i < times.length; i++) {
+        expect(times[i] - times[i - 1], closeTo(0.1, 0.02));
+      }
+      expect(times.last, closeTo(160, 0.15));
+      s.stop();
+      async.flushMicrotasks();
+      expect(route.closed, isTrue);
     });
   });
 
@@ -159,15 +222,137 @@ void main() {
         engineFor(const CaptionTarget(id: 'd', name: 'd', urls: [], langs: ['ps']),
             const EngineSettings(apiKey: 'k', mode: EngineMode.clips)),
         EngineMode.clips);
-    // Afghan channels switch between Pashto and Dari: let the model detect.
-    expect(liveLanguageCodes(['fa']), isEmpty);
-    expect(liveLanguageCodes(['ps']), isEmpty);
-    expect(liveLanguageCodes(['fa', 'ps']), isEmpty);
+    // Afghan channels switch between Pashto and Dari: both are hinted
+    // (without a hint the model took Pashto for Urdu); never English.
+    expect(liveLanguageCodes(['fa']), ['ps-AF', 'fa-AF']);
+    expect(liveLanguageCodes(['ps']), ['ps-AF', 'fa-AF']);
+    expect(liveLanguageCodes(['ps', 'en']), ['ps-AF', 'fa-AF']);
     expect(liveLanguageCodes(['en']), ['en-US']);
+    expect(liveLanguageCodes(['en', 'ar']), isEmpty);
     final live = buildEngine(const CaptionTarget(id: 'r', name: 'RTA', urls: [], langs: ['ps']),
-        const EngineSettings(apiKey: 'k', transcribeMusic: true)) as GeminiLiveEngine;
+        const EngineSettings(apiKey: 'k')) as GeminiLiveEngine;
     expect(live.config.vocabulary, isEmpty);
     expect(live.config.manualTurns, isTrue);
     expect(live.config.transcribeMusic, isTrue);
+    expect(live.config.afghan, isTrue);
+    expect(live.config.setup.toString(), contains('ps-AF'));
+    final quiet = buildEngine(const CaptionTarget(id: 'r', name: 'RTA', urls: [], langs: ['ps']),
+        const EngineSettings(apiKey: 'k', skipSongs: true)) as GeminiLiveEngine;
+    expect(quiet.config.transcribeMusic, isFalse);
+    // Lines are checked in the accurate mode only.
+    void ignore(int id, String? t, String? m) {}
+    const t = CaptionTarget(id: 'r', name: 'RTA', urls: [], langs: ['ps']);
+    expect(buildRefiner(t, const EngineSettings(apiKey: 'k'), ignore), isNotNull);
+    expect(buildRefiner(t, const EngineSettings(apiKey: 'k', mode: EngineMode.live), ignore), isNull);
+    expect(buildRefiner(t, const EngineSettings(apiKey: 'k', mode: EngineMode.clips), ignore), isNull);
   });
+
+  group('with the second ear', () {
+    late List<int> asked;
+    late List<String> answers;
+    late ModelRouter router;
+
+    CaptionSession twice() => CaptionSession(
+          target: CaptionTarget(id: 'r1', name: 'Radio', urls: const ['http://a/1'], langs: const ['ps', 'fa']),
+          engine: () => engine,
+          ear: (s) => SecondEar(
+            router: router,
+            recent: s.recent,
+            first: s.firstEar,
+            clock: () => now,
+            onHeard: s.onHeard,
+            onMissed: s.onMissed,
+            client: MockClient((r) async {
+              asked.add(r.bodyBytes.length);
+              return answers.isEmpty
+                  ? http.Response('{"error":{"code":500}}', 500)
+                  : http.Response(answers.removeAt(0), 200, headers: {'content-type': 'application/json; charset=utf-8'});
+            }),
+          ),
+          capture: (url, {userAgent}) {
+            final c = StreamController<CaptureEvent>();
+            captures.add(c);
+            return c.stream;
+          },
+          clock: () => now,
+        );
+
+    setUp(() {
+      asked = [];
+      answers = [];
+      router = ModelRouter(apiKey: 'K', clock: () => now, models: const [ModelInfo('ear', ModelUse.ear, 1)]);
+    });
+
+    List<(String, double, double)> words(String t, double from, double step) =>
+        [for (final (i, w) in t.split(' ').indexed) (w, from + i * step, from + i * step + step * 0.8)];
+
+    test('what it hears stands in place of the live text; what the live text missed is written', () {
+      fakeAsync((async) {
+        final s = twice();
+        s.start();
+        async.flushMicrotasks();
+        expect(s.hearsTwice, isTrue);
+        push(400);
+        async.flushMicrotasks();
+        elapse(async, const Duration(milliseconds: 200));
+        engine.emit(const FinalText('سلام درنو اورېدونکو غلط لیکل.', from: 0, to: 5 * kSampleRate));
+        elapse(async, const Duration(milliseconds: 200));
+        expect(s.captions.lines.single.state, TextState.checking);
+        expect(s.checking, 1);
+        answers = [
+          answer([
+            ('spk:0', words('سلام درنو اورېدونکو سم لیکل.', 0.5, 0.9)),
+            ('spk:0', words('دا پوښتنه لومړي غوږ بیخي ونه لیکله.', 12, 1.2)),
+          ]),
+        ];
+        // Nobody listens to this channel: it waits for a long passage.
+        push(1200);
+        async.flushMicrotasks();
+        elapse(async, const Duration(seconds: 2));
+        expect(asked, hasLength(1));
+        final said = [for (final l in s.captions.lines) if (l.kind == LineKind.speech) l];
+        expect(said.map((l) => l.text), ['سلام درنو اورېدونکو سم لیکل.', 'دا پوښتنه لومړي غوږ بیخي ونه لیکله.']);
+        expect(said.every((l) => l.state == TextState.verified && l.speaker != null && l.times != null), isTrue);
+        expect(s.checking, 0);
+        s.stop();
+        async.flushMicrotasks();
+      });
+    });
+
+    test('without requests left the live text is finished at once', () {
+      fakeAsync((async) {
+        final s = twice();
+        s.start();
+        async.flushMicrotasks();
+        push(100);
+        async.flushMicrotasks();
+        elapse(async, const Duration(milliseconds: 200));
+        engine.emit(const FinalText('دا جمله یوازې لومړي غوږ واورېدله.', from: 0, to: 5 * kSampleRate));
+        elapse(async, const Duration(milliseconds: 200));
+        expect(s.captions.lines.single.state, TextState.checking);
+        router.failed('ear', const ModelFailure(RestReason.perDay));
+        elapse(async, const Duration(seconds: 2));
+        expect(s.hearsTwice, isFalse);
+        expect(asked, isEmpty);
+        expect(s.captions.lines.single.state, isNot(TextState.checking));
+        s.stop();
+        async.flushMicrotasks();
+      });
+    });
+  });
+}
+
+class FakeRoute implements AudioRoute {
+  @override
+  Future<(Uint8List, String)?> clip(double from, double to) async => null;
+
+  @override
+  String get url => 'http://127.0.0.1/x';
+  @override
+  double? origin;
+  @override
+  double? heard;
+  bool closed = false;
+  @override
+  void close() => closed = true;
 }

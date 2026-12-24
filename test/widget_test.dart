@@ -14,11 +14,17 @@ import 'package:tv_system/app/scope.dart';
 import 'package:tv_system/app/settings.dart';
 import 'package:tv_system/captions/hub.dart';
 import 'package:tv_system/main.dart';
+import 'package:tv_system/rules/alert.dart';
+import 'package:tv_system/rules/rule.dart';
+import 'package:tv_system/ui/glass.dart';
+import 'package:tv_system/ui/intro.dart';
+import 'package:tv_system/ui/player_pane.dart';
+import 'package:tv_system/ui/rules_page.dart';
 
 final _json = File('assets/catalog.json').readAsStringSync();
 
-Future<AppServices> services() async {
-  SharedPreferences.setMockInitialValues({});
+Future<AppServices> services({bool intro = true}) async {
+  SharedPreferences.setMockInitialValues({'intro.seen': intro});
   final settings = await Settings.load();
   final catalog = Catalog();
   await catalog.load(prefs: settings.prefs, assetJson: _json);
@@ -119,48 +125,182 @@ void main() {
     expect(good.models.values.every((v) => v), isTrue);
   });
 
-  testWidgets('three places; FM search; captions need a key', (tester) async {
+  testWidgets('desktop: FM search; play; captions need a key', (tester) async {
     final s = await services();
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(TvSystemApp(services: s));
+    await tester.pumpWidget(TvSystemApp(services: s, splash: false));
     await tester.pump();
-    expect(find.text('چینلونه'), findsWidgets);
-    expect(find.text('ژوندی متن'), findsWidgets);
-    expect(find.text('تنظیمات'), findsWidgets);
+    for (final place in ['چینلونه', 'لایو', 'خبرداري', 'اصول', 'تنظیمات']) {
+      expect(find.text(place), findsWidgets);
+    }
 
     await tester.enterText(find.byType(TextField).first, '105.2');
     await tester.pump();
     expect(find.text('په FM څپو کې'), findsOneWidget);
-    expect(find.text('د افغانستان ملي راډیو'), findsWidgets);
 
     // Play it, then ask for captions without a key: sent to settings.
     await tester.tap(find.text('د افغانستان ملي راډیو').last);
     await tester.pump();
     expect(s.player.current.value?.id, 'radio-rta');
-    await tester.tap(find.text('ژوندی متن (CC)'));
+    await tester.tap(find.byKey(const Key('cc-button')));
     await tester.pump();
-    expect(s.tab.value, 2);
+    expect(s.tab.value, Tabs.settings);
     expect(s.hub.sessions, isEmpty);
     await s.player.stop();
     await tester.pump(const Duration(seconds: 5));
   });
 
-  testWidgets('phone layout: list, then the player page', (tester) async {
+  testWidgets('phone: glass bar, then the player page; pause shows at once', (tester) async {
     final s = await services();
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(TvSystemApp(services: s));
+    await tester.pumpWidget(TvSystemApp(services: s, splash: false));
     await tester.pump();
-    expect(find.byType(NavigationBar), findsOneWidget);
-    await tester.tap(find.byType(ListTile).evaluate().isEmpty
-        ? find.text(s.catalog.channels.first.name).first
-        : find.byType(ListTile).first);
-    await tester.pumpAndSettle();
-    expect(find.text('ژوندی متن (CC)'), findsOneWidget);
+    expect(find.byType(GlassBar), findsOneWidget);
+    await tester.tap(find.text(s.catalog.channels.first.name).last);
+    // (A connecting line runs forever: pump, do not settle. The pushed
+    // page is offstage for its first frame.)
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(find.byType(PlayerPage), findsOneWidget);
+    expect(find.byKey(const Key('cc-button')), findsOneWidget);
+    s.player.status.value = PlayerStatus.playing;
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('play-button')));
+    expect(s.player.status.value, PlayerStatus.paused);
     await s.player.stop();
     await tester.pump(const Duration(seconds: 5));
   });
+
+  testWidgets('phone: the introduction, page by page, once', (tester) async {
+    final s = await services(intro: false);
+    tester.view.physicalSize = const Size(390, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(TvSystemApp(services: s));
+    await tester.pump();
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 600)); // the splash plays and goes
+    }
+    expect(find.byType(Intro), findsOneWidget);
+    for (var i = 0; i < 6; i++) {
+      await tester.tap(find.byKey(const Key('intro-next')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 700));
+    }
+    await tester.pump(const Duration(seconds: 1));
+    expect(s.settings.introSeen.value, isTrue);
+    expect(find.byType(Intro), findsNothing);
+    expect(find.byType(GlassBar), findsOneWidget);
+  });
+
+  testWidgets('a rule: picked, written, changed; its warning is shown and undone', (tester) async {
+    final s = await services();
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(TvSystemApp(services: s, splash: false));
+    s.tab.value = Tabs.rules;
+    await tester.pump(const Duration(milliseconds: 400));
+    final before = s.settings.rules.value.length;
+
+    // From the ready-made ones.
+    await tester.tap(find.text('له نمونو یې وټاکئ'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.tap(find.text('د قهر خبرې'));
+    await tester.tap(find.text('خوشحاله خبرې'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.text('2 زیات کړئ'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(s.settings.rules.value.length, before + 2);
+
+    // An own one.
+    await tester.tap(find.text('خپل اصل جوړ کړئ'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(find.byType(RuleEditor), findsOneWidget);
+    await tester.enterText(find.byType(TextField).at(0), 'اوبه');
+    await tester.enterText(find.byType(TextField).at(1), 'اوبه، بند');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('save-rule')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 800));
+    final mine = s.settings.rules.value.first;
+    expect(mine.name, 'اوبه');
+    expect(mine.words, ['اوبه', 'بند']);
+
+    // Its warning: on top of any page, then in the list.
+    final a = Alert(
+      id: 'x',
+      ruleId: mine.id,
+      ruleName: mine.name,
+      icon: 'star',
+      severity: Severity.urgent,
+      channelId: 'radio-rta',
+      channelName: 'ملي راډیو',
+      at: DateTime.now(),
+      text: 'د بند اوبه کمې شوې دي',
+      found: ['بند', 'اوبه'],
+    );
+    s.alerts.add(a);
+    s.newAlert.value = a;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('اوبه · ملي راډیو'), findsOneWidget);
+    s.tab.value = Tabs.alerts;
+    await tester.pump(const Duration(seconds: 10)); // the banner goes
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.textContaining('د بند اوبه کمې شوې دي', findRichText: true), findsWidgets);
+    s.alerts.remove(a);
+    s.alerts.restore(a);
+    expect(s.alerts.all.single.id, 'x');
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  for (final size in const [Size(1600, 950), Size(1100, 720), Size(800, 600), Size(390, 780)]) {
+    testWidgets('every page lays out at ${size.width.round()}×${size.height.round()}', (tester) async {
+      final s = await services();
+      s.settings.apiKey.value = 'test-key';
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(TvSystemApp(services: s, splash: false));
+      await tester.pump();
+      // A playing TV channel and a radio, in light and dark.
+      for (final id in ['tv-tolo', 'radio-rta']) {
+        await s.player.play(s.catalog.byId(id)!);
+        for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+          s.settings.themeMode.value = mode;
+          for (final tab in [0, 1, 2, 3, 4]) {
+            s.tab.value = tab;
+            await tester.pump(const Duration(milliseconds: 500));
+          }
+        }
+      }
+      s.tab.value = 0;
+      s.theatre.value = true;
+      await tester.pump(const Duration(milliseconds: 500));
+      // The settings page shows the key's ranked models.
+      s.tab.value = Tabs.settings;
+      await tester.pump(const Duration(milliseconds: 500));
+      if (size.width < 920) {
+        await tester.tap(find.text('کیلي او ماډلونه'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 800));
+      }
+      await tester.drag(find.byType(ListView).last, const Offset(0, -500));
+      await tester.pump();
+      expect(find.text('gemini-transcribe-live-1', skipOffstage: false), findsOneWidget);
+      expect(find.text('gemini-3-flash-preview', skipOffstage: false), findsOneWidget);
+      await s.player.stop();
+      await tester.pump(const Duration(seconds: 5));
+    });
+  }
 }

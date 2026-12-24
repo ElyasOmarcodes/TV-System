@@ -114,6 +114,7 @@ void _worker(_Args a) async {
   }
   _setNumericLocale();
 
+  final relayed = a.url.startsWith('http://127.0.0.1:');
   final name = 'tvsys-$pid-${DateTime.now().microsecondsSinceEpoch}';
   final buf = calloc<Uint8>(65536);
   const blockBytes = kBlockSamples * 2;
@@ -160,9 +161,14 @@ void _worker(_Args a) async {
           'demuxer-max-back-bytes': '0',
           'demuxer-readahead-secs': '4',
           'network-timeout': '15',
-          'user-agent': a.userAgent ?? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) TVSystem/0.6',
-          'demuxer-lavf-o': 'seg_max_retry=5,allowed_extensions=ALL',
-          'stream-lavf-o': 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=4',
+          'user-agent': a.userAgent ?? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) TVSystem/0.8',
+          // The relay's playlist begins exactly where the sound is wanted.
+          'demuxer-lavf-o': 'seg_max_retry=5,allowed_extensions=ALL${relayed ? ',live_start_index=0' : ''}',
+          // Only for one endless file. With HLS, ffmpeg takes the end of
+          // every piece without a stated length for a lost connection and
+          // waits 1 to 4 s each time; the relay reconnects by itself.
+          if (!relayed && !a.url.contains('.m3u8'))
+            'stream-lavf-o': 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=4',
           'idle': 'yes',
           'keep-open': 'no',
           'pause': 'no',

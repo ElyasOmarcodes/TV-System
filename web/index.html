@@ -36,29 +36,27 @@
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="tv_system">
+  <meta name="apple-mobile-web-app-title" content="غږلیک">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>ټي وي سیستم — TV-System</title>
-  <meta name="claude:search" content="A Flutter web app for watching live Afghan TV channels and listening to Afghan radio stations, from inside the country and abroad. A Pashto right-to-left dashboard with a dark side rail, pastel cards, filters by region and category, favourites and search.">
+  <title>غږلیک</title>
+  <meta name="claude:search" content="Ghaglik: Afghan TV channels and radio stations with live Pashto and Dari captions, several channels at once, rules and warnings, FM and satellite data. A Pashto right-to-left interface.">
   <style>
-    html,body{margin:0;height:100%;background:#F7F7F8}
-    @media (prefers-color-scheme: dark){html,body{background:#14151F}}
-    #boot{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;font:16px/1.5 system-ui,sans-serif;color:#8A8FA3}
-    #boot .dot{width:64px;height:64px;border-radius:50%;background:#A70D67;display:grid;place-items:center}
-    #boot .dot::after{content:"";border-left:20px solid #fff;border-top:12px solid transparent;border-bottom:12px solid transparent;margin-left:6px}
-    #boot .bar{width:180px;height:5px;border-radius:5px;background:#ECEEF1;overflow:hidden}
-    #boot .bar i{display:block;height:100%;width:40%;background:#A70D67;border-radius:5px;animation:b 1.2s ease-in-out infinite}
-    @keyframes b{0%{transform:translateX(-110%)}100%{transform:translateX(260%)}}
-    @media (prefers-reduced-motion: reduce){#boot .bar i{animation:none;width:100%}}
+    html,body{margin:0;height:100%;background:linear-gradient(225deg,#2C49D8,#131F6B 50%,#05081A) fixed}
+    #boot{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px;font:800 30px/1.4 system-ui,sans-serif;color:#fff}
+    #boot .v{display:flex;gap:10px;align-items:center;height:80px}
+    #boot .v i{width:12px;border-radius:12px;background:#fff;animation:b .9s ease-in-out infinite alternate}
+    #boot .v i:nth-child(1){height:38px}#boot .v i:nth-child(2){height:74px;animation-delay:.15s}#boot .v i:nth-child(3){height:52px;animation-delay:.3s}#boot .v i:nth-child(4){height:26px;background:#F5A524;animation-delay:.45s}
+    @keyframes b{to{transform:scaleY(.5)}}
+    @media (prefers-reduced-motion: reduce){#boot .v i{animation:none}}
   </style>
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
-  <div id="boot" dir="rtl"><div class="dot"></div><div>ټي وي سیستم پرانیستل کېږي…</div><div class="bar"><i></i></div></div>
+  <div id="boot" dir="rtl"><div class="v"><i></i><i></i><i></i><i></i></div><div>غږلیک</div></div>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader

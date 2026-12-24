@@ -15,6 +15,9 @@ class Channel {
     this.sources = const [],
     this.logo,
     this.fm,
+    this.about = '',
+    this.web,
+    this.sats = const [],
     this.custom = false,
   }) : search = _fold('$name $latin $id ${fm ?? ''}');
 
@@ -33,6 +36,12 @@ class Channel {
         ],
         logo: j['logo'] as String?,
         fm: j['fm'] as String?,
+        about: j['about'] as String? ?? '',
+        web: j['web'] as String?,
+        sats: [
+          for (final s in (j['sat'] as List?) ?? const [])
+            if (s is Map<String, dynamic>) SatEntry.fromJson(s),
+        ],
         custom: custom,
       );
 
@@ -55,6 +64,15 @@ class Channel {
   /// "105.2 FM" when the station is also on air in Afghanistan.
   final String? fm;
 
+  /// One sentence about the station.
+  final String about;
+
+  /// Its website.
+  final String? web;
+
+  /// Where a dish receives it.
+  final List<SatEntry> sats;
+
   /// Added by the user in Settings.
   final bool custom;
 
@@ -63,6 +81,9 @@ class Channel {
 
   bool get isRadio => kind == ChannelKind.radio;
   bool get playable => sources.isNotEmpty;
+
+  /// Known by its wave only: heard through an FM receiver.
+  bool get waveOnly => sources.isNotEmpty && sources.every((s) => s.startsWith('fm://'));
 
   CaptionTarget get captionTarget =>
       CaptionTarget(id: id, name: name, urls: sources, langs: langs, isRadio: isRadio);
@@ -80,14 +101,65 @@ class Channel {
   String get langLabel => langs.map(langName).join(' · ');
 }
 
+/// A satellite transponder a channel is on.
+class SatEntry {
+  const SatEntry({
+    required this.sat,
+    required this.position,
+    required this.mhz,
+    required this.pol,
+    this.sr,
+    this.fec,
+    this.system = '',
+    this.confirmed = false,
+    this.date = '',
+  });
+
+  factory SatEntry.fromJson(Map<String, dynamic> j) => SatEntry(
+        sat: j['sat'] as String? ?? '',
+        position: j['pos'] as String? ?? '',
+        mhz: (j['mhz'] as num?)?.toInt() ?? 0,
+        pol: j['pol'] as String? ?? '',
+        sr: (j['sr'] as num?)?.toInt(),
+        fec: j['fec'] as String?,
+        system: j['system'] as String? ?? '',
+        confirmed: j['confirmed'] == true,
+        date: j['date'] as String? ?? '',
+      );
+
+  /// "Yahsat 1A", at "52.5°E".
+  final String sat;
+  final String position;
+
+  /// Downlink in MHz, polarisation (H or V), symbol rate in kS/s.
+  final int mhz;
+  final String pol;
+  final int? sr;
+  final String? fec;
+
+  /// "DVB-S2 8PSK".
+  final String system;
+
+  /// Seen in a frequency list that is kept up to date; else from an
+  /// older or second-hand list.
+  final bool confirmed;
+
+  /// When the list was updated.
+  final String date;
+
+  /// As it is typed into a receiver.
+  String get tuning => '$mhz $pol${sr == null ? '' : ' $sr'}${fec == null ? '' : ' $fec'}';
+}
+
 /// An FM frequency heard somewhere in Afghanistan.
 class FmEntry {
-  FmEntry({required this.mhz, required this.place, required this.name, this.channelId, this.unconfirmed = false});
+  FmEntry({required this.mhz, required this.place, required this.name, this.latin = '', this.channelId, this.unconfirmed = false});
 
   factory FmEntry.fromJson(Map<String, dynamic> j) => FmEntry(
         mhz: (j['mhz'] as num).toDouble(),
         place: j['place'] as String? ?? '',
         name: j['name'] as String? ?? '',
+        latin: j['latin'] as String? ?? '',
         channelId: j['channel'] as String?,
         unconfirmed: j['unconfirmed'] == true,
       );
@@ -97,6 +169,7 @@ class FmEntry {
   /// Province id ("kabul", "logar").
   final String place;
   final String name;
+  final String latin;
 
   /// The channel with an online stream, when there is one.
   final String? channelId;

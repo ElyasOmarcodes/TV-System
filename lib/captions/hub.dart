@@ -1,10 +1,11 @@
+import 'capture/capture.dart';
 import 'observable.dart';
 import 'policy.dart';
 import 'session.dart';
 
-/// All running caption sessions: the channel being watched plus up to
-/// three more read in the monitor (four in all, so phone data, CPU and
-/// the Gemini free tier stay within reason).
+/// All running caption sessions: the channel being watched plus the
+/// others read beside it: eight in all, which is what one free Gemini key
+/// carried in tests (nine of sixteen tries started, eight ran on).
 ///
 /// Only one session is "audible": the one whose player is heard. Its
 /// audio is paced in step with the player; the others run as fast as
@@ -12,11 +13,14 @@ import 'session.dart';
 class CaptionHub with Observable {
   CaptionHub({required this.settings, this.transcriptDir});
 
-  static const maxSessions = 4;
+  static const maxSessions = 8;
 
   /// Read when a session starts (so a new key applies to new sessions).
   EngineSettings Function() settings;
   String? transcriptDir;
+
+  /// Shares the player's download with the captions.
+  AudioRouter? router;
 
   final Map<String, CaptionSession> _sessions = {};
 
@@ -28,7 +32,7 @@ class CaptionHub with Observable {
 
   bool get full => _sessions.length >= maxSessions;
 
-  /// Starts captions for [target]. Returns null when four already run.
+  /// Starts captions for [target]. Returns null when [maxSessions] run.
   CaptionSession? start(CaptionTarget target, {bool audible = false}) {
     final existing = _sessions[target.id];
     if (existing != null) {
@@ -41,11 +45,17 @@ class CaptionHub with Observable {
     final session = CaptionSession(
       target: target,
       engine: () => buildEngine(target, s),
+      refiner: (onResult) => buildRefiner(target, s, onResult, heard: audible),
+      passage: (audio, onResult) => buildPassage(target, s, audio, onResult),
+      ear: (session) => buildSecondEar(target, s, session.recent,
+          onHeard: session.onHeard, onMissed: session.onMissed, first: session.firstEar, heard: audible),
+      checkWhenNotHeard: s.check == CheckScope.all,
       audible: audible,
       // Clip captions need a whole clip plus a request: feed them a little
       // ahead of the player so the text lands while the words are heard.
-      lead: kind == EngineMode.clips ? const Duration(seconds: 2) : const Duration(milliseconds: 300),
+      lead: kind == EngineMode.clips ? const Duration(seconds: 2) : const Duration(milliseconds: 1300),
       transcriptDir: transcriptDir,
+      router: router,
     );
     _sessions[target.id] = session;
     if (audible) setAudible(target.id);

@@ -1,138 +1,95 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
 import '../dsp/segmenter.dart';
+import '../text_fix.dart';
 import '../types.dart';
 import 'engine.dart';
+import 'gemini_request.dart';
+import 'model_router.dart';
+
+export 'gemini_request.dart' show cleanModelText;
 
 /// Settings for [GeminiChunkEngine].
 class GeminiChunkConfig {
   const GeminiChunkConfig({
     required this.apiKey,
-    this.model = 'gemini-3.5-flash-lite',
+    this.router,
+    this.model = 'gemini-3-flash-preview',
     this.channelName = '',
     this.languages = const [],
-    this.vocabulary = const [],
-    this.transcribeMusic = false,
-    this.requestsPerMinute = 15,
+    this.afghan = false,
+    this.latinOk = true,
+    this.transcribeMusic = true,
     this.host = 'generativelanguage.googleapis.com',
   });
 
   final String apiKey;
 
-  /// Any Gemini model that accepts audio; Flash-Lite is the fastest and
-  /// cheapest.
+  /// Picks the best model that is not resting, shared by every channel.
+  final ModelRouter? router;
+
+  /// The model when there is no [router].
   final String model;
   final String channelName;
 
   /// Language names for the prompt, e.g. ['Pashto', 'Dari'].
   final List<String> languages;
-  final List<String> vocabulary;
 
-  /// Also send clips the analyser hears as music (songs, lyrics).
+  /// Pashto/Dari channel: Urdu letters and foreign scripts are fixed.
+  final bool afghan;
+
+  /// Latin words are normal speech (the channel has English).
+  final bool latinOk;
+
+  /// Also send clips the analyser hears as music. Off: only clear music
+  /// (no voice-like sound in the clip) is skipped.
   final bool transcribeMusic;
-
-  /// Requests a minute for this model, shared by every channel: the free
-  /// tier allows 15 per model per project. Clips that wait are joined, so
-  /// fewer, longer requests carry all the speech.
-  final int requestsPerMinute;
   final String host;
 
-  Uri get uri => Uri.https(host, '/v1beta/models/$model:generateContent');
-
-  /// Gemini 3 models think before answering unless told not to: 6 s for a
-  /// short clip by default, 0.4 s with the minimal level (measured).
-  bool get thinksByDefault => model.startsWith('gemini-3');
+  Uri uriFor(String model) => Uri.https(host, '/v1beta/models/$model:generateContent');
 }
 
-/// Request starts per model, shared by all channels in the app, so several
-/// channels on the free tier do not run into its per-minute limit; a
-/// quota error on one channel pauses them all.
-class RequestPacer {
-  RequestPacer(this.perMinute, {DateTime Function()? clock}) : _now = clock ?? DateTime.now;
-
-  static final _byModel = <String, RequestPacer>{};
-
-  /// The pacer every engine using [model] shares.
-  static RequestPacer of(String model, int perMinute) =>
-      _byModel.putIfAbsent(model, () => RequestPacer(perMinute))..perMinute = perMinute;
-
-  int perMinute;
-  final DateTime Function() _now;
-  final _starts = <DateTime>[];
-  DateTime? _pausedUntil;
-
-  /// Takes a request slot if one is free now.
-  bool tryTake() {
-    if (wait() > Duration.zero) return false;
-    _starts.add(_now());
-    return true;
-  }
-
-  /// How long until a slot is free.
-  Duration wait() {
-    final now = _now();
-    final paused = _pausedUntil;
-    if (paused != null && now.isBefore(paused)) return paused.difference(now);
-    _starts.removeWhere((t) => now.difference(t) >= const Duration(minutes: 1));
-    if (perMinute <= 0 || _starts.length < perMinute) return Duration.zero;
-    return const Duration(minutes: 1) - now.difference(_starts.first);
-  }
-
-  /// After a quota error: no request on this model until [until].
-  void pause(DateTime until) {
-    final p = _pausedUntil;
-    if (p == null || until.isAfter(p)) _pausedUntil = until;
-  }
-}
-
-/// The wait Google asks for in a quota error (RetryInfo, e.g. "36s").
-Duration? retryDelayOf(String body) {
-  try {
-    final details = ((jsonDecode(body) as Map<String, dynamic>)['error'] as Map<String, dynamic>)['details'];
-    for (final d in (details as List).cast<Map<String, dynamic>>()) {
-      final delay = d['retryDelay'];
-      if ('${d['@type']}'.endsWith('RetryInfo') && delay is String) {
-        final s = double.tryParse(delay.replaceAll('s', ''));
-        if (s != null) return Duration(milliseconds: (s * 1000).round());
-      }
-    }
-  } catch (_) {}
-  return null;
-}
-
-/// Clip-by-clip captions with a general Gemini audio model: speech is cut
-/// at pauses into 2-6 s clips ([Segmenter]) and each clip is sent to
-/// `generateContent` as a WAV file.
+/// Clip-by-clip captions with Gemini's audio models: speech is cut at
+/// pauses into 2-6 s clips ([Segmenter]) and sent to `generateContent` as
+/// WAV, to the best model the [ModelRouter] has free.
 ///
-/// A choice in the settings (the streaming engine is the default). Delay
-/// is about one clip plus the request (2-8 s); clips the analyser hears as
-/// music are skipped, which saves money and stops the model from "hearing"
-/// words in songs.
+/// - clips that wait go together in one request (one answer per clip, as
+///   JSON), so a busy minute needs fewer requests and nothing is dropped;
+/// - a model that is resting, overloaded or answers badly hands the clip
+///   to the next one;
+/// - text is shown in the order the clips were spoken.
 class GeminiChunkEngine implements CaptionEngine {
-  GeminiChunkEngine(this.config, {http.Client? client, DateTime Function()? clock, RequestPacer? pacer})
+  GeminiChunkEngine(this.config, {http.Client? client, DateTime Function()? clock})
       : _client = client ?? http.Client(),
         _ownsClient = client == null,
-        _now = clock ?? DateTime.now,
-        // An engine with its own clock (tests) gets its own pacer.
-        _pacer = pacer ??
-            (clock == null
-                ? RequestPacer.of(config.model, config.requestsPerMinute)
-                : RequestPacer(config.requestsPerMinute, clock: clock));
-
-  final RequestPacer _pacer;
-  Timer? _paceTimer;
+        _now = clock ?? DateTime.now {
+    _router = config.router ??
+        ModelRouter(
+          apiKey: config.apiKey,
+          clock: _now,
+          models: [
+            builtInModels.firstWhere((m) => m.name == config.model,
+                orElse: () => ModelInfo(config.model, ModelUse.clip, 1,
+                    systemPrompt: !config.model.contains('transcribe'), batch: !config.model.contains('transcribe'))),
+          ],
+        );
+  }
 
   final GeminiChunkConfig config;
   final http.Client _client;
   final bool _ownsClient;
   final DateTime Function() _now;
+  late final ModelRouter _router;
+
+  /// A clip has to end before it can be sent.
+  @override
+  Duration? get textDelay => null;
 
   @override
-  String get label => 'Gemini ${config.model}';
+  String get label => 'Gemini ${_lastModel ?? config.router?.models(ModelUse.clip).firstOrNull?.name ?? config.model}';
 
   final _events = StreamController<EngineEvent>.broadcast();
   final _segmenter = Segmenter();
@@ -146,10 +103,10 @@ class GeminiChunkEngine implements CaptionEngine {
   int _nextToEmit = 0;
   int _inFlight = 0;
   final Map<int, FinalText?> _done = {};
-  final List<(int, SpeechSegment)> _queue = [];
+  final List<_Clip> _queue = [];
   String _previous = '';
-  DateTime? _coolDownUntil;
-  int _rateLimited = 0;
+  String? _lastModel;
+  Timer? _wait;
 
   /// Requests sent (for tests and the usage counter).
   int requests = 0;
@@ -164,117 +121,134 @@ class GeminiChunkEngine implements CaptionEngine {
     if (_stopped || _failed) return;
     final seg = _segmenter.add(block);
     if (seg == null) return;
-    // Skip only clear music: both the scene and the clip's own sound say so.
-    if (!config.transcribeMusic && seg.musicShare > 0.5 && seg.speechScore < 0.25) return;
+    if (!config.transcribeMusic && (seg.speechScore < 0.1 || seg.musicShare > 0.6 && seg.speechScore < 0.35)) return;
     if (seg.voicedShare < 0.25) return;
-    _queue.add((_seq++, seg));
+    _queue.add(_Clip(_seq++, seg));
     _pump();
   }
 
   void _pump() {
-    final cooling = _coolDownUntil != null && _now().isBefore(_coolDownUntil!);
-    // Falling behind: join waiting clips into one request instead of
-    // dropping speech.
-    while (_queue.length > 2) {
-      final (s1, a) = _queue.removeAt(0);
-      final (s2, b) = _queue.removeAt(0);
-      _done[s1] = null; // nothing of its own to show
-      _queue.insert(0, (s2, _join(a, b)));
-    }
-    while (!cooling && _inFlight < 2 && _queue.isNotEmpty && _pacer.tryTake()) {
-      final (seq, seg) = _queue.removeAt(0);
+    if (_stopped || _failed) return;
+    while (_inFlight < 2 && _queue.isNotEmpty) {
+      final first = _queue.first;
+      final model = _router.pick(ModelUse.clip, exclude: first.tried);
+      if (model == null) {
+        final wait = _router.untilReady(ModelUse.clip);
+        _wait?.cancel();
+        _wait = Timer(wait < const Duration(milliseconds: 500) ? const Duration(milliseconds: 500) : wait, _pump);
+        if (_queue.length > 1) _emit(const EngineDebug('every model is resting; clips wait'));
+        break;
+      }
+      // Clips that wait go in one request (up to 4, about 24 s of audio).
+      final batch = <_Clip>[_queue.removeAt(0)];
+      var audio = first.seg.duration;
+      while (model.batch && batch.length < 4 && _queue.isNotEmpty) {
+        final next = _queue.first;
+        if (next.tried.contains(model.name) || audio + next.seg.duration > const Duration(seconds: 24)) break;
+        audio += next.seg.duration;
+        batch.add(_queue.removeAt(0));
+      }
       _inFlight++;
-      _transcribe(seq, seg);
-    }
-    if (_queue.isNotEmpty && !cooling && _inFlight < 2 && (_paceTimer == null || !_paceTimer!.isActive)) {
-      // The minute's requests are used up: try again when a slot is free.
-      _paceTimer = Timer(_pacer.wait() + const Duration(milliseconds: 50), () {
-        if (!_stopped) _pump();
-      });
+      unawaited(_transcribe(model, batch));
     }
     _emit(EnginePending(_inFlight + _queue.length));
   }
 
-  SpeechSegment _join(SpeechSegment a, SpeechSegment b) {
-    final pcm = Int16List(a.pcm.length + b.pcm.length)
-      ..setRange(0, a.pcm.length, a.pcm)
-      ..setRange(a.pcm.length, a.pcm.length + b.pcm.length, b.pcm);
-    return SpeechSegment(
-      pcm: pcm,
-      startSample: a.startSample,
-      voicedShare: (a.voicedShare + b.voicedShare) / 2,
-      musicShare: (a.musicShare + b.musicShare) / 2,
-      phone: a.phone || b.phone,
-      endedAt: b.endedAt,
-      speechScore: a.speechScore > b.speechScore ? a.speechScore : b.speechScore,
-    );
-  }
-
-  Future<void> _transcribe(int seq, SpeechSegment seg) async {
-    FinalText? result;
+  Future<void> _transcribe(ModelInfo model, List<_Clip> batch) async {
+    final started = _now();
+    var retry = <_Clip>[];
     try {
       requests++;
+      final body = transcribeRequest(
+        model,
+        [for (final c in batch) c.seg.pcm],
+        TranscribeHints(
+          channel: config.channelName,
+          languages: config.languages,
+          before: _previous,
+          phone: batch.any((c) => c.seg.phone),
+        ),
+      );
+      final audio = batch.fold<Duration>(Duration.zero, (s, c) => s + c.seg.duration);
       final res = await _client
           .post(
-            config.uri,
-            headers: {
-              'content-type': 'application/json',
-              'x-goog-api-key': config.apiKey,
-            },
-            body: jsonEncode(_request(seg)),
+            config.uriFor(model.name),
+            headers: {'content-type': 'application/json', 'x-goog-api-key': config.apiKey},
+            body: jsonEncode(body),
           )
-          .timeout(const Duration(seconds: 25));
+          .timeout(const Duration(seconds: 12) + audio * 0.5);
       if (res.statusCode == 200) {
-        final text = _textOf(res.body);
-        if (text.isNotEmpty) {
-          result = FinalText(text, latency: _now().difference(seg.endedAt), phone: seg.phone);
-          _previous = text;
+        final texts = transcriptsOf(res.body, batch.length);
+        if (texts == null) {
+          _router.failed(model.name, const ModelFailure(RestReason.failing));
+          for (final c in batch) {
+            c.tried.add(model.name);
+          }
+          retry = batch;
+        } else {
+          _router.succeeded(model.name, _now().difference(started));
+          _lastModel = model.name;
+          for (var i = 0; i < batch.length; i++) {
+            final c = batch[i];
+            var text = texts[i].replaceAll(RegExp(r'\s+'), ' ').trim();
+            if (config.afghan) text = fixAfghanScript(text);
+            if (looksLikeJunk(text, latinOk: config.latinOk)) text = '';
+            if (text.isNotEmpty) {
+              _previous = text;
+              _done[c.seq] = FinalText(text, latency: _now().difference(c.seg.endedAt), phone: c.seg.phone, model: model.name, from: c.seg.startSample, to: c.seg.startSample + c.seg.pcm.length);
+            } else {
+              _done[c.seq] = null;
+            }
+          }
         }
-        _rateLimited = 0;
       } else {
-        _onError(res.statusCode, res.body);
+        final f = ModelFailure.fromHttp(res.statusCode, res.body);
+        var message = res.body;
+        try {
+          message = '${((jsonDecode(res.body) as Map<String, dynamic>)['error'] as Map<String, dynamic>)['message']}';
+        } catch (_) {}
+        _emit(EngineDebug('${model.name}: HTTP ${res.statusCode} ${message.length > 200 ? message.substring(0, 200) : message}'));
+        if (f != null) {
+          _router.failed(model.name, f);
+          if (!f.noSystemPrompt && !f.noBatch) {
+            for (final c in batch) {
+              c.tried.add(model.name);
+            }
+          }
+          retry = batch;
+        } else if (isFatalGeminiError(res.statusCode, message)) {
+          _failed = true;
+          _queue.clear();
+          _emit(EngineStatus(EngineState.failed, explainGeminiError(message, httpStatus: res.statusCode)));
+        } else {
+          for (final c in batch) {
+            c.tried.add(model.name);
+          }
+          retry = batch;
+        }
       }
     } on TimeoutException {
-      _emit(const EngineDebug('request timed out'));
+      _emit(EngineDebug('${model.name}: no answer in time'));
+      _router.failed(model.name, const ModelFailure(RestReason.overloaded));
+      for (final c in batch) {
+        c.tried.add(model.name);
+      }
+      retry = batch;
     } catch (e) {
       _emit(EngineStatus(EngineState.reconnecting, 'د شبکې ستونزه: $e'));
+      retry = batch;
+      await Future<void>.delayed(const Duration(seconds: 2));
     }
     _inFlight--;
-    _done[seq] = result;
+    for (final c in retry.reversed) {
+      if (c.tried.length >= 4 || _failed) {
+        _done[c.seq] = null; // no model could do it
+      } else {
+        _queue.insert(0, c);
+      }
+    }
     _flushInOrder();
     if (!_stopped) _pump();
-  }
-
-  void _onError(int status, String body) {
-    String message = body;
-    try {
-      final e = (jsonDecode(body) as Map<String, dynamic>)['error'] as Map<String, dynamic>;
-      message = '${e['message'] ?? body}';
-    } catch (_) {}
-    _emit(EngineDebug('HTTP $status ${message.length > 300 ? message.substring(0, 300) : message}'));
-    if (status == 429 || status == 503) {
-      // Back off and send longer clips so fewer requests are needed.
-      _rateLimited++;
-      // Wait as long as Google asks (a quota error says so), else back off.
-      var wait = Duration(seconds: 2 << _rateLimited.clamp(0, 4));
-      final asked = retryDelayOf(body);
-      if (asked != null && asked > wait) wait = asked > const Duration(seconds: 90) ? const Duration(seconds: 90) : asked;
-      _coolDownUntil = _now().add(wait);
-      if (status == 429) _pacer.pause(_coolDownUntil!);
-      _segmenter
-        ..target = const Duration(milliseconds: 6000)
-        ..max = const Duration(milliseconds: 9000);
-      _emit(EngineStatus(EngineState.reconnecting, explainGeminiError(message, httpStatus: status)));
-      Timer(_coolDownUntil!.difference(_now()), () {
-        if (!_stopped) _pump();
-      });
-      return;
-    }
-    if (isFatalGeminiError(status, message)) {
-      _failed = true;
-      _queue.clear();
-      _emit(EngineStatus(EngineState.failed, explainGeminiError(message, httpStatus: status)));
-    }
   }
 
   /// Shows results in the order the clips were spoken.
@@ -286,67 +260,10 @@ class GeminiChunkEngine implements CaptionEngine {
     }
   }
 
-  Map<String, Object?> _request(SpeechSegment seg) {
-    final wav = wavBytes(seg.pcm);
-    final langs = config.languages.isEmpty ? 'Pashto or Dari' : config.languages.join(' or ');
-    final hints = [
-      if (config.channelName.isNotEmpty) 'Channel: ${config.channelName}.',
-      // A hint, not an order: a forced language made the model write
-      // invented Pashto for an Uzbek programme on a Pashto channel.
-      'The channel mostly speaks $langs, but write the language actually spoken.',
-      if (seg.phone) 'This clip is a caller on a telephone line.',
-      if (config.vocabulary.isNotEmpty) 'Names and terms that may occur: ${config.vocabulary.take(80).join(', ')}.',
-      if (_previous.isNotEmpty) 'The caption before this clip was: «${_tail(_previous)}». Do not repeat it.',
-    ].join(' ');
-    return {
-      'systemInstruction': {
-        'parts': [
-          {'text': captionSystemPrompt},
-        ],
-      },
-      'contents': [
-        {
-          'role': 'user',
-          'parts': [
-            {
-              'inlineData': {'mimeType': 'audio/wav', 'data': base64Encode(wav)},
-            },
-            {'text': 'Transcribe this clip. $hints'},
-          ],
-        },
-      ],
-      'generationConfig': {
-        'temperature': 0,
-        'maxOutputTokens': 512,
-        if (config.thinksByDefault) 'thinkingConfig': {'thinkingLevel': 'minimal'},
-      },
-    };
-  }
-
-  static String _tail(String s) => s.length <= 120 ? s : s.substring(s.length - 120);
-
-  /// The text of the first candidate, cleaned of quotes and markers the
-  /// model sometimes adds.
-  static String _textOf(String body) {
-    final j = jsonDecode(body) as Map<String, dynamic>;
-    final cands = j['candidates'] as List<dynamic>?;
-    if (cands == null || cands.isEmpty) return '';
-    final parts = ((cands.first as Map<String, dynamic>)['content'] as Map<String, dynamic>?)?['parts']
-        as List<dynamic>?;
-    if (parts == null) return '';
-    final text = parts
-        .whereType<Map<String, dynamic>>()
-        .where((p) => p['thought'] != true)
-        .map((p) => p['text'] as String? ?? '')
-        .join()
-        .trim();
-    return cleanModelText(text);
-  }
-
   @override
   Future<void> stop() async {
     _stopped = true;
-    _paceTimer?.cancel();
+    _wait?.cancel();
     _queue.clear();
     _emit(const EngineStatus(EngineState.stopped));
     await _events.close();
@@ -358,33 +275,13 @@ class GeminiChunkEngine implements CaptionEngine {
   }
 }
 
-/// The instruction every clip request carries.
-const captionSystemPrompt =
-    'You write live captions for Afghan television and radio. Write exactly the '
-    'words spoken in the audio, in the language they are spoken (Pashto, Dari or '
-    'Persian, English, Arabic or Urdu) and in that language\'s own script. Never '
-    'translate, summarize, explain, or add words. Write numbers as digits. If '
-    'there is no clear speech (music, singing, noise or silence), reply with '
-    'nothing at all. Reply with the transcript only, without quotes or labels.';
+class _Clip {
+  _Clip(this.seq, this.seg);
 
-/// Removes wrappers models add around a transcript and answers that mean
-/// "no speech".
-String cleanModelText(String text) {
-  var t = text.trim();
-  if (t.startsWith('```')) {
-    t = t.replaceAll(RegExp(r'^```[a-z]*\s*|```$'), '').trim();
-  }
-  for (final q in ['"', '«', '“']) {
-    final end = switch (q) { '«' => '»', '“' => '”', _ => '"' };
-    if (t.length > 2 && t.startsWith(q) && t.endsWith(end)) {
-      t = t.substring(1, t.length - 1).trim();
-    }
-  }
-  final lower = t.toLowerCase();
-  const empty = [
-    'no speech', '[no speech]', '(no speech)', 'silence', '[silence]', '[music]',
-    '(music)', 'music', '[موسیقی]', '[موسیقي]', 'nothing', '...', '…',
-  ];
-  if (empty.contains(lower)) return '';
-  return t;
+  final int seq;
+  final SpeechSegment seg;
+
+  /// Models that failed on this clip.
+  final tried = <String>{};
 }
+
