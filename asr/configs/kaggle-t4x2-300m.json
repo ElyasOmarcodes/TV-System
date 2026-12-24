@@ -1,0 +1,10 @@
+{
+  "base": "hf-audio/omniasr-ctc-300m-v2",
+  "out": "out/ps-300m",
+  "precision": "fp16",
+  "batch_seconds": 90,
+  "accumulate": 4,
+  "lr": 5e-5,
+  "max_steps": 10000,
+  "max_hours": 8.3
+}

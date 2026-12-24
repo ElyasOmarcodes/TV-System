@@ -1,0 +1,11 @@
+{
+  "base": "hf-audio/omniasr-ctc-1b-v2",
+  "out": "out/ps-1b",
+  "precision": "fp16",
+  "optimizer": "adamw8bit",
+  "batch_seconds": 40,
+  "accumulate": 8,
+  "lr": 3e-5,
+  "max_steps": 10000,
+  "max_hours": 8.3
+}

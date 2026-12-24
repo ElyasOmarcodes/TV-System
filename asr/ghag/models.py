@@ -1,0 +1,95 @@
+"""One interface over the open speech models we compare, train and serve."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from . import LANGS, SAMPLE_RATE
+from .text import letters
+
+WHISPER_LANG = {"ps": "pashto", "fa": "persian", "ar": "arabic", "en": "english"}
+
+
+def pick_device(device: str | None = None) -> str:
+    import torch
+
+    return device or ("cuda" if torch.cuda.is_available() else "cpu")
+
+
+class CtcModel:
+    """omniASR-CTC models: the base ones and our own.
+
+    The base model knows 1,600 languages and, on songs and noise, drifts into
+    the wrong script. ``langs`` limits it to the letters of those languages.
+    """
+
+    def __init__(self, path: str, device=None, langs=LANGS):
+        import torch
+        from transformers import AutoModelForCTC, AutoProcessor
+
+        self.torch, self.device = torch, pick_device(device)
+        self.processor = AutoProcessor.from_pretrained(path)
+        dtype = torch.float16 if self.device.startswith("cuda") else torch.float32
+        self.model = AutoModelForCTC.from_pretrained(path, dtype=dtype).to(self.device).eval()
+        ok = letters(langs)
+        n = self.model.config.vocab_size
+        blank = self.model.config.blank_token_id
+        toks = self.processor.tokenizer.convert_ids_to_tokens(list(range(n)))
+        self.banned = torch.tensor([i != blank and t != " " and t not in ok for i, t in enumerate(toks)], device=self.device)
+        if self.banned.sum() > n - 1 - len(ok) // 2:
+            raise ValueError(f"{path} does not know the letters of {langs}")
+
+    def logits(self, clips: list[np.ndarray]):
+        """(batch, frames, vocab) scores and the number of real frames per clip."""
+        x = self.processor(clips, sampling_rate=SAMPLE_RATE, return_tensors="pt", padding=True)
+        x = {k: v.to(self.device, self.model.dtype) if v.is_floating_point() else v.to(self.device) for k, v in x.items()}
+        with self.torch.inference_mode():
+            out = self.model(**x).logits
+        out = out.float().masked_fill(self.banned, -1e4)
+        longest = max(map(len, clips))
+        frames = [max(1, round(out.shape[1] * len(c) / longest)) for c in clips]
+        return out, frames
+
+    def transcribe(self, clips, langs=None) -> list[str]:
+        logits, frames = self.logits(clips)
+        ids = logits.argmax(-1).cpu()
+        return [self.decode(row[:n].tolist()) for row, n in zip(ids, frames)]
+
+    def decode(self, ids: list[int]) -> str:
+        return self.processor.tokenizer.decode(ids, skip_special_tokens=True).strip()
+
+
+class WhisperModel:
+    def __init__(self, path: str, device=None):
+        import torch
+        from transformers import WhisperForConditionalGeneration, WhisperProcessor
+
+        self.torch, self.device = torch, pick_device(device)
+        self.processor = WhisperProcessor.from_pretrained(path)
+        dtype = torch.float16 if self.device.startswith("cuda") else torch.float32
+        self.model = WhisperForConditionalGeneration.from_pretrained(path, dtype=dtype).to(self.device).eval()
+
+    def transcribe(self, clips, langs=None):
+        langs = langs or ["ps"] * len(clips)
+        out = [""] * len(clips)
+        for lang in set(langs):
+            idx = [i for i, l in enumerate(langs) if l == lang]
+            x = self.processor([clips[i] for i in idx], sampling_rate=SAMPLE_RATE, return_tensors="pt", return_attention_mask=True)
+            with self.torch.inference_mode():
+                ids = self.model.generate(
+                    x.input_features.to(self.device, self.model.dtype), attention_mask=x.attention_mask.to(self.device),
+                    language=WHISPER_LANG[lang], task="transcribe", max_new_tokens=220)
+            for i, t in zip(idx, self.processor.batch_decode(ids, skip_special_tokens=True)):
+                out[i] = t
+        return out
+
+
+KINDS = {"ctc": CtcModel, "whisper": WhisperModel}
+
+
+def load(spec: str, device=None, langs=LANGS):
+    """``kind:path``, or a path alone for a CTC model."""
+    kind, sep, path = spec.partition(":")
+    if not sep or kind not in KINDS:
+        kind, path = "ctc", spec
+    return CtcModel(path, device, langs) if kind == "ctc" else WhisperModel(path, device)

@@ -1,0 +1,13 @@
+{
+  "base": "hf-audio/omniasr-ctc-1b-v2",
+  "out": "out/ps-1b",
+  "precision": "bf16",
+  "batch_seconds": 400,
+  "accumulate": 2,
+  "lr": 5e-5,
+  "warmup": 1000,
+  "max_steps": 40000,
+  "max_hours": 72,
+  "workers": 10,
+  "eval_every": 2000
+}

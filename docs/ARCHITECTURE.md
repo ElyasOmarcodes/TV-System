@@ -20,7 +20,7 @@
 | ۵۰–۶۵ | سپک اپ: درې پاڼې، چټک حالت، د کپشن پاڼې، د کیلي ځای او ازموینه | ✅ |
 | ۶۵–۷۵ | د یوې ریښتینې کیلي سره ازموینه؛ د ټوټو، پرامپټ، حدونو او ځنډ سمول | ✅ څلور چینلونه په یو وخت، شاوخوا ۰.۶ ث |
 | ۷۵–۸۵ | **د کپشن سرور:** همدا انجن (`dart compile exe`) هر چینل یو ځل په سرور کې متن کوي او ټولو کاروونکو ته یې لېږي. په اپ کې کیلي ته اړتیا نه پاتې کېږي (ephemeral tokens) | راتلونکی |
-| ۸۵–۹۵ | **خپل پښتو ماډل:** په GPU سرور کې Whisper یا Conformer د پښتو خبرونو پر غږ روزل کېږي، او په همدې انجن کې د یوه بل «engine» په توګه نښلي | راتلونکی |
+| ۸۵–۹۵ | **خپل پښتو ماډل:** omniASR-CTC د پښتو پر غږ روزل کېږي، او په همدې انجن کې د یوه بل «engine» په توګه نښلي: [`asr/`](../asr/README.md) | کوډ او ډیټا چمتو؛ په GPU روزل پاتې |
 | ۹۵–۱۰۰ | ژباړه، په ټولو لیکنو کې لټون، د کلیدي کلمو خبرتیا، د کیفیت اندازه (Ofcom ډوله) | راتلونکی |
 
 ## ۳. ولې Dart؟ (پرېکړه)
@@ -250,7 +250,7 @@ is a UI preview only (a browser cannot tap a stream's audio).
 | 50–65 | Lean app: 3 places, fast state, caption UI, key field and test | done |
 | 65–75 | Tuning with a real key: turns, prompt, thresholds, latency | done: four channels at once, about 0.6 s |
 | 75–85 | Caption server: the same engine (`dart compile exe`) captions each channel once and fans it out; no key in the app (ephemeral tokens) | next |
-| 85–95 | Own Pashto ASR (Whisper or Conformer fine-tuned on Pashto news) on a GPU, plugged in as one more engine | later |
+| 85–95 | Own Pashto ASR (omniASR-CTC fine-tuned on Pashto), plugged in as one more engine: [`asr/`](../asr/README.md) | code and data ready; GPU training left |
 | 95–100 | Translation, transcript search, keyword alerts, quality metrics | later |
 
 ## Why Dart

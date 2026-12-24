@@ -1,0 +1,178 @@
+# غږ — زموږ خپل د ژوندي کپشن موډل
+
+د غږ یا ویډیو څخه دقیق متن، کرښه په کرښه او ژوندی. پښتو لومړی، بیا دري/فارسي،
+عربي او انګلیسي. *(English summary at the end.)*
+
+## ۱. لنډه پایله
+
+له صفره روزل پکار نه دي. تر ټولو ښه پیل دا دی:
+
+| | |
+|---|---|
+| **اساس موډل** | [`omniASR-CTC-1B-v2`](https://huggingface.co/hf-audio/omniasr-ctc-1b-v2) (Meta). جواز Apache-2.0: سوداګریز کار هم روا دی. څلور واړه ژبې له مخکې پېژني |
+| **وړه نسخه** | [`omniASR-CTC-300M-v2`](https://huggingface.co/hf-audio/omniasr-ctc-300m-v2)، د وړیا GPU او کمزورو کمپیوټرونو لپاره |
+| **د پښتو ډیټا** | Mozilla Common Voice 28 (۱۰۶ GB، CC0) او نهه نورې سرچینې (۳ برخه) |
+| **څه پاتې دي** | په GPU کې روزل. موږ دلته GPU نه لرو، نو دا ګام ستاسو په لاس دی (۴ برخه) |
+
+### موږ دا موډلونه پخپله وازمویل
+
+پښتو، پرته له روزنې، هر ځای هماغه ۱۵ کلپونه (WER = د غلطو کلمو سلنه، CER = د
+غلطو تورو سلنه؛ لږ ښه دی):
+
+| موډل | Common Voice WER / CER | FLEURS WER / CER |
+|---|---|---|
+| **omniASR-CTC-1B** | **۲۱٫۵ / ۶٫۶** | **۳۱٫۱ / ۱۱٫۷** |
+| omniASR-CTC-300M | ۳۶٫۲ / ۱۲٫۶ | ۴۱٫۲ / ۱۴٫۷ |
+| [Katib-ASR](https://huggingface.co/uzair0/Katib-ASR) (Whisper large، د پښتو لپاره روزل شوی) | ۳۶٫۲ / ۱۲٫۴ | ۵۰٫۴ / ۱۷٫۸ |
+
+۳۰ کلپونه د غږ په بېلابېلو حالتونو کې (300M، پرته له روزنې). دا حالتونه موږ پخپله
+جوړوو، نو ریښتینې خپرونه یې نه ده، خو سټونزه ښکاره کوي:
+
+| حالت | WER | CER |
+|---|---|---|
+| پاک | ۳۹٫۷ | ۱۳٫۹ |
+| موسیقي شاته | ۴۵٫۱ | ۱۸٫۰ |
+| راډیو | ۵۲٫۷ | ۲۴٫۷ |
+| تلیفون | ۵۵٫۲ | ۲۶٫۸ |
+| نشید (انګازه او شاته غږونه) | ۵۵٫۶ | ۲۴٫۸ |
+| میدان (باد، سړک) | ۶۱٫۴ | ۳۲٫۶ |
+
+نورې ژبې، 300M، ۱۲ کلپونه: انګلیسي ۱۹٫۶، عربي ۱۷٫۸، فارسي ۲۹٫۰ WER (د فارسي CER
+یوازې ۴٫۳ دی: ډېرې تېروتنې د کلمو تر منځ تشه ده).
+
+> دا نمونې وړې دي (۱۲–۳۰ کلپونه). د موډلونو پرتلې ته بس دي، خو د ۲–۵ سلنې توپیر
+> پرې مه ثابتوئ. بشپړه اندازه د نوټبوک په پای کې کېږي.
+
+## ۲. څه جوړ دي
+
+| فایل | دنده |
+|---|---|
+| `ghag/data.py` | ډیټا راوړي، پاکوي، او د ازموینې غږونه له روزنې جلا ساتي |
+| `ghag/text.py` | د پښتو لیکدود یو کوي: `ك→ک`، `گ→ګ`، `ٹ→ټ`، `ے→ی` … |
+| `ghag/align.py` | اوږد غږ د خپل متن سره په کلمو برابروي او په وقفو یې پرې کوي |
+| `ghag/augment.py` | پاک غږ د تلیفون، میدان، موسیقۍ، نشید او راډیو په څېر کوي |
+| `ghag/label.py` | نا تایید شوی متن ازمويي؛ د خپلو ثبتونو لپاره متن جوړوي |
+| `ghag/train.py` | روزنه. که بنده شي، له همغه ځایه دوام کوي |
+| `ghag/evaluate.py` | WER او CER، د هرې سرچینې او هر حالت لپاره جلا |
+| `ghag/live.py` | ژوندی متن، یا له فایل څخه SRT / VTT |
+| `ghag/server.py` | WebSocket سرور، چې د TV-System اپ ورسره ونښلي |
+| `notebooks/kaggle_train.ipynb` | هر څه په یوه نوټبوک کې، د وړیا GPU لپاره |
+
+## ۳. ډیټا
+
+| سرچینه | څومره | ډول | جواز | کیلي |
+|---|---|---|---|---|
+| **[Common Voice 28](https://mozilladatacollective.com/datasets/cmxnwyrtq00hl06mnd2vqupqy)** `--mozilla full` | ۱۰۶ GB. مخکینۍ نسخه (25): ۵۳۱۳ ساعته، ۳۰۴۱ تایید شوي، ۸۲۳۹ کسان | لوستل | CC0 | هو |
+| [وېډیو بلاګ](https://mozilladatacollective.com/datasets/cmw55bnm300vs07nukjj2iykd) | ۱٫۹ ساعته | **میدان، سړک، خپلسرې خبرې** | CC0 | هو |
+| [پنځه وړاندې کوونکي](https://mozilladatacollective.com/datasets/cmvgn9zo7000x07o4w7lexs8z) | ۸٫۹ ساعته | **د راپور ډول**؛ ژوب، کابل، کندهار، شمال، پکتیا | CC0 | هو |
+| [شعر](https://mozilladatacollective.com/datasets/cmw24dnk8000q08mqbqk2x6kz) | ۰٫۶ ساعته | **ترنم ته نږدې** | CC0 | هو |
+| [کتابونه](https://mozilladatacollective.com/datasets/cmvgn8l8u000t08nwtq4u9tr6) | ۵٫۵ ساعته | روایت | CC0 | هو |
+| [غږ او ویډیو](https://mozilladatacollective.com/datasets/cmuzrhfbd006l07nxoe3inrzq) | ۱۲٫۷ ساعته، ۹ کسان | لوستل | CC0 | هو |
+| [Common Voice خپلسرې خبرې](https://mozilladatacollective.com/datasets/cmxnwwv3n00he06mn3uug53ec) | ۰٫۸ GB | ځوابونه | CC0 | هو |
+| [Omnilingual corpus](https://huggingface.co/datasets/facebook/omnilingual-asr-corpus) | ۴۵۰۰ ځوابونه، هر یو ۲۵–۴۵ ث | خپلسرې؛ **جنوبي، شمالي، منځنۍ لهجې** | CC-BY | نه |
+| [FLEURS](https://huggingface.co/datasets/google/fleurs) | څلور واړه ژبې؛ پښتو ۳۲۴۲ کلپونه | لوستل | CC-BY | نه |
+| [Common Voice 22](https://huggingface.co/datasets/fsicoli/common_voice_22_0) (عامه نقل) | ۶٫۴ ساعته د روزنې + ۵۵ ساعته نا تایید شوي | لوستل | CC0 | نه |
+
+- **ریښتیا:** د پښتو **نشید، سندرو یا تلیفون پرانیستې او لیکل شوې ډیټا مو ونه موندله**.
+  د تلیفون لویه ټولګه ([IARPA Babel، LDC2016S09](https://catalog.ldc.upenn.edu/LDC2016S09))
+  شته، خو له LDC څخه اخیستل کېږي او محدود جواز لري. نو دا تشه په درې لارو ډکوو: جوړ شوي حالتونه
+  (`augment.py`)، ستاسو خپل غږونه (`--folder`)، او `label.py pseudo`.
+- **تر ټولو لوی ګټه ستاسو په لاس کې ده:** که ۲–۵ ساعته ریښتیني نشیدونه، تلیفوني
+  مرکې او راپورونه د سم متن سره برابر کړئ، د هماغو حالتونو لپاره تر سلګونو ساعتونو
+  د لوستل شوي غږ ارزښتناک دي. یو پوښۍ جوړه کړئ: `a.mp3` او څنګ ته یې `a.txt`.
+- د Gemini لیکل شوي کپشنونه د روزنې متن مه ګرځوئ: د Google
+  [شرطونه](https://ai.google.dev/gemini-api/terms) له دې خدمته د سیال موډل جوړول منعوي.
+- د نورو چینلونو غږ د روزنې لپاره یوازې د حق د څښتن په اجازه وکاروئ.
+
+## ۴. روزنه: ګام په ګام
+
+### الف) وړیا، په Kaggle کې (له دې پیل وکړئ)
+
+1. په [Kaggle](https://www.kaggle.com) کې حساب جوړ او د تلیفون شمېره تایید کړئ.
+2. په [Hugging Face](https://huggingface.co/settings/tokens) کې د **Write** کیلي جوړه کړئ.
+3. په [Mozilla Data Collective](https://mozilladatacollective.com) کې حساب جوړ کړئ، پورته
+   پاڼې پرانیزئ، شرطونه ومنئ، او API کیلي واخلئ.
+4. `notebooks/kaggle_train.ipynb` په Kaggle کې پورته کړئ، او د لومړۍ خانې لارښوونې وکړئ.
+
+هره ناسته تر ۸ ساعتونو ده. موډل ستاسو په Hugging Face حساب کې **شخصي** ساتل کېږي، او
+بله ناسته ترې دوام کوي.
+
+### ب) په کرایه GPU کې، د بشپړې ډیټا سره (وروستی کیفیت)
+
+د Common Voice 28 لپاره لږ تر لږه ۳۰۰ GB ډیسک پکار دی، نو وړیا ځای ورته بس نه دی.
+د RunPod [بیه](https://www.runpod.io/pricing) (۲۰۲۶ دسمبر): A100 80 GB په ساعت کې شاوخوا ۲٫۰۹ ډالره.
+
+```bash
+git clone https://github.com/elyasomarcodes/tv-system && cd tv-system/asr
+pip install -e .[train,mozilla]
+export MDC_API_KEY=...
+
+python -m ghag.data  --out data --mozilla small,full
+python -m ghag.align --model hf-audio/omniasr-ctc-1b-v2 --manifest data/train.jsonl --out data/train-cut.jsonl --clips data/audio/cut
+python -m ghag.align --model hf-audio/omniasr-ctc-1b-v2 --manifest data/dev.jsonl   --out data/dev-cut.jsonl   --clips data/audio/cut
+python -m ghag.train --config configs/a100-1b.json --set 'train=["data/train-cut.jsonl"]' --set dev=data/dev-cut.jsonl
+python -m ghag.evaluate --model out/ps-1b/best --manifest data/test.jsonl --scenes clean,phone,field,music,nasheed,radio
+```
+
+لومړی ۳۰ دقیقې وګورئ: `sec_per_step` × `max_steps` ټول وخت (او لګښت) ښيي.
+
+### ج) د خپلو خپرونو زده کول
+
+```bash
+# خپل غږونه د خپل متن سره
+python -m ghag.data --out data --folder nasheed=/my/nasheeds --folder phone=/my/calls
+# بې متنه ثبتونه: یوازې هغه کرښې ساتي چې دوه بېل موډلونه پرې یو خوله وي
+python -m ghag.label pseudo --model out/ps-1b/best --second whisper:uzair0/Katib-ASR \
+    --audio /my/recordings --out data/tv.jsonl --clips data/audio/tv
+```
+
+## ۵. کارول
+
+همدا نن، پرته له روزنې، هم کار کوي (`hf-audio/omniasr-ctc-1b-v2` پر ځای خپل موډل ورکړئ):
+
+```bash
+python -m ghag.live --model hf-audio/omniasr-ctc-1b-v2 news.mp4 --format srt > news.srt
+python -m ghag.live --model hf-audio/omniasr-ctc-1b-v2 --langs ps --stream https://stream.live.vc.bbcmedia.co.uk/bbc_pashto_radio
+python -m ghag.server --model hf-audio/omniasr-ctc-1b-v2       # ws://127.0.0.1:8765
+```
+
+د ژوندۍ BBC پښتو راډیو یوه تلیفوني مرکه، 1B، پرته له روزنې:
+
+> `[12.1–15.1]` تاسو په کندهار کې هستئ که د کندهار په اړه باندې راته اووایاس
+> `[16.8–20.8]` ستاسو په کم تاسو د کمې سیمې نه د کندهار د کم ځای خبري راسره کوی
+
+- په نعت او سندره کې اساس موډل لا کمزوری دی: د RTA په یوه نعت کې یې «محمد رسول الله»
+  سم ولیکل، خو ډېر نور یې غلط.
+- 1B د ژوندي کار لپاره GPU غواړي: په ۴ هستو CPU کې د ۲۵ ثانیو غږ ۳۴ ثانیې وخت واخیست.
+- متن بې ټکو او کامو راځي، او شمېرې په کلمو («دوه زره»).
+
+## ۶. نقشه
+
+| پړاو | کار | حالت |
+|---|---|---|
+| ۱ | څېړنه، د موډلونو ازموینه، د ډیټا موندل | ✅ |
+| ۲ | د ډیټا، روزنې، اندازې او ژوندي متن کوډ | ✅ |
+| ۳ | په Kaggle کې د 300M روزل | ستاسو کیلي ته انتظار |
+| ۴ | په A100 کې د 1B روزل، له ۳۰۰۰+ ساعتونو سره | وروسته |
+| ۵ | په `lib/captions/engines/` کې د `ghag.server` انجن | وروسته له ۳ |
+| ۶ | **ریښتینی streaming:** [Nemotron 3.5 ASR](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) د پښتو لپاره، ځنډ ۰٫۳–۱٫۱ ث | وروسته له ۴ |
+
+پر ۶ پړاو باور لرو، ځکه یو چا همدا کار په [فارسي](https://huggingface.co/mehdi-hf/nemotron-asr-streaming-farsi)
+کړی دی: ۱۱۸۱ ساعته ډیټا، ۸ × H100، ۸٫۹ ساعته، او په FLEURS کې ۸٫۸٪ WER. د پښتو ډیټا اوس تر دې ډېره ده.
+هغه کار لوی GPU غواړي، او د ۴ پړاو موډل به یې د متن ښوونکی وي.
+
+## English
+
+`asr/` trains our own live-caption model: Pashto first, plus Dari/Persian, Arabic
+and English. It fine-tunes Meta's omniASR-CTC (Apache-2.0), which beat the
+Pashto-specific Katib-ASR in our small test before any training (WER 21.5 vs 36.2
+on Common Voice, 31.1 vs 50.4 on FLEURS, 15 clips each). Clean speech is degraded
+in training to sound like phone calls, field reports, music beds, nasheeds and
+radio. The main Pashto source is Common Voice 28 (106 GB, CC0, free Mozilla Data
+Collective account). We found no open transcribed Pashto nasheed, song or phone
+corpus; your own recordings with text (`--folder`) are the best fix. Training
+needs a GPU: `notebooks/kaggle_train.ipynb` runs on Kaggle's free one.
+
+```bash
+pip install -e .[dev] && pytest
+```

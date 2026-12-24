@@ -1,0 +1,40 @@
+"""Reading audio of any kind as 16 kHz mono float32."""
+
+from __future__ import annotations
+
+import io
+import subprocess
+
+import numpy as np
+import soundfile as sf
+
+from . import SAMPLE_RATE
+
+
+def to_16k_mono(x: np.ndarray, sr: int) -> np.ndarray:
+    if x.ndim > 1:
+        x = x.mean(axis=1)
+    if sr != SAMPLE_RATE:
+        import soxr
+
+        x = soxr.resample(x, sr, SAMPLE_RATE)
+    return x.astype(np.float32)
+
+
+def read_audio(src) -> np.ndarray:
+    """From a path or raw file bytes. Video and m4a go through ffmpeg."""
+    try:
+        x, sr = sf.read(io.BytesIO(src) if isinstance(src, bytes) else str(src), dtype="float32")
+    except sf.LibsndfileError:
+        if isinstance(src, bytes):
+            raise
+        return ffmpeg_decode(str(src))
+    return to_16k_mono(x, sr)
+
+
+def ffmpeg_decode(path: str) -> np.ndarray:
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-f", "s16le", "-ac", "1", "-ar", str(SAMPLE_RATE), "-"]
+    p = subprocess.run(cmd, capture_output=True)
+    if p.returncode:
+        raise RuntimeError(f"ffmpeg cannot read {path}: {p.stderr.decode(errors='replace')[-300:]}")
+    return np.frombuffer(p.stdout, dtype=np.int16).astype(np.float32) / 32768
