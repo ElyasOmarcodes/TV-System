@@ -10,7 +10,7 @@ dependencies = [
 
 [project.optional-dependencies]
 train = ["bitsandbytes>=0.45"]
-mozilla = ["datacollective"]
+mozilla = ["datacollective>=0.8.1,<0.9"]
 dev = ["pytest"]
 
 [tool.setuptools]

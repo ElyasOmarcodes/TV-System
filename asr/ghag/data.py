@@ -21,6 +21,7 @@ import time
 import zlib
 from pathlib import Path
 
+from .bigcv import RemoteFile, spread, take_part
 from .text import clean, reject_reason
 
 FLEURS = {"ps": "ps_af", "fa": "fa_ir", "ar": "ar_eg", "en": "en_us"}
@@ -246,7 +247,8 @@ MOZILLA_SMALL = {
     "spontaneous": "cmxnwwv3n00he06mn3uug53ec",  # Common Voice, answers to questions
     "poetry": "cmw24dnk8000q08mqbqk2x6kz",  # 0.6 h, recited poems
 }
-MOZILLA_FULL = "cmxnwyrtq00hl06mnd2vqupqy"  # Common Voice Scripted Speech 28.0 - Pashto, 106 GB
+MOZILLA_FULL = "cmxnwyrtq00hl06mnd2vqupqy"  # Common Voice Scripted Speech 28.0 - Pashto, 98 GB
+FULL_HOURS = 3400  # validated in it
 
 
 def retry_after(response) -> float | None:
@@ -276,15 +278,21 @@ class Mozilla:
         self.store, self.patience, self.got = store, patience, {}
         store.mkdir(parents=True, exist_ok=True)
 
-    def fetch(self, names: dict[str, str], wait: bool) -> dict[str, str]:
-        """Returns what could not be had, and why."""
-        from datacollective import RateLimitError, download_dataset
+    def unpack(self, id: str) -> str:
+        from datacollective import download_dataset
 
+        return download_dataset(id, str(self.store), extract=True, show_progress=False)
+
+    def fetch(self, names: dict[str, str], wait: bool, get=None) -> dict[str, str]:
+        """Returns what could not be had, and why. ``get`` maps an id to a folder."""
+        from datacollective import RateLimitError
+
+        get = get or self.unpack
         missing, pause = {}, 60.0
         for name, id in names.items():
             while name not in self.got:
                 try:
-                    self.got[name] = Path(download_dataset(id, str(self.store), extract=True, show_progress=False))
+                    self.got[name] = Path(get(id))
                     print(f"{name}: downloaded", flush=True)
                 except PermissionError as e:
                     missing[name] = str(e)
@@ -304,7 +312,7 @@ class Mozilla:
         return missing
 
 
-def add_mozilla(w: Writer, m: Mozilla, which: set[str], splits, limit):
+def add_mozilla(w: Writer, m: Mozilla, which: set[str], splits, limit, full_hours=400.0, full_minutes=75.0):
     if "small" in which:
         missing = m.fetch(MOZILLA_SMALL, wait=True)
         for name in MOZILLA_SMALL:
@@ -313,14 +321,29 @@ def add_mozilla(w: Writer, m: Mozilla, which: set[str], splits, limit):
         for name, why in missing.items():
             print(f"WARNING: going on without {name}: {why}", flush=True)
     if "full" in which:
-        missing = m.fetch({"full": MOZILLA_FULL}, wait=True)
+        hours, root = full_hours, m.store / "cv28"
+
+        def part(id):
+            from datacollective.download import _get_download_plan
+
+            plan = _get_download_plan(id, m.store / "cv28.tar.gz")
+            # Twice what we want, to choose speakers and sentences from.
+            take_part(RemoteFile(plan.download_url, plan.size_bytes), root, min(1, 2 * hours / FULL_HOURS), full_minutes)
+            return root
+
+        try:
+            missing = m.fetch({"full": MOZILLA_FULL}, wait=True, get=part)
+        except Exception as e:  # hours of rented GPU should not end for this
+            missing = {"full": f"{type(e).__name__}: {e}"}
         if missing:
-            raise SystemExit(f"Common Voice 28 is missing: {missing['full']}")
-        root = m.got["full"]
-        found = [p.parent for p in root.rglob("validated.tsv")]
-        if len(found) != 1:
-            raise FileNotFoundError(f"expected one validated.tsv under {root}, found {len(found)}")
-        add_cv_dir(w, found[0], "ps", splits, limit, "cv28")
+            print(f"WARNING: going on without Common Voice 28: {missing['full']}", flush=True)
+            return
+        have = {Path(r["audio"]).name for r in w.rows if r["source"] == "cv22"}
+        before = len(w.rows)
+        add_cv_dir(w, root, "ps", splits, limit, "cv28")
+        new = [r for r in w.rows[before:] if Path(r["audio"]).name not in have]
+        train = [r for r in new if r["split"] == "train"]
+        w.rows[before:] = [r for r in new if r["split"] != "train"] + spread(cap_repeats(train, 12), hours)
 
 
 # ---------------------------------------------------------------- any folder
@@ -427,6 +450,8 @@ def main(argv=None):
     p.add_argument("--cv-dir", action="append", default=[], metavar="[LANG=]DIR", help="unpacked Common Voice folder")
     p.add_argument("--mozilla", default="", help="small, full or both; reads MDC_API_KEY")
     p.add_argument("--mozilla-wait", type=float, default=25, metavar="MINUTES", help="how long to sit out rate limits")
+    p.add_argument("--full-hours", type=float, default=400, help="how much of Common Voice 28 to train on")
+    p.add_argument("--full-minutes", type=float, default=75, help="longest time to spend on its download")
     p.add_argument("--folder", action="append", default=[], metavar="NAME[:LANG]=DIR", help="clips with their texts")
     p.add_argument("--max-repeats", type=int, default=12, help="recordings kept per sentence (train)")
     p.add_argument("--limit", type=int, help="clips per file, for a quick try")
@@ -445,7 +470,7 @@ def main(argv=None):
         lang, _, path = d.rpartition("=")
         add_cv_dir(w, Path(path), lang or "ps", splits, a.limit)
     if which:
-        add_mozilla(w, m, which, splits, a.limit)
+        add_mozilla(w, m, which, splits, a.limit, a.full_hours, a.full_minutes)
     for d in a.folder:
         name, eq, path = d.partition("=")
         if not eq:

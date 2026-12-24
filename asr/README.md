@@ -86,7 +86,7 @@
 
 | سرچینه | څومره | ډول | جواز | کیلي |
 |---|---|---|---|---|
-| **[Common Voice 28](https://mozilladatacollective.com/datasets/cmxnwyrtq00hl06mnd2vqupqy)** `--mozilla full` | ۱۰۶ GB. مخکینۍ نسخه (25): ۵۳۱۳ ساعته، ۳۰۴۱ تایید شوي، ۸۲۳۹ کسان | لوستل | CC0 | هو |
+| **[Common Voice 28](https://mozilladatacollective.com/datasets/cmxnwyrtq00hl06mnd2vqupqy)** `--mozilla full` | ۹۸ GB: ۵۳۱۵ ساعته، ۳۴۰۹ تایید شوي، ۸۴۸۰ کسان. یوازې ټاکلې برخه (`--full-hours 400`) د ډاونلوډ پر مهال ساتل کېږي؛ بل ځای یې بیا ایښودل منع دي | لوستل | CC0 | هو |
 | [وېډیو بلاګ](https://mozilladatacollective.com/datasets/cmw55bnm300vs07nukjj2iykd) | ۱٫۹ ساعته | **میدان، سړک، خپلسرې خبرې** | CC0 | هو |
 | [پنځه وړاندې کوونکي](https://mozilladatacollective.com/datasets/cmvgn9zo7000x07o4w7lexs8z) | ۸٫۹ ساعته | **د راپور ډول**؛ ژوب، کابل، کندهار، شمال، پکتیا | CC0 | هو |
 | [شعر](https://mozilladatacollective.com/datasets/cmw24dnk8000q08mqbqk2x6kz) | ۰٫۶ ساعته | **ترنم ته نږدې** | CC0 | هو |
@@ -192,7 +192,7 @@ and English. It fine-tunes Meta's omniASR-CTC (Apache-2.0), which beat the
 Pashto-specific Katib-ASR in our small test before any training (WER 21.5 vs 36.2
 on Common Voice, 31.1 vs 50.4 on FLEURS, 15 clips each). Clean speech is degraded
 in training to sound like phone calls, field reports, music beds, nasheeds and
-radio. The main Pashto source is Common Voice 28 (106 GB, CC0, free Mozilla Data
+radio. The main Pashto source is Common Voice 28 (98 GB, CC0, free Mozilla Data
 Collective account). We found no open transcribed Pashto nasheed, song or phone
 corpus; your own recordings with text (`--folder`) are the best fix. Training
 needs a GPU: `notebooks/kaggle_train.ipynb` runs on Kaggle's free one.

@@ -60,3 +60,34 @@ def test_goes_on_without_what_would_take_too_long(server, tmp_path):
     missing = m.fetch({"a": "1", "b": "2", "c": "3"}, wait=True)
     assert set(missing) == {"b", "c"} and "terms" in missing["b"]
     assert server.asked == ["1", "2", "2", "3"] and not server.slept
+
+
+def test_a_part_of_the_big_archive_joins_the_data(server, tmp_path, monkeypatch):
+    plan = types.SimpleNamespace(download_url="u", size_bytes=1)
+    monkeypatch.setitem(sys.modules, "datacollective.download", types.SimpleNamespace(_get_download_plan=lambda id, path: plan))
+    texts = ["سلام ورور", "ښه ورځ", "نن باران دی", "موږ ځوانان یو", "کور ته ځم"]
+
+    def fake_part(stream, root, part, minutes):
+        (root / "clips").mkdir(parents=True)
+        rows = [(f"s{i}", f"c{i}.mp3", t) for i, t in enumerate(texts)]
+        for name, some in (("dev", rows[:1]), ("test", rows[1:2]), ("validated", rows)):
+            (root / f"{name}.tsv").write_text("client_id\tpath\tsentence\n" + "".join("\t".join(r) + "\n" for r in some))
+        (root / "clip_durations.tsv").write_text("clip\tduration[ms]\n" + "".join(f"{r[1]}\t4000\n" for r in rows))
+        for r in rows:
+            (root / "clips" / r[1]).touch()
+
+    monkeypatch.setattr(data, "take_part", fake_part)
+    w = data.Writer(tmp_path)
+    w.add("/x/c4.mp3", 4, texts[4], "ps", "cv22", "train", None, "CC0-1.0")
+    data.add_mozilla(w, data.Mozilla(tmp_path / "m", 0), {"full"}, {"train", "dev", "test"}, None, full_hours=1)
+    assert sorted((r["source"], r["split"]) for r in w.rows) == [("cv22", "train"), ("cv28", "dev"), ("cv28", "test"), ("cv28", "train"), ("cv28", "train")]
+
+
+def test_goes_on_without_the_big_archive(server, tmp_path, monkeypatch, capsys):
+    def refuse(id, path):
+        raise PermissionError("accept the terms")
+
+    monkeypatch.setitem(sys.modules, "datacollective.download", types.SimpleNamespace(_get_download_plan=refuse))
+    w = data.Writer(tmp_path)
+    data.add_mozilla(w, data.Mozilla(tmp_path / "m", 0), {"full"}, {"train"}, None)
+    assert not w.rows and "accept the terms" in capsys.readouterr().out
