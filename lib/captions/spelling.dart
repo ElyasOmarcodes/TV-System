@@ -14,8 +14,8 @@ import 'text_fix.dart';
 ///   «سرګندونه» for «څرګندونه»), or one sound is misheard.
 ///
 /// The word list says how Pashto words are written and which words follow
-/// each other (counted in 73 million words of Afghan web text, see
-/// tool/build_lexicon.py). For every word the spellings that sound the
+/// each other (counted in 474 million words of Afghan web text, see
+/// asr/tools/collect_words.py). For every word the spellings that sound the
 /// same are weighed against the words beside it. A word is replaced only
 /// on clear evidence; unknown names stay as they are.
 class PashtoSpeller {

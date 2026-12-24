@@ -73,7 +73,7 @@ PASHTO_ONLY = frozenset("ټډړږښڅځڼګېۍ")
 
 @lru_cache(maxsize=1)
 def spellings() -> dict[str, str]:
-    """How people also write a word -> how most good pages write it (``ghag.words``)."""
+    """How people also write a word -> how most good pages write it (``tools/collect_words.py``)."""
     with open(Path(__file__).with_name("ps_spelling.tsv"), encoding="utf-8") as f:
         return dict(line.rstrip("\n").split("\t") for line in f)
 
