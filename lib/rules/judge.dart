@@ -60,6 +60,7 @@ class Judge {
   Future<List<Verdict>?> judge(List<Passage> passages) async {
     if (passages.isEmpty) return const [];
     final r = router();
+    if (r.apiKey.isEmpty) return null;
     final body = await _pack(passages);
     final tried = <String>{};
     for (var i = 0; i < 3; i++) {

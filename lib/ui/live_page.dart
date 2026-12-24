@@ -116,8 +116,8 @@ class _Grid extends StatelessWidget {
 /// Picks channels and starts their text: several can be chosen at once.
 Future<void> addChannels(BuildContext context) async {
   final app = AppScope.of(context);
-  if (!app.settings.hasKey) {
-    toast(context, 'لومړی په تنظیماتو کې د Gemini API کیلي ورکړئ.');
+  if (!app.settings.canCaption) {
+    toast(context, app.settings.captionsNeed);
     app.tab.value = Tabs.settings;
     return;
   }

@@ -85,6 +85,9 @@
 | `lib/captions/dsp/segmenter.dart` | خبرې په وقفو پرې کوي، WAV جوړوي |
 | `lib/captions/engines/gemini_live.dart` | Gemini Transcribe Live (WebSocket) |
 | `lib/captions/engines/gemini_chunk.dart` | Gemini clips (`generateContent`) |
+| `lib/captions/engines/sammaa.dart` | زموږ خپل موډل، سمّاع، کلپ په کلپ |
+| `lib/captions/engines/sammaa_server.dart` | د هغه سرور (Hugging Face Space) ته غوښتنې |
+| `lib/captions/dsp/clip_cutter.dart` | د سمّاع لپاره غږ په تر ټولو غلي شېبه کې پرې کوي |
 | `lib/captions/assembler.dart` | کرښې، فلټرونه، نښې |
 | `lib/captions/session.dart` | د یوه چینل ټوله لار |
 | `lib/captions/hub.dart` | تر ۴ چینلونو، یو یې اورېدل کېږي |
@@ -326,6 +329,32 @@ FLEURS په ۲۳۲ عادي جملو کې هېڅ ناسم مطابقت نه و. 
 
 **بڼه** (`lib/ui/glass.dart`, `theme.dart`). شالید یو ځل رسمېږي؛ کارتونه روڼه ښیښه ده بې له
 تتولو؛ تتول یوازې د لاندې بار، سرلیک، پاڼو او خبرتیا لپاره دي.
+
+## ۱۶. v1.1: زموږ خپل موډل، سمّاع
+
+موډل په `asr/` کې روزل کېږي او ستاسو په خپل Hugging Face Space کې چلېږي (`asr/space`). اپ یوازې
+د HTTP یوه پته پېژني: `POST /caption` کلپ (FLAC، شاوخوا ۸۰ kbit/s) ورکوي او کلمې له خپلو شېبو سره
+بېرته اخلي؛ `GET /about` د سرور چټکتیا وایي. ټوکن (د Read ډول) او پته یوازې په وسیله کې ساتل کېږي.
+
+**کلپ څومره اوږد وي؟** (`lib/captions/dsp/clip_cutter.dart`) موډل ټول کلپ یو ځای اوري، نو اوږد کلپ ښه
+لیکل کېږي، خو وخت غواړي. ځکه پلېیر له خپرونې ۳۰ ثانیې وروسته ساتل کېږي، او هر کلپ هومره اوږد وي چې
+متن یې د لومړۍ کلمې له اورېدو مخکې راورسېږي. پرېکول تل په تر ټولو غلې شېبه کې کېږي. ازموینه (۶.۵
+دقیقې بې‌تیارۍ پښتو خبرې، ۹۶۴ کلمې، موډل لا نه و روزل شوی):
+
+| د اورېدونکي زېرمه | کلپونه (منځنی) | غلطې کلمې |
+|---|---|---|
+| پخوانی ټوټه کوونکی (۱.۶–۶.۵ ث) | ۳.۶ ث | ۴۲.۵٪ |
+| ۵ ث (هغه سټېشن چې زېرمه نه ورکوي) | ۵ ث | ۳۸.۹٪ |
+| ۱۴ ث («ژوندۍ خپرونې ته نږدې») | ۶.۵ ث | ۳۶.۷٪ |
+| ۳۰ ث (عادي) | ۱۱ ث | ۳۵.۴٪ |
+
+په ژوندي ملي راډیو او ازادي راډیو کې متن له اورېدو ۵ تر ۹ ثانیې مخکې (منځنی) چمتو و.
+
+**سرور ویده وي؟** له دوه ورځو بې کارۍ وروسته Space ویده کېږي. لومړۍ غوښتنه یې ویښوي؛ تر هغه وخته
+اپ تر ۳ دقیقو غږ ساتي او وروسته یې په خپل ترتیب لیکي. که اړیکه پرې شي، کلپ بېرته خپل ځای ته ځي.
+
+**شېبې.** د هرې کلمې پیل معلوم دی، نو کلمه کټ مټ له خپل غږ سره روښانه کېږي. دوهم اورېدل او د ټوټو
+کتنه یوازې له Gemini سره کار کوي.
 
 ## سرچینې
 
@@ -626,3 +655,35 @@ name in radio-browser, or the streams named in a station's web page.
 **Look** (`lib/ui/glass.dart`, `theme.dart`). The lights behind are painted
 once; cards are clear glass without blur; only what floats (bar, header,
 sheets, banner) blurs.
+
+## v1.1: our own model, سمّاع (sammaa)
+
+The model is trained in `asr/` and runs on the user's own Hugging Face Space
+(`asr/space`). The app knows only an HTTP address: `POST /caption` takes a clip
+(FLAC, about 80 kbit/s) and gives the words with their times; `GET /about` tells
+how fast the server is. The token (of the type Read) and the address stay on the
+device.
+
+**How long is a clip?** (`lib/captions/dsp/clip_cutter.dart`) The model hears a
+clip as a whole, so a long clip is written better, but takes time. The player
+therefore stays 30 s behind the broadcast, and each clip is as long as it may be
+for its text to arrive before its first word is heard. It is always cut in the
+quietest moment. Measured on 6.5 minutes of unprepared Pashto (964 words), with
+the model before its training:
+
+| Reserve of the listener | Clips (median) | Wrong words |
+|---|---|---|
+| the older cutter (1.6–6.5 s) | 3.6 s | 42.5 % |
+| 5 s (a station that gives no reserve) | 5 s | 38.9 % |
+| 14 s ("closer to the live broadcast") | 6.5 s | 36.7 % |
+| 30 s (the default) | 11 s | 35.4 % |
+
+On live RTA radio and Radio Azadi the text was ready 5–9 s (median) before it
+was heard.
+
+**A server that sleeps.** A Space sleeps after two idle days. The first request
+wakes it; until then the app keeps up to 3 minutes of sound and captions it in
+order afterwards. A clip whose request failed goes back to its place.
+
+**Times.** The start of every word is known, so each word lights up exactly with
+its sound. The second hearing and the passage check work with Gemini only.

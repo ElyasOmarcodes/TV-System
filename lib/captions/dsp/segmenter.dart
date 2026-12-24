@@ -36,6 +36,30 @@ class SpeechSegment {
 
   Duration get duration =>
       Duration(microseconds: pcm.length * 1000000 ~/ kSampleRate);
+
+  /// [blocks] as one clip.
+  factory SpeechSegment.of(List<AudioBlock> blocks) {
+    final voiced = blocks.where((b) => b.info.isVoiced).length;
+    final known = blocks.where((b) => b.info.scene != AudioScene.unknown).length;
+    final music = blocks.where((b) => b.info.scene == AudioScene.music).length;
+    final phone = blocks.where((b) => b.info.scene == AudioScene.phone).length;
+    final total = blocks.fold<int>(0, (n, b) => n + b.pcm.length);
+    final pcm = Int16List(total);
+    var o = 0;
+    for (final b in blocks) {
+      pcm.setRange(o, o + b.pcm.length, b.pcm);
+      o += b.pcm.length;
+    }
+    return SpeechSegment(
+      pcm: pcm,
+      startSample: blocks.first.startSample,
+      voicedShare: voiced / blocks.length,
+      musicShare: known == 0 ? 0 : music / known,
+      phone: phone * 2 > blocks.length,
+      endedAt: blocks.last.releasedAt ?? DateTime.now(),
+      speechScore: AudioAnalyzer.speechScoreOf(pcm),
+    );
+  }
 }
 
 /// Cuts the block stream into segments of about [target] length at
@@ -108,25 +132,7 @@ class Segmenter {
     }
     final voiced = blocks.where((b) => b.info.isVoiced).length;
     if (voiced < 4) return null; // under ~0.4 s of voice: a cough or a click
-    final known = blocks.where((b) => b.info.scene != AudioScene.unknown).length;
-    final music = blocks.where((b) => b.info.scene == AudioScene.music).length;
-    final phone = blocks.where((b) => b.info.scene == AudioScene.phone).length;
-    final total = blocks.fold<int>(0, (n, b) => n + b.pcm.length);
-    final pcm = Int16List(total);
-    var o = 0;
-    for (final b in blocks) {
-      pcm.setRange(o, o + b.pcm.length, b.pcm);
-      o += b.pcm.length;
-    }
-    return SpeechSegment(
-      pcm: pcm,
-      startSample: blocks.first.startSample,
-      voicedShare: voiced / blocks.length,
-      musicShare: known == 0 ? 0 : music / known,
-      phone: phone * 2 > blocks.length,
-      endedAt: blocks.last.releasedAt ?? DateTime.now(),
-      speechScore: AudioAnalyzer.speechScoreOf(pcm),
-    );
+    return SpeechSegment.of(blocks);
   }
 }
 

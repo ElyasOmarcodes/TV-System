@@ -9,7 +9,20 @@ on up to eight channels at once, and be warned (with text, sound or video
 saved) when something you chose is said. Dart/Flutter: **Windows** is the main
 app; **Android** is for testing; the **web** build previews the interface.
 
-## حالت: v1.0 / Status
+## حالت: v1.1 / Status
+
+- **زموږ خپل موډل، سمّاع:** په تنظیماتو کې وټاکئ چې متن Gemini لیکي یا سمّاع. سمّاع زموږ په خپله روزل شوی موډل
+  دی ([asr/](asr/README.md)) او ستاسو په خپل Hugging Face Space کې چلېږي؛ اپ غږ د API په بڼه ورلېږي. د Google
+  کیلي نه غواړي. لا زده کړه کوي، نو تر Gemini زیاتې تېروتنې کوي.
+- **کلمې پر خپل ځای:** سمّاع د هرې کلمې شېبه وایي، نو کلمه کټ مټ له خپل غږ سره روښانه کېږي.
+
+In English: choose in Settings who writes, Gemini or سمّاع (sammaa), our own
+speech model ([asr/](asr/README.md)). It runs on your own Hugging Face Space and
+the app sends it the sound over HTTP, with no Google key. It is still being
+trained and makes more mistakes than Gemini. It tells the time of every word, so
+each word lights up exactly with its sound.
+
+### v1.0
 
 - **هره ټوټه دوه ځله اورېدل کېږي:** ژوندی متن سمدستي راځي؛ دوهم غوږ (`gemini-transcribe-1`) بیا
   همغه غږ له مخکینیو او وروستیو خبرو سره اوري او متن سموي. هغه پوښتنې هم لیکل کېږي چې لومړي ځل پاتې شوې وي.
@@ -77,7 +90,7 @@ In English:
 | | |
 |---|---|
 | اورېدل / Heard | ۱ چینل / 1 channel |
-| لیکل / Captioned | تر ۸ پورې / up to 8 (the limit of a free Gemini key) |
+| لیکل / Captioned | تر ۸ پورې / up to 8 (the limit of a free Gemini key); سمّاع: as many as its server can write, see the test in Settings |
 | ۸ چینلونه، CPU | 20–28 % of one core, plus drawing |
 | ۸ چینلونه، RAM | about 650 MB |
 | ۸ چینلونه، انټرنېټ | about 1.1 Mbit/s (7 TV + 1 radio) |
@@ -97,14 +110,25 @@ How it works, and the plan from 0 to 100: **[docs/ARCHITECTURE.md](docs/ARCHITEC
 Create a free key at https://aistudio.google.com/apikey, paste it into
 Settings, press the test button, then "watch it on the national radio".
 
+**د سمّاع سره / With our own model:**
+
+1. موډل یو ځل په Hugging Face کې چالان کړئ: [asr/README.md](asr/README.md)، «Space» برخه.
+2. په https://huggingface.co/settings/tokens/new?tokenType=read کې د **Read** ډول ټوکن جوړ کړئ (هېڅکله د Write هغه مه ورکوئ).
+3. تنظیمات → «سمّاع» → ټوکن ولیکئ → «ونښلوئ او وازمویئ» → «په ملي راډیو کې یې وګورئ».
+
+Start the Space once ([asr/README.md](asr/README.md)), make a token of the type
+**Read** (never put a Write token into the app), choose سمّاع in Settings, paste
+the token and press the connect button. The app finds the Space by itself.
+
 ## د ازموینې وسایل / Developer tools
 
 ```bash
 flutter test
 dart run tool/caption_probe.dart --seconds 60 radio-rta radio-bbc-pashto radio-taranum
 GEMINI_API_KEY=... dart run tool/caption_probe.dart radio-rta    # real captions in the terminal
+HF_TOKEN=... dart run tool/caption_probe.dart --server https://NAME-sammaa.hf.space radio-rta    # with our own model
 dart run tool/hear.dart sound.raw --langs ps+fa       # both ears on a recording (raw 16 kHz mono)
-dart run tool/sync_probe.dart radio-shariat          # how far the text is from the sound
+dart run tool/sync_probe.dart radio-shariat          # how far the text is from the sound (also with --server)
 dart run tool/fake_rtl_tcp.dart 1234 sound.raw       # a pretend FM stick (105.7, 94.0, 98.1)
 dart run tool/quran_try.dart lines.txt               # which verses are found in lines of text
 dart run tool/analyze_pcm.dart file.raw              # scene per second of raw 16 kHz audio

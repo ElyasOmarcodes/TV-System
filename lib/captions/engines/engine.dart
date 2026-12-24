@@ -9,11 +9,9 @@ import '../types.dart';
 ///   person is still talking (interim) and when they pause (final)
 ///   — [GeminiLiveEngine];
 /// - clip by clip: speech is cut at pauses and each clip is transcribed
-///   — [GeminiChunkEngine]; slower (clip length + request time), but works
-///   with any audio model, which matters for Pashto.
-///
-/// A future self-hosted model (for example a Pashto model on a GPU
-/// server) is one more implementation of this interface.
+///   — [GeminiChunkEngine], and [SammaaEngine] with our own model; slower
+///   (clip length + request time), but works with any audio model, which
+///   matters for Pashto.
 abstract class CaptionEngine {
   /// Short name for the UI ("Gemini Live", "Gemini clips").
   String get label;
@@ -55,7 +53,7 @@ class InterimText extends EngineEvent {
 
 /// A finished piece of caption text.
 class FinalText extends EngineEvent {
-  const FinalText(this.text, {this.lang, this.latency, this.phone = false, this.audio, this.from, this.to, this.model});
+  const FinalText(this.text, {this.lang, this.latency, this.phone = false, this.audio, this.from, this.to, this.times, this.model});
   final String text;
   final String? lang;
   final Duration? latency;
@@ -68,6 +66,9 @@ class FinalText extends EngineEvent {
   /// The place of that speech on the session's audio clock, in samples.
   final int? from;
   final int? to;
+
+  /// Where each of its words begins, when the engine knows.
+  final List<int>? times;
 
   /// The model that wrote the text.
   final String? model;

@@ -1,15 +1,27 @@
 import 'dart:async';
 
+import 'dsp/clip_cutter.dart';
 import 'engines/engine.dart';
 import 'engines/gemini_chunk.dart';
 import 'engines/gemini_live.dart';
 import 'engines/model_router.dart';
 import 'engines/passage.dart';
 import 'engines/refiner.dart';
+import 'engines/sammaa.dart';
+import 'engines/sammaa_server.dart';
 import 'engines/second_ear.dart';
 import 'recent_audio.dart';
 
-/// How a channel is captioned.
+/// Who writes the captions.
+enum CaptionWriter {
+  /// Google's Gemini models, with the user's API key.
+  gemini,
+
+  /// Our own speech model, on the user's Hugging Face Space.
+  sammaa,
+}
+
+/// How Gemini captions a channel.
 enum EngineMode {
   /// Accurate (default): words appear as they are spoken (Gemini Live),
   /// and every finished line is checked again with the strongest model
@@ -68,26 +80,59 @@ class CaptionTarget {
 class EngineSettings {
   const EngineSettings({
     required this.apiKey,
+    this.writer = CaptionWriter.gemini,
+    this.server = '',
+    this.serverToken = '',
     this.mode = EngineMode.auto,
     this.check = CheckScope.all,
     this.skipSongs = false,
   });
 
+  final CaptionWriter writer;
+
+  /// Of Gemini.
   final String apiKey;
+
+  /// The address of our own model, and its token.
+  final String server;
+  final String serverToken;
   final EngineMode mode;
   final CheckScope check;
 
   /// Songs and music are not sent (speech over music still is).
   final bool skipSongs;
+
+  /// Captions can start.
+  bool get ready => (writer == CaptionWriter.gemini ? apiKey : server).isNotEmpty;
+
+  /// Everything is heard a second time.
+  bool get checks => writer == CaptionWriter.gemini && mode == EngineMode.auto && apiKey.isNotEmpty;
+
+  /// How far behind the newest sound a player should be, in seconds, so that
+  /// the best text is ready before it is heard; null: nothing is gained.
+  double? get lead => checks
+      ? SecondEar.lead
+      : writer == CaptionWriter.sammaa && ready
+          ? ClipCutter.lead
+          : null;
 }
 
 /// The engine kind [s] picks for [t].
-EngineMode engineFor(CaptionTarget t, EngineSettings s) => s.mode == EngineMode.clips ? EngineMode.clips : EngineMode.live;
+EngineMode engineFor(CaptionTarget t, EngineSettings s) =>
+    s.writer == CaptionWriter.sammaa || s.mode == EngineMode.clips ? EngineMode.clips : EngineMode.live;
 
 /// The model router of the key in [s] (one per key, shared by channels).
 ModelRouter routerFor(EngineSettings s) => ModelRouter.forKey(s.apiKey);
 
 CaptionEngine buildEngine(CaptionTarget t, EngineSettings s) {
+  if (s.writer == CaptionWriter.sammaa) {
+    return SammaaEngine(
+      SammaaServer(s.server, token: s.serverToken),
+      langs: sammaaLanguages(t.langs),
+      afghan: t.afghan,
+      skipSongs: s.skipSongs,
+    );
+  }
   final router = routerFor(s);
   unawaited(router.discover());
   if (engineFor(t, s) == EngineMode.live) {
@@ -118,7 +163,7 @@ CaptionEngine buildEngine(CaptionTarget t, EngineSettings s) {
 
 /// The correction pass for [t], or null when lines are not checked.
 Refiner? buildRefiner(CaptionTarget t, EngineSettings s, RefineResult onResult, {bool heard = false}) {
-  if (s.mode != EngineMode.auto || s.apiKey.isEmpty) return null;
+  if (!s.checks) return null;
   return Refiner(
     router: routerFor(s),
     onResult: onResult,
@@ -136,7 +181,7 @@ SecondEar? buildSecondEar(CaptionTarget t, EngineSettings s, RecentAudio recent,
     required void Function(int from, int to) onMissed,
     required List<({String text, int from, int to})> Function(int from, int to) first,
     bool heard = false}) {
-  if (s.mode != EngineMode.auto || s.apiKey.isEmpty) return null;
+  if (!s.checks) return null;
   return SecondEar(
     router: routerFor(s),
     recent: recent,
@@ -153,7 +198,7 @@ SecondEar? buildSecondEar(CaptionTarget t, EngineSettings s, RecentAudio recent,
 
 /// The check of whole passages for [t], or null when lines are not checked.
 PassageChecker? buildPassage(CaptionTarget t, EngineSettings s, PassageAudio audio, PassageResult onResult) {
-  if (s.mode != EngineMode.auto || s.apiKey.isEmpty) return null;
+  if (!s.checks) return null;
   return PassageChecker(
     router: routerFor(s),
     audio: audio,
@@ -182,6 +227,14 @@ List<String> liveLanguageCodes(List<String> langs) {
     _ => const [],
   };
 }
+
+/// The languages our own model may write on a channel. Pashto and Dari go
+/// together here too. Empty: a channel in none of its languages.
+List<String> sammaaLanguages(List<String> langs) => {
+      if (langs.isEmpty || langs.contains('ps') || langs.contains('fa')) ...['ps', 'fa'],
+      for (final l in langs)
+        if (l == 'en' || l == 'ar') l,
+    }.toList();
 
 String languageName(String code) => switch (code) {
       'ps' => 'Pashto',

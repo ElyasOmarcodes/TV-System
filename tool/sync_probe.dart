@@ -2,7 +2,9 @@ import 'dart:typed_data';
 // Measures how captions keep step with the sound, on live channels:
 //
 //   GEMINI_API_KEY=… dart run tool/sync_probe.dart [--seconds 60] id [id ...]
+//   HF_TOKEN=… dart run tool/sync_probe.dart --server ADDRESS [--near] id [id ...]
 //
+// (--server: with our own model; --near: closer to the live broadcast.)
 // A real mpv plays the relayed stream (silently) and says where it is; the
 // caption session reads the same download. For every turn of speech it
 // prints how long BEFORE its first word is heard its finished text was
@@ -69,9 +71,10 @@ class Watch implements CaptionEngine {
   Watch(this.real, this.heard, this.say) {
     real.events.listen((e) {
       final h = heard();
-      if (h != null && e is FinalText && e.to != null && _times[e.to] != null) {
-        final from = _times[e.from! + kBlockSamples];
-        if (from != null) finals.add(from - 0.1 - h);
+      if (h != null && e is FinalText && e.from != null) {
+        // The stream time at the end of the block its first word is in.
+        final block = _times[(e.from! ~/ kBlockSamples + 1) * kBlockSamples];
+        if (block != null) finals.add(block - 0.1 - h);
         words += e.text.split(' ').length;
         say('ready ${finals.isEmpty ? '' : finals.last.toStringAsFixed(1)} s before  ${e.text}');
       }
@@ -111,14 +114,24 @@ String stats(List<double> l) {
 
 Future<void> main(List<String> a) async {
   final ids = [...a];
-  var seconds = 60;
-  final i = ids.indexOf('--seconds');
-  if (i >= 0) {
-    seconds = int.parse(ids[i + 1]);
+  String? option(String name) {
+    final i = ids.indexOf(name);
+    if (i < 0) return null;
+    final value = ids[i + 1];
     ids.removeRange(i, i + 2);
+    return value;
   }
+
+  final seconds = int.parse(option('--seconds') ?? '60');
+  final server = option('--server');
   final quiet = ids.remove('--quiet');
-  final key = Platform.environment['GEMINI_API_KEY'] ?? '';
+  final settings = EngineSettings(
+    apiKey: Platform.environment['GEMINI_API_KEY'] ?? '',
+    writer: server == null ? CaptionWriter.gemini : CaptionWriter.sammaa,
+    server: server ?? '',
+    serverToken: Platform.environment['HF_TOKEN'] ?? '',
+  );
+  final behind = (ids.remove('--near') ? null : settings.lead) ?? 14;
   final channels = {
     for (final c in ((jsonDecode(File('assets/catalog.json').readAsStringSync()) as Map<String, dynamic>)['channels'] as List)
         .cast<Map<String, dynamic>>())
@@ -139,19 +152,18 @@ Future<void> main(List<String> a) async {
     final c = channels[id]!;
     final url = ((c['sources'] as List).first as Map)['url'] as String;
     try {
-      final link = (await relay.open(url, role: RelayRole.player, maxBitrate: 1300000, soundOnly: true))!;
+      final link = (await relay.open(url, role: RelayRole.player, maxBitrate: 1300000, soundOnly: true, behind: behind))!;
       final mpv = Mpv(link);
       await mpv.start(id);
       Route? route;
       late Watch watch;
       final target = CaptionTarget(id: id, name: id, urls: [url], langs: (c['langs'] as List).cast<String>(), isRadio: c['kind'] == 'radio');
-      final settings = EngineSettings(apiKey: key);
       final s = CaptionSession(
         target: target,
         audible: true,
         lead: const Duration(milliseconds: 1300),
         router: (u, {from}) async {
-          final l = await relay.open(u, role: RelayRole.capture, maxBitrate: 1300000, from: from);
+          final l = await relay.open(u, role: RelayRole.capture, maxBitrate: 1300000, from: from, behind: behind);
           return route = Route(l!, mpv);
         },
         refiner: (r) => buildRefiner(target, settings, r, heard: true),

@@ -70,6 +70,15 @@ class CaptionHub with Observable {
     await s?.stop();
   }
 
+  /// Starts every session anew, with the settings of now.
+  Future<void> restart() async {
+    final old = [for (final s in sessions) (s.target, s.audible)];
+    await stopAll();
+    for (final (target, audible) in old) {
+      start(target, audible: audible);
+    }
+  }
+
   Future<void> stopAll() async {
     final all = sessions;
     _sessions.clear();

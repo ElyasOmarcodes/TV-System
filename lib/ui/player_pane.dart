@@ -6,6 +6,7 @@ import '../app/player.dart';
 import '../app/scope.dart';
 import '../app/settings.dart';
 import '../captions/hub.dart';
+import '../captions/policy.dart';
 import 'add_station.dart';
 import 'channel_info.dart';
 import 'glass.dart';
@@ -674,14 +675,14 @@ class CcButton extends StatelessWidget {
   }
 }
 
-/// Switches live text on or off; without a key it leads to where one is
-/// given.
+/// Switches live text on or off; when nobody can write it, it leads to
+/// where that is set.
 void startText(BuildContext context, Channel c) {
   final app = AppScope.of(context);
   final err = app.toggleCaptions(c);
   if (err == null) return;
   toast(context, err);
-  if (!app.settings.hasKey) {
+  if (!app.settings.canCaption) {
     Navigator.of(context).popUntil((r) => r.isFirst);
     app.tab.value = Tabs.settings;
   }
@@ -700,7 +701,7 @@ class _TextPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final body = LiveBuilder(
-      listenable: Listenable.merge([ObservableListenable(app.hub), app.settings.apiKey]),
+      listenable: Listenable.merge([ObservableListenable(app.hub), app.settings.captionAccess]),
       builder: (context, _) {
         final s = app.hub.sessionOf(channel.id);
         if (s == null) return _TextHint(channel, bottom: bottom);
@@ -737,20 +738,28 @@ class _TextHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasKey = AppScope.of(context).settings.hasKey;
+    final settings = AppScope.of(context).settings;
+    final ready = settings.canCaption;
+    final own = settings.writer.value == CaptionWriter.sammaa;
     return Padding(
       padding: EdgeInsets.only(bottom: bottom),
       child: EmptyState(
         icon: Icons.subtitles_rounded,
-        title: hasKey ? 'ژوندی متن بند دی' : 'د ژوندي متن لپاره کیلي پکار ده',
-        text: hasKey
+        title: ready
+            ? 'ژوندی متن بند دی'
+            : own
+                ? 'د سمّاع سرور لا نه دی نښلول شوی'
+                : 'د ژوندي متن لپاره کیلي پکار ده',
+        text: ready
             ? 'خبرې کلمه په کلمه، د غږ سره سم لیکل کېږي. تر ${CaptionHub.maxSessions} چینلونو په یو وخت.'
-            : 'د Google Gemini وړیا API کیلي یو ځل ورکړئ؛ یوازې په همدې وسیله کې ساتل کېږي.',
+            : own
+                ? 'په تنظیماتو کې د Hugging Face ټوکن یو ځل ورکړئ؛ یوازې په همدې وسیله کې ساتل کېږي.'
+                : 'د Google Gemini وړیا API کیلي یو ځل ورکړئ؛ یوازې په همدې وسیله کې ساتل کېږي.',
         actions: [
           FilledButton.icon(
             onPressed: () => startText(context, channel),
-            icon: Icon(hasKey ? Icons.subtitles_rounded : Icons.key_rounded),
-            label: Text(hasKey ? 'پیل یې کړئ' : 'کیلي ورکړئ'),
+            icon: Icon(ready ? Icons.subtitles_rounded : Icons.key_rounded),
+            label: Text(ready ? 'پیل یې کړئ' : 'تنظیماتو ته'),
           ),
         ],
       ),

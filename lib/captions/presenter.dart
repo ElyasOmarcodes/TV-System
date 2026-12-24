@@ -87,8 +87,8 @@ class CaptionPresenter {
 
   /// [at]: the sample that is heard now, null when nobody listens (then
   /// everything known is shown). [open] is the unfinished text, spoken
-  /// between [openFrom] and [openTo].
-  CaptionView show(List<CaptionLine> lines, {required String open, int? openFrom, int? openTo, int? at}) {
+  /// between [openFrom] and [openTo], its words at [openTimes].
+  CaptionView show(List<CaptionLine> lines, {required String open, int? openFrom, int? openTo, List<int>? openTimes, int? at}) {
     if (at == null) return CaptionView(lines: lines.length, said: open);
     final now = at + _early;
     // The last line that has begun. (Lines without a place count as over.)
@@ -109,7 +109,7 @@ class CaptionPresenter {
     // Only when every finished line is over: the text still being heard.
     if (n == lines.length && open.isNotEmpty && (openFrom == null || openFrom <= now)) {
       if (openFrom == null || openTo == null) return CaptionView(lines: n, said: open, timed: true);
-      final (said, ahead) = _cut(open, openFrom, openTo, now);
+      final (said, ahead) = _cut(open, openFrom, openTo, now, openTimes);
       return CaptionView(lines: n, said: said, ahead: ahead, timed: true);
     }
     return CaptionView(lines: n, timed: true);
@@ -119,7 +119,7 @@ class CaptionPresenter {
     final words = text.split(' ');
     var count = 0;
     if (times != null && times.length == words.length) {
-      // The second ear says when each word begins.
+      // It is known when each word begins.
       while (count < words.length && times[count] <= now) {
         count++;
       }

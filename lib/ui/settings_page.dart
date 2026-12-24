@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -6,6 +9,7 @@ import '../app/gemini_check.dart';
 import '../app/scope.dart';
 import '../app/settings.dart';
 import '../captions/engines/model_router.dart';
+import '../captions/engines/sammaa_server.dart';
 import '../captions/engines/second_ear.dart';
 import '../captions/hub.dart';
 import '../captions/policy.dart';
@@ -16,7 +20,7 @@ import 'glass.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-const appVersion = '1.0';
+const appVersion = '1.1';
 
 class _Topic {
   const _Topic(this.title, this.text, this.icon, this.cards);
@@ -27,7 +31,7 @@ class _Topic {
 }
 
 final _topics = <_Topic>[
-  _Topic('کیلي او ماډلونه', 'Gemini API، د ماډلونو حدونه', Icons.key_rounded, (_) => const [_KeyCard(), _ModelsCard()]),
+  _Topic('کیلي او ماډلونه', 'متن څوک لیکي: سمّاع یا Gemini', Icons.key_rounded, (s) => [_WriterCard(s), _WriterSettings(s)]),
   _Topic('ژوندی متن', 'دقت، د متن اندازه، سندرې', Icons.subtitles_rounded, (s) => [_TextCard(s), _AccuracyCard(s)]),
   _Topic('غږ او ویډیو', 'کیفیت او د انټرنېټ کارول', Icons.high_quality_rounded, (s) => [_VideoCard(s)]),
   _Topic('خبرداري', 'غږ، د ثبت ځای', Icons.notifications_rounded, (s) => [_AlertsCard(s)]),
@@ -272,8 +276,12 @@ class _CapacityCard extends StatelessWidget {
       ),
       const SizedBox(height: 10),
       row(Icons.volume_up_rounded, 'اورېدل: ۱ چینل', 'غږ د یوه چینل اورېدل کېږي، چې خبرې سره ګډې نه شي. نور یې یوازې لیکل کېږي.'),
-      row(Icons.subtitles_rounded, 'لیکل: تر ${CaptionHub.maxSessions} چینلونو',
-          'حد یې د Gemini وړیا کیلي ټاکي، نه ستاسو وسیله: په ازموینو کې یوې وړیا کیلي ۸ همغږي ژوندي لیکنې وساتلې، نهمه یې ونه منله.'),
+      row(
+          Icons.subtitles_rounded,
+          'لیکل: تر ${CaptionHub.maxSessions} چینلونو',
+          app.settings.writer.value == CaptionWriter.sammaa
+              ? 'د سمّاع سره یې حد ستاسو د سرور چټکتیا ټاکي: که متن وروسته پاتې کېږي، یو چینل بند کړئ.'
+              : 'حد یې د Gemini وړیا کیلي ټاکي، نه ستاسو وسیله: په ازموینو کې یوې وړیا کیلي ۸ همغږي ژوندي لیکنې وساتلې، نهمه یې ونه منله.'),
       row(Icons.network_check_rounded, 'انټرنېټ', 'هره راډیو ۰٫۰۵–۰٫۱۳ Mbit/s، هر تلویزیون چې یوازې لیکل کېږي، تر ټولو ټیټ کیفیت راوړي. اته چینلونه: شاوخوا ۱٫۱ Mbit/s.'),
       row(Icons.memory_rounded, 'سپارښتنه', 'کمپیوټر: تر ۸ پورې (شاوخوا ۶۵۰ MB حافظه). نوی موبایل: ۴. زوړ یا سست موبایل: ۱–۲ (د موبایل شمېرې اټکل دي).'),
     ]);
@@ -314,6 +322,246 @@ class _Section extends StatelessWidget {
   }
 }
 
+/// Our own model, or Gemini.
+class _WriterCard extends StatelessWidget {
+  const _WriterCard(this.s);
+  final Settings s;
+
+  @override
+  Widget build(BuildContext context) => _Section(title: 'متن څوک لیکي؟', icon: Icons.edit_note_rounded, children: [
+        ValueListenableBuilder<CaptionWriter>(
+          valueListenable: s.writer,
+          builder: (context, w, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            GlassSegments<CaptionWriter>(
+              segments: const [
+                ButtonSegment(value: CaptionWriter.sammaa, label: Text('سمّاع'), icon: Icon(Icons.graphic_eq_rounded)),
+                ButtonSegment(value: CaptionWriter.gemini, label: Text('Google Gemini'), icon: Icon(Icons.auto_awesome_rounded)),
+              ],
+              selected: {w},
+              onSelectionChanged: (v) => s.writer.value = v.first,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              switch (w) {
+                CaptionWriter.sammaa =>
+                  'زموږ خپل موډل، چې ستاسو په Hugging Face کې چلېږي. د Google کیلي نه غواړي. لا زده کړه کوي، نو تر Gemini زیاتې تېروتنې کوي.',
+                CaptionWriter.gemini => 'د Google موډلونه، د وړیا API کیلي سره.',
+              },
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.7),
+            ),
+          ]),
+        ),
+      ]);
+}
+
+/// What the chosen writer needs.
+class _WriterSettings extends StatelessWidget {
+  const _WriterSettings(this.s);
+  final Settings s;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<CaptionWriter>(
+        valueListenable: s.writer,
+        builder: (context, w, _) => switch (w) {
+          CaptionWriter.sammaa => const _ServerCard(),
+          CaptionWriter.gemini => const Column(children: [_KeyCard(), SizedBox(height: 12), _ModelsCard()]),
+        },
+      );
+}
+
+/// Opens the national radio with its live text.
+void _tryOnRadio(BuildContext context) {
+  final app = AppScope.of(context);
+  final c = app.catalog.byId('radio-rta') ?? app.catalog.byId('radio-bbc-pashto');
+  if (c == null) return;
+  if (!app.hub.isOn(c.id)) {
+    final err = app.toggleCaptions(c);
+    if (err != null) return toast(context, err);
+  }
+  app.player.play(c);
+  Navigator.of(context).popUntil((r) => r.isFirst);
+  app.tab.value = Tabs.home;
+}
+
+/// How a check ended (nothing while [message] is null).
+class _Outcome extends StatelessWidget {
+  const _Outcome(this.message, {this.ok = false});
+  final String? message;
+  final bool ok;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = ok ? AppColors.ok : Theme.of(context).colorScheme.error;
+    return AnimatedSize(
+      duration: Motion.medium,
+      curve: Motion.enter,
+      alignment: AlignmentDirectional.topStart,
+      child: message == null
+          ? const SizedBox(width: double.infinity)
+          : Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: color.withValues(alpha: 0.09), borderRadius: BorderRadius.circular(14)),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Icon(ok ? Icons.check_circle_rounded : Icons.error_rounded, color: color),
+                  const SizedBox(width: 10),
+                  Expanded(child: SelectableText(message!, style: Theme.of(context).textTheme.bodyMedium)),
+                ]),
+              ),
+            ),
+    );
+  }
+}
+
+/// A field for a key, hidden until it is asked for.
+class _SecretField extends StatefulWidget {
+  const _SecretField({required this.controller, required this.hint, required this.onChanged});
+  final TextEditingController controller;
+  final String hint;
+  final ValueChanged<String> onChanged;
+
+  @override
+  State<_SecretField> createState() => _SecretFieldState();
+}
+
+class _SecretFieldState extends State<_SecretField> {
+  bool _show = false;
+
+  @override
+  Widget build(BuildContext context) => TextField(
+        controller: widget.controller,
+        obscureText: !_show,
+        autocorrect: false,
+        enableSuggestions: false,
+        textDirection: TextDirection.ltr,
+        style: const TextStyle(fontFamily: 'Manrope'),
+        onChanged: (v) => widget.onChanged(v.trim()),
+        decoration: InputDecoration(
+          hintText: widget.hint,
+          hintTextDirection: TextDirection.ltr,
+          prefixIcon: const Icon(Icons.vpn_key_outlined),
+          suffixIcon: IconButton(
+            tooltip: _show ? 'پټ' : 'ښکاره',
+            icon: Icon(_show ? Icons.visibility_off_rounded : Icons.visibility_rounded),
+            onPressed: () => setState(() => _show = !_show),
+          ),
+        ),
+      );
+}
+
+const _busyMark = SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2));
+
+/// The server of our own model: its token, and where it is.
+class _ServerCard extends StatefulWidget {
+  const _ServerCard();
+
+  @override
+  State<_ServerCard> createState() => _ServerCardState();
+}
+
+class _ServerCardState extends State<_ServerCard> {
+  late final Settings _s = AppScope.of(context).settings;
+  late final _token = TextEditingController(text: _s.serverToken.value);
+  late final _address = TextEditingController(text: _s.server.value);
+  bool _busy = false;
+  bool _ok = false;
+  String? _message;
+
+  @override
+  void dispose() {
+    _token.dispose();
+    _address.dispose();
+    super.dispose();
+  }
+
+  /// Finds the server and asks it; one that sleeps gets time to wake up.
+  Future<void> _connect() async {
+    final app = AppScope.of(context);
+    void say(String? message, {bool busy = true, bool ok = false}) {
+      if (mounted) {
+        setState(() {
+          _message = message;
+          _busy = busy;
+          _ok = ok;
+        });
+      }
+    }
+
+    say(null);
+    try {
+      final address = await SammaaServer.find(_address.text, _token.text);
+      if (!mounted) return;
+      _address.text = address;
+      final server = SammaaServer(address, token: _token.text);
+      try {
+        for (var tries = 0;; tries++) {
+          try {
+            final a = await server.about();
+            _s.server.value = address;
+            say('ونښلول شو. موډل: ${a.model}. په یو وخت تر ${math.min(a.channels, CaptionHub.maxSessions)} چینلونو لیکلی شي.',
+                busy: false, ok: true);
+            return unawaited(app.rewrite());
+          } on SammaaError catch (e) {
+            if (e.fatal || tries == 12 || !mounted) rethrow;
+            say(e.message);
+            await Future<void>.delayed(const Duration(seconds: 5));
+          }
+        }
+      } finally {
+        server.close();
+      }
+    } on SammaaError catch (e) {
+      say(e.message, busy: false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return _Section(title: 'د سمّاع سرور', icon: Icons.graphic_eq_rounded, children: [
+      Text(
+        'اپ د چینل غږ ستاسو سرور ته لېږي او متن ترې اخلي. د Read ډول ټوکن پکار دی؛ هغه او پته یوازې په همدې وسیله کې ساتل کېږي.',
+        style: t.bodySmall?.copyWith(height: 1.7),
+      ),
+      const SizedBox(height: 12),
+      _SecretField(controller: _token, hint: 'hf_…', onChanged: (v) => _s.serverToken.value = v),
+      const SizedBox(height: 10),
+      TextField(
+        controller: _address,
+        autocorrect: false,
+        enableSuggestions: false,
+        keyboardType: TextInputType.url,
+        textDirection: TextDirection.ltr,
+        style: const TextStyle(fontFamily: 'Manrope'),
+        decoration: const InputDecoration(hintText: 'پته: تشه یې پرېږدئ، پخپله یې مومي', prefixIcon: Icon(Icons.dns_outlined)),
+      ),
+      const SizedBox(height: 12),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        FilledButton.icon(
+          onPressed: _busy ? null : _connect,
+          icon: _busy ? _busyMark : const Icon(Icons.link_rounded),
+          label: const Text('ونښلوئ او وازمویئ'),
+        ),
+        ValueListenableBuilder<String>(
+          valueListenable: _s.server,
+          builder: (context, server, _) => OutlinedButton.icon(
+            onPressed: server.isEmpty ? null : () => _tryOnRadio(context),
+            icon: const Icon(Icons.radio_rounded),
+            label: const Text('په ملي راډیو کې یې وګورئ'),
+          ),
+        ),
+        TextButton.icon(
+          onPressed: () => launchUrl(Uri.parse('https://huggingface.co/settings/tokens/new?tokenType=read'), mode: LaunchMode.externalApplication),
+          icon: const Icon(Icons.open_in_new_rounded),
+          label: const Text('Read ټوکن جوړ کړئ'),
+        ),
+      ]),
+      _Outcome(_message, ok: _ok),
+    ]);
+  }
+}
+
 class _KeyCard extends StatefulWidget {
   const _KeyCard();
 
@@ -324,7 +572,6 @@ class _KeyCard extends StatefulWidget {
 class _KeyCardState extends State<_KeyCard> {
   late final AppServices _app = AppScope.of(context);
   late final _ctrl = TextEditingController(text: _app.settings.apiKey.value);
-  bool _show = false;
   bool _busy = false;
   KeyCheck? _result;
 
@@ -354,19 +601,6 @@ class _KeyCardState extends State<_KeyCard> {
     }
   }
 
-  void _tryOnRadio() {
-    final c = _app.catalog.byId('radio-rta') ?? _app.catalog.byId('radio-bbc-pashto');
-    if (c == null) return;
-    _app.settings.apiKey.value = _ctrl.text.trim();
-    if (!_app.hub.isOn(c.id)) {
-      final err = _app.toggleCaptions(c);
-      if (err != null) return toast(context, err);
-    }
-    _app.player.play(c);
-    Navigator.of(context).popUntil((r) => r.isFirst);
-    _app.tab.value = Tabs.home;
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
@@ -380,35 +614,16 @@ class _KeyCardState extends State<_KeyCard> {
           style: t.bodySmall,
         ),
         const SizedBox(height: 12),
-        TextField(
-          controller: _ctrl,
-          obscureText: !_show,
-          autocorrect: false,
-          enableSuggestions: false,
-          textDirection: TextDirection.ltr,
-          style: const TextStyle(fontFamily: 'Manrope'),
-          onChanged: (v) => _app.settings.apiKey.value = v.trim(),
-          decoration: InputDecoration(
-            hintText: 'AIza…',
-            prefixIcon: const Icon(Icons.vpn_key_outlined),
-            suffixIcon: IconButton(
-              tooltip: _show ? 'پټ' : 'ښکاره',
-              icon: Icon(_show ? Icons.visibility_off_rounded : Icons.visibility_rounded),
-              onPressed: () => setState(() => _show = !_show),
-            ),
-          ),
-        ),
+        _SecretField(controller: _ctrl, hint: 'AIza…', onChanged: (v) => _app.settings.apiKey.value = v),
         const SizedBox(height: 12),
         Wrap(spacing: 8, runSpacing: 8, children: [
           FilledButton.icon(
             onPressed: _busy ? null : _test,
-            icon: _busy
-                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.check_circle_outline_rounded),
+            icon: _busy ? _busyMark : const Icon(Icons.check_circle_outline_rounded),
             label: const Text('کیلي وازمویئ'),
           ),
           OutlinedButton.icon(
-            onPressed: _ctrl.text.trim().isEmpty ? null : _tryOnRadio,
+            onPressed: _ctrl.text.trim().isEmpty ? null : () => _tryOnRadio(context),
             icon: const Icon(Icons.radio_rounded),
             label: const Text('په ملي راډیو کې یې وګورئ'),
           ),
@@ -419,34 +634,7 @@ class _KeyCardState extends State<_KeyCard> {
             label: const Text('وړیا کیلي واخلئ'),
           ),
         ]),
-        AnimatedSize(
-          duration: Motion.medium,
-          curve: Motion.enter,
-          alignment: AlignmentDirectional.topStart,
-          child: r == null
-              ? const SizedBox(width: double.infinity)
-              : Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: (r.ok ? AppColors.ok : Theme.of(context).colorScheme.error).withValues(alpha: 0.09),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Icon(r.ok ? Icons.check_circle_rounded : Icons.error_rounded,
-                          color: r.ok ? AppColors.ok : Theme.of(context).colorScheme.error),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: SelectableText(
-                          r.ok ? 'کیلي سمه ده. لاندې د ماډلونو لېست وګورئ.' : r.message,
-                          style: t.bodyMedium,
-                        ),
-                      ),
-                    ]),
-                  ),
-                ),
-        ),
+        _Outcome(r == null ? null : (r.ok ? 'کیلي سمه ده. لاندې د ماډلونو لېست وګورئ.' : r.message), ok: r?.ok ?? false),
       ],
     );
   }
@@ -460,10 +648,34 @@ class _AccuracyCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    return _Section(
-      title: 'دقت',
-      icon: Icons.verified_rounded,
-      children: [
+    return ValueListenableBuilder<CaptionWriter>(
+      valueListenable: s.writer,
+      builder: (context, w, _) => _Section(title: 'دقت', icon: Icons.verified_rounded, children: [
+        if (w == CaptionWriter.gemini) ..._gemini(t),
+        _Switch(s.nearLive, 'ژوندۍ خپرونې ته نږدې', switch (w) {
+          CaptionWriter.gemini =>
+            'بند (دقیق): غږ شاوخوا ۳۵ ثانیې وروسته اورېدل کېږي، نو سم شوی متن له غږ مخکې چمتو وي. چالان: شاوخوا ۱۴ ثانیې؛ متن لږ وروسته سمېږي.',
+          CaptionWriter.sammaa =>
+            'بند (دقیق): غږ شاوخوا ۳۰ ثانیې وروسته اورېدل کېږي، نو موډل اوږدې جملې یو ځای اوري او متن له غږ مخکې چمتو وي. چالان: شاوخوا ۱۴ ثانیې؛ تېروتنې لږ زیاتېږي.',
+        }),
+        if (w == CaptionWriter.gemini) _scope(),
+        ValueListenableBuilder<bool>(
+          valueListenable: s.skipSongs,
+          builder: (context, v, _) => SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('سندرې مه لیکئ'),
+            subtitle: const Text('یوازې خالصه موسیقي پرېښودل کېږي؛ د موسیقۍ سره خبرې (خبرونه) بیا هم لیکل کېږي.'),
+            value: v,
+            onChanged: (x) => s.skipSongs.value = x,
+          ),
+        ),
+        Text('بدلون په راتلونکي ځل چې ژوندی متن پیلېږي، کار کوي.', style: t.labelSmall),
+      ]),
+    );
+  }
+
+  /// How Gemini writes.
+  List<Widget> _gemini(TextTheme t) => [
         ValueListenableBuilder<EngineMode>(
           valueListenable: s.engineMode,
           builder: (context, mode, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -496,32 +708,18 @@ class _AccuracyCard extends StatelessWidget {
           ]),
         ),
         const SizedBox(height: 4),
-        _Switch(s.nearLive, 'ژوندۍ خپرونې ته نږدې',
-            'بند (دقیق): غږ شاوخوا ۳۵ ثانیې وروسته اورېدل کېږي، نو سم شوی متن له غږ مخکې چمتو وي. چالان: شاوخوا ۱۴ ثانیې؛ متن لږ وروسته سمېږي.'),
-        ValueListenableBuilder<CheckScope>(
-          valueListenable: s.checkScope,
-          builder: (context, v, _) => SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('ټول چینلونه وڅېړل شي'),
-            subtitle: const Text('بند وي: یوازې هغه چینل چې اورېدل کېږي، چې د کیلي حد وسپمول شي.'),
-            value: v == CheckScope.all,
-            onChanged: (x) => s.checkScope.value = x ? CheckScope.all : CheckScope.heard,
-          ),
+      ];
+
+  Widget _scope() => ValueListenableBuilder<CheckScope>(
+        valueListenable: s.checkScope,
+        builder: (context, v, _) => SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('ټول چینلونه وڅېړل شي'),
+          subtitle: const Text('بند وي: یوازې هغه چینل چې اورېدل کېږي، چې د کیلي حد وسپمول شي.'),
+          value: v == CheckScope.all,
+          onChanged: (x) => s.checkScope.value = x ? CheckScope.all : CheckScope.heard,
         ),
-        ValueListenableBuilder<bool>(
-          valueListenable: s.skipSongs,
-          builder: (context, v, _) => SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('سندرې مه لیکئ'),
-            subtitle: const Text('یوازې خالصه موسیقي پرېښودل کېږي؛ د موسیقۍ سره خبرې (خبرونه) بیا هم لیکل کېږي.'),
-            value: v,
-            onChanged: (x) => s.skipSongs.value = x,
-          ),
-        ),
-        Text('بدلون په راتلونکي ځل چې ژوندی متن پیلېږي، کار کوي.', style: t.labelSmall),
-      ],
-    );
-  }
+      );
 }
 
 /// The ranked model cascade of the key: which model is used now, which

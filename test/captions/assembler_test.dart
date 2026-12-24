@@ -57,6 +57,41 @@ void main() {
     expect(a.addFinal('ولسمشر نَن وويل'), isFalse);
   });
 
+  group('an engine that knows the place of every word', () {
+    const s = kSampleRate;
+
+    /// A word each half second from [from].
+    bool say(String text, double from) {
+      final n = text.split(' ').length;
+      final times = [for (var i = 0; i < n; i++) ((from + i * 0.5) * s).round()];
+      return a.addFinal(text, from: times.first, to: times.last + s ~/ 2, times: times);
+    }
+
+    test('gives them to the line', () {
+      say('د کابل ښار کې نن', 1);
+      expect(a.openTimes, [1 * s, 1.5 * s, 2 * s, 2.5 * s, 3 * s]);
+      say('هوا ډېره سړه وه.', 4);
+      final line = a.lines.single;
+      expect(line.text.split(' ').length, line.times!.length);
+      expect(line.times!.last, 5.5 * s);
+      expect(a.openTimes, isNull);
+    });
+
+    test('has heard what it says twice', () {
+      expect(say('الله اکبر', 1), isTrue);
+      expect(say('الله اکبر', 2.2), isTrue);
+      expect(say('اکبر الله', 3.4), isTrue);
+      expect(a.open, 'الله اکبر الله اکبر اکبر الله');
+      expect(a.openTimes, hasLength(6));
+    });
+
+    test('mixed with text without places, nothing is claimed', () {
+      say('د کابل ښار', 1);
+      a.addFinal('کې نن', from: 3 * s, to: 4 * s);
+      expect(a.openTimes, isNull);
+    });
+  });
+
   group('the second ear', () {
     const s = kSampleRate;
     CaptionLine made(String text, double from, double to, {bool phone = false, int? speaker}) => CaptionLine(

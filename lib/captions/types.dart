@@ -93,6 +93,10 @@ class AudioBlock {
   /// The broadcast time of the first sample on the relay's clock.
   double? streamTime;
 
+  /// How many seconds later it will be heard, at the moment it is handed to
+  /// the engine (null: nobody listens, or it is not known).
+  double? ahead;
+
   /// When the block was handed to the engine (set by the pacer).
   DateTime? releasedAt;
 

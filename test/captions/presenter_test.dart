@@ -58,6 +58,21 @@ void main() {
     expect(v.timed, isFalse);
   });
 
+  test('unfinished text whose words have places lights each at its own', () {
+    final p = presenter();
+    CaptionView at(double t) => p.show(const [],
+        open: 'یو دوه درې څلور',
+        openFrom: 2 * second,
+        openTo: 12 * second,
+        openTimes: const [2 * second, 3 * second, 10 * second, 11 * second],
+        at: (t * second).round());
+    expect(at(1).said, isEmpty);
+    expect(at(5).said, 'یو دوه');
+    expect(at(9).said, 'یو دوه');
+    expect(at(10.5).said, 'یو دوه درې');
+    expect(at(10.5).ahead.trim(), 'څلور');
+  });
+
   test('the text still being heard waits for its moment too', () {
     final p = presenter();
     final early = p.show([], open: 'دوه درې', openFrom: 5 * second, openTo: 8 * second, at: 2 * second);

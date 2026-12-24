@@ -13,6 +13,7 @@ import 'package:tv_system/app/player.dart';
 import 'package:tv_system/app/scope.dart';
 import 'package:tv_system/app/settings.dart';
 import 'package:tv_system/captions/hub.dart';
+import 'package:tv_system/captions/policy.dart';
 import 'package:tv_system/main.dart';
 import 'package:tv_system/rules/alert.dart';
 import 'package:tv_system/rules/rule.dart';
@@ -197,6 +198,26 @@ void main() {
     expect(find.byType(GlassBar), findsOneWidget);
   });
 
+  testWidgets('the introduction leads to our own model too', (tester) async {
+    final s = await services(intro: false);
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(TvSystemApp(services: s, splash: false));
+    await tester.pump();
+    for (var i = 0; i < 5; i++) {
+      await tester.tap(find.byKey(const Key('intro-next')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 700));
+    }
+    await tester.tap(find.text('یا زموږ خپل موډل، سمّاع، ونښلوئ'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(s.settings.introSeen.value, isTrue);
+    expect(s.settings.writer.value, CaptionWriter.sammaa);
+    expect(find.text('د سمّاع سرور'), findsOneWidget);
+  });
+
   testWidgets('a rule: picked, written, changed; its warning is shown and undone', (tester) async {
     final s = await services();
     tester.view.physicalSize = const Size(1280, 900);
@@ -264,6 +285,55 @@ void main() {
     await tester.pump(const Duration(seconds: 10));
   });
 
+  testWidgets('our own model is connected with its token alone', (tester) async {
+    final s = await services();
+    tester.view.physicalSize = const Size(1200, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(TvSystemApp(services: s, splash: false));
+    s.tab.value = Tabs.settings;
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(s.settings.canCaption, isFalse);
+    expect(s.toggleCaptions(s.catalog.byId('radio-rta')!), contains('Gemini'));
+    await tester.tap(find.text('سمّاع'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(s.settings.writer.value, CaptionWriter.sammaa);
+    expect(s.toggleCaptions(s.catalog.byId('radio-rta')!), contains('سمّاع'));
+
+    http.Response json(Object j, [int status = 200]) => http.Response.bytes(utf8.encode(jsonEncode(j)), status);
+    Future<void> connect(String token) async {
+      await tester.enterText(find.widgetWithText(TextField, 'hf_…'), token);
+      final button = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'ونښلوئ او وازمویئ'));
+      http.runWithClient(
+        button.onPressed!,
+        () => MockClient((r) async => r.headers['authorization'] != 'Bearer hf_read'
+            ? json({'error': 'Invalid credentials'}, 401)
+            : switch (r.url.path) {
+                '/api/whoami-v2' => json({'name': 'someone'}),
+                '/api/spaces/someone/sammaa' => json({'host': 'https://someone-sammaa.hf.space'}),
+                '/about' => json({'name': 'sammaa', 'model': 'someone/model', 'langs': ['ps', 'fa'], 'speed': 0.1}),
+                _ => json({}, 404),
+              }),
+      );
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+    }
+
+    await connect('hf_wrong');
+    expect(find.text('ټوکن سم نه دی.'), findsOneWidget);
+    expect(s.settings.canCaption, isFalse);
+    await connect('hf_read');
+    expect(find.textContaining('ونښلول شو. موډل: someone/model'), findsOneWidget);
+    expect(s.settings.server.value, 'https://someone-sammaa.hf.space');
+    expect(s.settings.canCaption, isTrue);
+    // It is still there after a restart of the app.
+    final again = await Settings.load();
+    expect([again.writer.value, again.server.value, again.serverToken.value],
+        [CaptionWriter.sammaa, 'https://someone-sammaa.hf.space', 'hf_read']);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
   for (final size in const [Size(1600, 950), Size(1100, 720), Size(800, 600), Size(390, 780)]) {
     testWidgets('every page lays out at ${size.width.round()}×${size.height.round()}', (tester) async {
       final s = await services();
@@ -299,6 +369,12 @@ void main() {
       await tester.pump();
       expect(find.text('gemini-transcribe-live-1', skipOffstage: false), findsOneWidget);
       expect(find.text('gemini-3-flash-preview', skipOffstage: false), findsOneWidget);
+      // The same page for our own model.
+      s.settings.writer.value = CaptionWriter.sammaa;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('د سمّاع سرور', skipOffstage: false), findsOneWidget);
+      expect(find.text('gemini-transcribe-live-1', skipOffstage: false), findsNothing);
       await s.player.stop();
       await tester.pump(const Duration(seconds: 5));
     });

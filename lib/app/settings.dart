@@ -18,6 +18,12 @@ class Settings {
 
   /// The Gemini API key. Stored only on this device.
   final apiKey = ValueNotifier<String>('');
+  final writer = ValueNotifier<CaptionWriter>(CaptionWriter.gemini);
+
+  /// The address of our own speech model, and its token (of the type
+  /// "Read"). Stored only on this device.
+  final server = ValueNotifier<String>('');
+  final serverToken = ValueNotifier<String>('');
   final engineMode = ValueNotifier<EngineMode>(EngineMode.auto);
   final checkScope = ValueNotifier<CheckScope>(CheckScope.all);
   final skipSongs = ValueNotifier<bool>(false);
@@ -72,6 +78,9 @@ class Settings {
 
   void _read() {
     apiKey.value = _p.getString('gemini.key') ?? '';
+    writer.value = CaptionWriter.values.asNameMap()[_p.getString('engine.writer')] ?? CaptionWriter.gemini;
+    server.value = _p.getString('sammaa.server') ?? '';
+    serverToken.value = _p.getString('sammaa.token') ?? '';
     engineMode.value = EngineMode.values.asNameMap()[_p.getString('engine.mode')] ?? EngineMode.auto;
     checkScope.value = CheckScope.values.asNameMap()[_p.getString('engine.check')] ?? CheckScope.all;
     skipSongs.value = _p.getBool('engine.skipSongs') ?? false;
@@ -116,6 +125,9 @@ class Settings {
     showAhead.addListener(() => _p.setBool('captions.ahead', showAhead.value));
     rules.addListener(() => _p.setString('rules', jsonEncode([for (final r in rules.value) r.toJson()])));
     apiKey.addListener(() => _p.setString('gemini.key', apiKey.value.trim()));
+    writer.addListener(() => _p.setString('engine.writer', writer.value.name));
+    server.addListener(() => _p.setString('sammaa.server', server.value.trim()));
+    serverToken.addListener(() => _p.setString('sammaa.token', serverToken.value.trim()));
     engineMode.addListener(() => _p.setString('engine.mode', engineMode.value.name));
     checkScope.addListener(() => _p.setString('engine.check', checkScope.value.name));
     skipSongs.addListener(() => _p.setBool('engine.skipSongs', skipSongs.value));
@@ -130,6 +142,9 @@ class Settings {
 
   EngineSettings get engine => EngineSettings(
         apiKey: apiKey.value.trim(),
+        writer: writer.value,
+        server: server.value.trim(),
+        serverToken: serverToken.value.trim(),
         mode: engineMode.value,
         check: checkScope.value,
         skipSongs: skipSongs.value,
@@ -148,7 +163,16 @@ class Settings {
 
   void removeRule(String id) => rules.value = [for (final r in rules.value) if (r.id != id) r];
 
-  bool get hasKey => apiKey.value.trim().isNotEmpty;
+  /// Changes when captions may start, or may not any more.
+  late final Listenable captionAccess = Listenable.merge([writer, apiKey, server]);
+
+  bool get canCaption => engine.ready;
+
+  /// What captions still need, for the user.
+  String get captionsNeed => switch (writer.value) {
+        CaptionWriter.gemini => 'لومړی په تنظیماتو کې د Gemini API کیلي ورکړئ.',
+        CaptionWriter.sammaa => 'لومړی په تنظیماتو کې د سمّاع سرور ونښلوئ.',
+      };
 
   /// The source that played last for each channel: tried first next time.
   late final Map<String, String> _good = () {

@@ -77,6 +77,27 @@ void main() {
     });
   });
 
+  test('the places of the words reach the line, also when a word is spelled anew', () {
+    fakeAsync((async) {
+      final s = session();
+      s.start();
+      async.flushMicrotasks();
+      push(100);
+      async.flushMicrotasks();
+      elapse(async, const Duration(milliseconds: 100));
+      expect(engine.blocks.last.ahead, isNull);
+      const t = kSampleRate;
+      engine.emit(const FinalText('سلام درنو اورېدونکو ښه راغلاست.', from: t, to: 6 * t, times: [t, 2 * t, 3 * t, 4 * t, 5 * t]));
+      async.flushMicrotasks();
+      final line = s.captions.lines.single;
+      expect(line.times, hasLength(line.text.split(' ').length));
+      expect(line.times!.first, t);
+      expect(line.times!.last, 5 * t);
+      s.stop();
+      async.flushMicrotasks();
+    });
+  });
+
   test('a channel that is only read gets its audio at once', () {
     fakeAsync((async) {
       final s = session();
@@ -126,6 +147,9 @@ void main() {
       // Everything that is there from what is heard now on (8 s).
       expect(engine.blocks.length, inInclusiveRange(79, 81));
       expect(engine.blocks.first.streamTime, closeTo(100, 0.11));
+      // The engine knows how much time it has for each of them.
+      expect(engine.blocks.first.ahead, closeTo(0, 0.11));
+      expect(engine.blocks.last.ahead, closeTo(8, 0.21));
       // The player is paused: at most 40 s are written in advance.
       push(400);
       async.flushMicrotasks();

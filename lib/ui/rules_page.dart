@@ -95,7 +95,7 @@ class RulesPage extends StatelessWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(
                     'اصول په هغو چینلونو کار کوي چې ژوندی متن یې روان وي. کلمې او غږونه پر خپله وسیله سملاسي موندل کېږي؛ '
-                    'موضوع او احساس Gemini په هره نیمه دقیقه کې یو ځل ارزوي.',
+                    'موضوع او احساس Gemini په هره نیمه دقیقه کې یو ځل ارزوي، نو د هغه کیلي غواړي.',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.7),
                   ),
                   TextButton.icon(

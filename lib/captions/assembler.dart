@@ -95,6 +95,15 @@ class CaptionAssembler {
   int? get openFrom => _open.map((p) => p.from).nonNulls.firstOrNull ?? _interimFrom;
   int? get openTo => interim.isEmpty ? _open.lastOrNull?.to : _interimTo;
 
+  /// Where each word of [openText] begins, when the engine knows.
+  List<int>? get openTimes => interim.isEmpty ? _timesOfOpen() : null;
+
+  List<int>? _timesOfOpen() {
+    if (_open.isEmpty || _open.any((p) => p.times == null || p.joined)) return null;
+    final times = [for (final p in _open) ...p.times!];
+    return times.length == open.split(' ').length ? times : null;
+  }
+
   void setInterim(String text, {int? from, int? to}) {
     var t = _collapseLoops(text.trim());
     if (from != null && to != null && from < _settled) {
@@ -117,7 +126,7 @@ class CaptionAssembler {
 
   /// Adds finished text ([segment]: the engine piece it came from).
   /// Returns false when it was dropped as junk.
-  bool addFinal(String text, {String? lang, Duration? latency, bool phone = false, int? segment, int? from, int? to}) {
+  bool addFinal(String text, {String? lang, Duration? latency, bool phone = false, int? segment, int? from, int? to, List<int>? times}) {
     interim = '';
     revision++;
     var t = _collapseLoops(text.trim());
@@ -137,13 +146,14 @@ class CaptionAssembler {
       if (norm.isEmpty) return false;
       // Said again right away, or with no sound of its own: an echo of the
       // engine. The refrain of a sura or a song comes back after other
-      // words, with new sound, and stays.
-      final again = _recent.lastIndexWhere((r) => r.$1 == norm);
+      // words, with new sound, and stays. (An engine that knows the time of
+      // every word has heard each of them: no echoes.)
+      final again = times != null ? -1 : _recent.lastIndexWhere((r) => r.$1 == norm);
       if (again >= 0) {
         final heard = _recent[again].$2;
         if (again == _recent.length - 1 || heard == null || from == null || from < heard) return false;
       }
-      t = _stripOverlap(open.isNotEmpty ? open : (lines.isEmpty ? '' : lines.last.text), t);
+      if (times == null) t = _stripOverlap(open.isNotEmpty ? open : (lines.isEmpty ? '' : lines.last.text), t);
       if (t.isEmpty) return false;
       _recent.add((norm, to));
       if (_recent.length > 4) _recent.removeAt(0);
@@ -190,7 +200,12 @@ class CaptionAssembler {
       _openLang ??= lang;
     }
     // (A piece without known audio: the line is not checked.)
-    _open.add(_Piece(t, segment: segment, from: from, to: to, joined: joined && _open.isNotEmpty));
+    _open.add(_Piece(t,
+        segment: segment,
+        from: from,
+        to: to,
+        times: times == null || to == null ? null : retime(text.trim().split(' '), times, t.split(' '), end: to),
+        joined: joined && _open.isNotEmpty));
     _join();
     _lastFinal = now;
     // A very long piece (with the server's own turns, a fluent speaker can
@@ -683,6 +698,7 @@ class CaptionAssembler {
     final text = check ? open : withoutUnheard(open);
     final segments = [for (final p in _open) ?p.segment];
     final to = _open.last.to;
+    final times = text == open ? _timesOfOpen() : null;
     _open.clear();
     _join();
     final lang = _openLang, latency = _openLatency;
@@ -705,6 +721,7 @@ class CaptionAssembler {
           segments: List.unmodifiable(segments),
           from: from,
           to: to,
+          times: times,
         ),
         lines.length,
         last: !check);
@@ -875,11 +892,12 @@ class CaptionAssembler {
 
 /// A finished piece of the first ear.
 class _Piece {
-  _Piece(this.text, {this.segment, this.from, this.to, this.joined = false});
+  _Piece(this.text, {this.segment, this.from, this.to, this.times, this.joined = false});
   String text;
   final int? segment;
   final int? from;
   final int? to;
+  final List<int>? times;
 
   /// Its first letters belong to the last word of the piece before.
   final bool joined;

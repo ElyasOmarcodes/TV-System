@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../app/gemini_check.dart';
 import '../app/scope.dart';
+import '../captions/policy.dart';
 import 'brand.dart';
 import 'glass.dart';
 import 'theme.dart';
@@ -612,7 +613,7 @@ class _ScenePainter extends CustomPainter {
   bool shouldRepaint(_ScenePainter old) => old.on != on || old.scene != scene;
 }
 
-/// The last page: the free key live text needs.
+/// The last page: the free key live text needs (or our own model).
 class _KeySlide extends StatefulWidget {
   const _KeySlide();
 
@@ -688,6 +689,15 @@ class _KeySlideState extends State<_KeySlide> {
                 onPressed: () => launchUrl(Uri.parse('https://aistudio.google.com/apikey'), mode: LaunchMode.externalApplication),
                 icon: const Icon(Icons.open_in_new_rounded),
                 label: const Text('وړیا کیلي واخلئ'),
+              ),
+              TextButton.icon(
+                onPressed: () {
+                  _app.settings.writer.value = CaptionWriter.sammaa;
+                  _app.settings.introSeen.value = true;
+                  _app.tab.value = Tabs.settings;
+                },
+                icon: const Icon(Icons.graphic_eq_rounded),
+                label: const Text('یا زموږ خپل موډل، سمّاع، ونښلوئ'),
               ),
             ]),
             if (r != null) ...[

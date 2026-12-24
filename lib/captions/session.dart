@@ -21,6 +21,7 @@ import 'spelling.dart';
 import 'text_fix.dart';
 import 'transcript.dart';
 import 'types.dart';
+import 'word_times.dart';
 
 /// Live captions for one channel:
 ///
@@ -136,7 +137,7 @@ class CaptionSession with Observable {
 
   void _show() {
     final v = _presenter.show(captions.lines,
-        open: captions.openText, openFrom: captions.openFrom, openTo: captions.openTo, at: heardSample);
+        open: captions.openText, openFrom: captions.openFrom, openTo: captions.openTo, openTimes: captions.openTimes, at: heardSample);
     if (v == _view) return;
     _view = v;
     notifySoon();
@@ -369,7 +370,7 @@ class CaptionSession with Observable {
       case InterimText(:final text, :final from, :final to):
         captions.setInterim(_spell(text, sure: false), from: from, to: to);
         _show();
-      case FinalText(:final text, :final lang, :final latency, :final phone, :final audio, :final from, :final to):
+      case FinalText(:final text, :final lang, :final latency, :final phone, :final audio, :final from, :final to, :final times):
         int? piece;
         if (audio != null && (_refiner != null || _passage != null)) {
           piece = _pieceId++;
@@ -377,13 +378,15 @@ class CaptionSession with Observable {
           // Pieces that never made it into a line (dropped as repeats).
           if (_pieces.length > 40) _pieces.remove(_pieces.keys.first);
         }
-        final added = captions.addFinal(_spell(text),
+        final spelled = _spell(text);
+        final added = captions.addFinal(spelled,
             lang: lang,
             latency: latency,
             phone: phone || (from == null || to == null ? _fed == AudioScene.phone : recent.mostly(AudioScene.phone, from, to)),
             segment: piece,
             from: from,
-            to: to);
+            to: to,
+            times: times == null || to == null ? null : retime(text.split(' '), times, spelled.split(' '), end: to));
         if (!added && piece != null) _pieces.remove(piece);
         notifySoon();
       case EnginePending(:final count):
@@ -396,7 +399,7 @@ class CaptionSession with Observable {
             _engineFailed = true;
             _set(SessionState.error, message ?? 'د متن انجن ودرېد');
           case EngineState.reconnecting:
-            if (!_engineFailed) _set(SessionState.reconnecting, message ?? 'Gemini ته بیا نښلول کېږي…');
+            if (!_engineFailed) _set(SessionState.reconnecting, message ?? '$engineLabel ته بیا نښلول کېږي…');
           case EngineState.ready:
             if (_captureRunning && !_engineFailed) _set(SessionState.listening, null);
           case EngineState.connecting:
@@ -608,9 +611,11 @@ class CaptionSession with Observable {
   void _release(CaptionEngine engine, DateTime now) {
     final (pcm, at) = _queue.removeFirst();
     final info = _analyzer.analyze(pcm);
+    final heard = _audible ? _route?.heard : null;
     final block = AudioBlock(pcm: pcm, startSample: _samples, info: info)
       ..releasedAt = now
-      ..streamTime = at;
+      ..streamTime = at
+      ..ahead = heard == null || at == null ? null : at - heard;
     recent.add(block);
     _presenter.voice.add(block);
     _samples += pcm.length;

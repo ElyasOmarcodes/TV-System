@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import '../captions/capture/capture.dart';
-import '../captions/engines/second_ear.dart';
 import '../captions/hub.dart';
 import '../captions/policy.dart';
 import '../media/relay.dart';
@@ -48,6 +47,7 @@ class AppServices {
         _pacer ??= Timer.periodic(const Duration(seconds: 1), (_) => _pace());
       }
     });
+    settings.writer.addListener(rewrite);
     void receiver() => player.relay?.receiver = settings.receiver.value;
     receiver();
     settings.receiver.addListener(receiver);
@@ -74,9 +74,11 @@ class AppServices {
   /// Desktop: the channel list folded away, the player and text larger.
   final theatre = ValueNotifier<bool>(false);
 
+  /// The texts that run go on with the writer of now.
+  Future<void> rewrite() => settings.canCaption ? hub.restart() : hub.stopAll();
+
   /// How far behind the newest sound a channel is played.
-  static double behind(Settings s) =>
-      s.autoCaptions.value && s.hasKey && s.engineMode.value == EngineMode.auto && !s.nearLive.value ? SecondEar.lead : 14;
+  static double behind(Settings s) => (s.autoCaptions.value && !s.nearLive.value ? s.engine.lead : null) ?? 14;
 
   Timer? _pacer;
 
@@ -87,11 +89,13 @@ class AppServices {
     final c = player.current.value;
     final s = c == null ? null : hub.sessionOf(c.id);
     final hand = player.inHand;
-    if (s == null || hand == null || !s.hearsTwice || settings.nearLive.value || player.status.value != PlayerStatus.playing) {
+    final engine = settings.engine;
+    final lead = engine.checks && s?.hearsTwice != true ? null : engine.lead;
+    if (s == null || hand == null || lead == null || settings.nearLive.value || player.status.value != PlayerStatus.playing) {
       player.pace = 1;
       return;
     }
-    final goal = SecondEar.lead - (player.pace < 1 ? 3 : 6);
+    final goal = lead - (player.pace < 1 ? 3 : 6);
     player.pace = hand < goal && s.scene.hasSpeech ? 0.95 : 1;
   }
 
@@ -127,7 +131,7 @@ class AppServices {
       hub.stop(old);
     }
     if (!same) player.play(c);
-    if (settings.autoCaptions.value && settings.hasKey && !hub.isOn(c.id) && toggleCaptions(c) == null) {
+    if (settings.autoCaptions.value && settings.canCaption && !hub.isOn(c.id) && toggleCaptions(c) == null) {
       _follows = c.id;
     }
   }
@@ -147,7 +151,7 @@ class AppServices {
       hub.stop(c.id);
       return null;
     }
-    if (!settings.hasKey) return 'لومړی په تنظیماتو کې د Gemini API کیلي ورکړئ.';
+    if (!settings.canCaption) return settings.captionsNeed;
     if (hub.full) return 'تر ${CaptionHubLimits.max} چینلونو زیات په یو وخت نه شي. یو یې بند کړئ.';
     final playing = player.current.value?.id == c.id;
     final target = c.captionTarget;

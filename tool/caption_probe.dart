@@ -2,7 +2,10 @@
 // at once, the way the app's monitor does:
 //
 //   dart run tool/caption_probe.dart [--seconds 60] [--key KEY]
-//       [--mode auto|live|clips] [--live-model M] [--clip-model M] id [id ...]
+//       [--mode auto|live|clips] [--server ADDRESS] id [id ...]
+//
+// --server captions with our own model (asr/space) instead of Gemini; the
+// token of a private Space comes from HF_TOKEN.
 //
 // An id may also be file:PATH[:LANGS] for a raw 16 kHz mono s16 recording,
 // played at real-time pace, e.g. file:rta.raw:ps. --verbose prints every
@@ -34,6 +37,7 @@ Future<void> main(List<String> argv) async {
   var seconds = 60;
   var key = Platform.environment['GEMINI_API_KEY'] ?? '';
   var mode = EngineMode.auto;
+  var server = '';
   final verbose = args.remove('--verbose');
   final ids = <String>[];
   for (var i = 0; i < args.length; i++) {
@@ -41,6 +45,8 @@ Future<void> main(List<String> argv) async {
       seconds = int.parse(args[++i]);
     } else if (args[i] == '--key') {
       key = args[++i];
+    } else if (args[i] == '--server') {
+      server = args[++i];
     } else if (args[i] == '--mode') {
       mode = EngineMode.values.byName(args[++i]);
     } else {
@@ -81,11 +87,17 @@ Future<void> main(List<String> argv) async {
             langs: (c['langs'] as List).cast<String>(),
             isRadio: c['kind'] == 'radio',
           );
-    final settings = EngineSettings(apiKey: key, mode: mode);
+    final settings = EngineSettings(
+      apiKey: key,
+      mode: mode,
+      writer: server.isEmpty ? CaptionWriter.gemini : CaptionWriter.sammaa,
+      server: server,
+      serverToken: Platform.environment['HF_TOKEN'] ?? '',
+    );
     final s = CaptionSession(
       target: target,
       capture: isFile ? _fileCapture : null,
-      engine: () => key.isEmpty ? _DryEngine(id) : buildEngine(target, settings),
+      engine: () => settings.ready ? buildEngine(target, settings) : _DryEngine(id),
       refiner: (onResult) {
         final dump = Platform.environment['DUMP_DIR'];
         final real = buildRefiner(target, settings, onResult, heard: true);
@@ -94,7 +106,7 @@ Future<void> main(List<String> argv) async {
       },
       audible: Platform.environment['AUDIBLE'] == '1',
     );
-    final kind = key.isEmpty ? 'audio only' : engineFor(target, settings).name;
+    final kind = !settings.ready ? 'audio only' : server.isNotEmpty ? 'our model' : engineFor(target, settings).name;
     stdout.writeln('▶ $id (${target.langs.join('+')}, $kind) ${target.urls.first}');
     final shown = <int>{};
     final settled = <int>{};
