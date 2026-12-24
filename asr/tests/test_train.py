@@ -1,6 +1,9 @@
 from collections import Counter
 
-from ghag.train import dev_score, pick_dev
+import numpy as np
+import soundfile as sf
+
+from ghag.train import BatchDataset, TrainConfig, dev_score, fits, pick_dev
 
 
 def rows(lang, source, n):
@@ -19,3 +22,25 @@ def test_one_source_cannot_improve_at_the_cost_of_another():
     assert dev_score(before) == 43.0
     assert dev_score(after) > dev_score(before)
     assert dev_score({"fa/fleurs": {"wer": 30.0}}) == 30.0
+
+
+def test_a_clip_longer_than_stated_cannot_blow_up_the_batch(tmp_path, capsys):
+    rows = []
+    for i, real in enumerate([3, 3, 12, 3]):
+        path = tmp_path / f"{i}.wav"
+        sf.write(path, np.zeros(real * 16000, dtype="float32"), 16000)
+        rows.append({"audio": str(path), "duration": 3.0, "text": str(i)})
+    seen = {}
+
+    def processor(audio, text, **kw):
+        seen.update(audio=audio, text=text)
+        return {}
+
+    BatchDataset([rows], TrainConfig(batch_seconds=12, augment=False), processor, 0)[0]
+    assert seen["text"] == ["0", "1", "3"]
+    assert "2.wav: 12.0 s, manifest says 3.0" in capsys.readouterr().out
+
+
+def test_an_honest_batch_stays_whole():
+    assert fits([np.zeros(16000 * 3)] * 4, 12) == [0, 1, 2, 3]
+    assert fits([np.zeros(16000 * 30)], 12) == [0]

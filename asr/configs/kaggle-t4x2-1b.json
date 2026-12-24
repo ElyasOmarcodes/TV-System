@@ -3,9 +3,10 @@
   "out": "out/ps-1b",
   "precision": "fp16",
   "optimizer": "adamw8bit",
-  "batch_seconds": 40,
+  "batch_seconds": 36,
   "accumulate": 8,
-  "lr": 3e-5,
+  "lr": 3e-05,
   "max_steps": 10000,
-  "max_hours": 8.3
+  "max_hours": 8.3,
+  "save_every": 200
 }

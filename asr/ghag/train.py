@@ -16,6 +16,7 @@ import dataclasses
 import itertools
 import json
 import math
+import os
 import random
 import shutil
 import time
@@ -132,6 +133,18 @@ def make_batches(rows: list[dict], seconds: float, rng: random.Random) -> list[l
     return out
 
 
+def fits(clips: list, seconds: float) -> list[int]:
+    """Indexes of the clips that keep the padded batch under ``seconds``.
+
+    A clip far longer than its manifest says would pad all the others to its
+    length and exhaust the GPU, so the longest ones go first. One always stays.
+    """
+    keep = sorted(range(len(clips)), key=lambda i: len(clips[i]))
+    while len(keep) > 1 and len(keep) * len(clips[keep[-1]]) > seconds * SAMPLE_RATE:
+        keep.pop()
+    return sorted(keep)
+
+
 class BatchDataset:
     """Item = one ready batch, so workers do the decoding and the augmenting."""
 
@@ -151,6 +164,12 @@ class BatchDataset:
                 x = drop_spans(self.aug(x, rng), rng)
             clips.append(x)
             texts.append(r["text"])
+        # Slowing down adds up to 8 %; more than that is a wrong manifest.
+        keep = fits(clips, 1.1 * self.cfg.batch_seconds)
+        for j in set(range(len(clips))) - set(keep):
+            r = self.batches[i][j]
+            print(f"left out {r['audio']}: {len(clips[j]) / SAMPLE_RATE:.1f} s, manifest says {r['duration']}", flush=True)
+        clips, texts = [clips[j][: int(1.1 * self.cfg.batch_seconds * SAMPLE_RATE)] for j in keep], [texts[j] for j in keep]
         b = self.processor(audio=clips, text=texts, sampling_rate=SAMPLE_RATE, return_tensors="pt", padding=True)
         return dict(b)
 
@@ -218,6 +237,8 @@ def replace_dir(tmp: Path, dst: Path):
 
 
 def train(cfg: TrainConfig) -> dict:
+    # Batches differ in shape; without this the freed memory becomes unusable crumbs.
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     import torch
     from accelerate import Accelerator
     from accelerate.utils import set_seed
