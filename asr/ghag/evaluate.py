@@ -61,6 +61,7 @@ def run(model, rows, scenes, batch_seconds=60.0):
             each = (time.perf_counter() - t) / len(batch)
             out += [dict(scene=scene, source=r["source"], lang=r["lang"], ref=r["text"], hyp=h,
                          seconds=r["duration"], took=each) for r, h in zip(batch, hyps)]
+        print(f"{scene}: {len(rows)} clips done", flush=True)
     return out
 
 
