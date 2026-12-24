@@ -108,12 +108,30 @@ def roomiest(places=("/tmp", "/dev/shm", "/kaggle/temp")) -> Path:
     return Path(places[0] if free.get(places[0], 0) > 130 else max(free, key=free.get))
 
 
+def own_repo(api, name: str) -> str:
+    """Our private repository, made if it is new. A wrong key is told at once; a busy server is asked again."""
+    for k in range(6):
+        try:
+            repo = f"{api.whoami()['name']}/{name}"
+            api.create_repo(repo, private=True, exist_ok=True)
+            return repo
+        except Exception as e:
+            code = getattr(getattr(e, "response", None), "status_code", None)
+            say(f"WARNING: Hugging Face: {type(e).__name__}: {str(e)[:300]}")
+            if code == 401 or "invalid user token" in str(e).lower():
+                raise SystemExit("ستاسو HF_TOKEN ناسم دی. په Hugging Face کې نوې کیلي جوړه کړئ او په Kaggle Secrets کې یې بدله کړئ.") from None
+            if code == 403:
+                raise SystemExit("ستاسو HF_TOKEN د لیکلو اجازه نه لري. په Hugging Face کې د Write ډوله کیلي جوړه کړئ.") from None
+            time.sleep(10 * 2**k)
+    raise SystemExit("Hugging Face اوس ځواب نه راکوي. یو ساعت وروسته یې بیا وچلوئ.")
+
+
 class Session:
     def __init__(self, kind: str, hours: float, api, work: Path):
         self.kind, self.hours, self.api, self.work = kind, hours, api, work
         self.started = float(os.environ.get("GHAG_STARTED") or time.time())
         self.logs, self.data, self.out = work / "logs", work / "data", work / "out/1"
-        self.repo = f"{api.whoami()['name']}/ghag-ps-1b{'-tpu' if kind == 'tpu' else ''}"
+        self.repo = own_repo(api, f"ghag-ps-1b{'-tpu' if kind == 'tpu' else ''}")
         self.sent, self.sender, self.lock = 0.0, None, threading.Lock()
 
     def left(self) -> float:
@@ -128,7 +146,6 @@ class Session:
         """(folder, whether it is ours): the best of the last session, or the open model to begin with."""
         from huggingface_hub import snapshot_download
 
-        self.api.create_repo(self.repo, private=True, exist_ok=True)
         if self.api.file_exists(self.repo, "best/model.safetensors"):
             say(f"going on from {self.repo}")
             return str(Path(snapshot_download(self.repo, allow_patterns=["best/*"], local_dir=self.work / "ours")) / "best"), True

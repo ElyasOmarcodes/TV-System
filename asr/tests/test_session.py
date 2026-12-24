@@ -95,6 +95,26 @@ def test_a_broken_training_goes_on_from_its_best_model(session):
     assert session.api.files["best/model.safetensors"].decode().endswith("out/3")
 
 
+def test_a_wrong_key_is_told_and_a_busy_server_asked_again(tmp_path, monkeypatch):
+    class Refusing(Hub):
+        def __init__(self, *codes):
+            super().__init__()
+            self.codes = list(codes)
+
+        def whoami(self):
+            if self.codes:
+                e = OSError("no")
+                e.response = SimpleNamespace(status_code=self.codes.pop(0))
+                raise e
+            return super().whoami()
+
+    monkeypatch.setattr(S.time, "sleep", lambda s: None)
+    assert S.own_repo(Refusing(429, 500), "x") == "user/x"
+    for code, word in ((401, "ناسم"), (403, "Write"), (429, "ساعت")):
+        with pytest.raises(SystemExit, match=word):
+            S.own_repo(Refusing(*[code] * 9), "x")
+
+
 def test_it_gives_up_when_the_time_is_nearly_over(session):
     session.started = time.time() - 8.2 * 3600
     assert not session.train(lambda n, again: f"{PY} -c 'raise SystemExit(3)'", [], every=0.01)
