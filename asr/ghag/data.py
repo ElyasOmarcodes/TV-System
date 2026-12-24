@@ -285,7 +285,10 @@ class Mozilla:
 
     def fetch(self, names: dict[str, str], wait: bool, get=None) -> dict[str, str]:
         """Returns what could not be had, and why. ``get`` maps an id to a folder."""
-        from datacollective import RateLimitError
+        try:
+            from datacollective import RateLimitError
+        except ImportError:
+            return dict.fromkeys(names, "the library datacollective is not installed")
 
         get = get or self.unpack
         missing, pause = {}, 60.0
@@ -309,6 +312,9 @@ class Mozilla:
                     time.sleep(need)
                     self.patience -= need
                     pause = min(pause * 2, 600)
+                except Exception as e:  # a wrong key, a broken archive: the other sources are still worth training on
+                    missing[name] = f"{type(e).__name__}: {str(e)[:300]}"
+                    break
         return missing
 
 
@@ -323,7 +329,10 @@ def add_mozilla(w: Writer, m: Mozilla, which: set[str], splits, limit, full_hour
         missing = m.fetch(small, wait=True)
         for name in small:
             if name in m.got:
-                add_folder(w, m.got[name], name, "ps", splits, limit)
+                try:
+                    add_folder(w, m.got[name], name, "ps", splits, limit)
+                except Exception as e:
+                    missing[name] = f"{type(e).__name__}: {str(e)[:300]}"
         for name, why in missing.items():
             print(f"WARNING: going on without {name}: {why}", flush=True)
     if "full" in which:

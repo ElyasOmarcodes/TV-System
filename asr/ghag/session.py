@@ -41,7 +41,7 @@ class Program:
 
     def __init__(self, name: str, cmd: str, folder: Path, tries: int = 1, env: dict | None = None):
         self.name, self.cmd, self.tries, self.env = name, cmd, tries, os.environ | (env or {})
-        self.path, self.at, self.told = folder / f"{name}.log", 0, False
+        self.path, self.at, self.told, self.rest, self.again = folder / f"{name}.log", 0, False, 30, None
         folder.mkdir(parents=True, exist_ok=True)
         self.path.write_text("")
         self.start()
@@ -63,10 +63,15 @@ class Program:
 
     def tail(self, n=25) -> str:
         lines = [l.split("\r")[-1] for l in self.path.read_text(encoding="utf-8", errors="replace").splitlines()]
-        return "\n".join(l for l in lines[-4 * n :] if l.strip() and not any(w in l for w in NOISE))[-n * 200 :]
+        return "\n".join([l[:600] for l in lines[-4 * n :] if l.strip() and not any(w in l for w in NOISE)][-n:])
 
     def look(self, everything=False) -> str:
-        """Tells what is new. Returns running, done or failed; a failure is tried again first."""
+        """Tells what is new. Returns running, done or failed; a failure is tried again first, after a while."""
+        if self.again:
+            if time.time() >= self.again:
+                self.again = None
+                self.start()
+            return "running"
         code = self.process.poll()
         for l in self.news():
             if l.strip() and not any(w in l for w in NOISE) and (everything or l.startswith(("WARNING", "Traceback"))):
@@ -74,13 +79,12 @@ class Program:
         if code is None:
             return "running"
         if code and self.tries > 0:
-            say(f"[{self.name}] failed with {code}, once more. Its last lines:\n{self.tail(8)}")
-            time.sleep(10)
-            self.start()
+            say(f"[{self.name}] failed with {code}, once more in {self.rest} s. Its last lines:\n{self.tail(8)}")
+            self.again, self.rest = time.time() + self.rest, 4 * self.rest
             return "running"
         if not self.told:
             self.told = True
-            say(f"[{self.name}] {'done' if not code else f'FAILED with {code}'}:\n{self.tail(4 if not code else 25)}")
+            say(f"[{self.name}] {f'FAILED with {code}' if code else 'done'}" + ("" if everything else f":\n{self.tail(25 if code else 4)}"))
         return "failed" if code else "done"
 
 
@@ -184,7 +188,7 @@ class Session:
                 for p in beside:
                     p.look()
                 if on_first_step and (self.out / "log.jsonl").exists() and '"loss"' in (self.out / "log.jsonl").read_text():
-                    beside += on_first_step() or []
+                    beside += on_first_step()
                     on_first_step = None
                 if time.time() - sent > upload_minutes * 60:
                     self.send_soon()
@@ -223,6 +227,33 @@ def summary(out: Path) -> list[str]:
 
 
 # ---------------------------------------------------------------- the two machines
+def open_sets(s: Session) -> list[Program]:
+    """One program for each collection, so that a failure of one does not touch the others."""
+    return [s.program(k, f"{PY} -m ghag.data --out {s.data}/{k} --sources {k} --splits train,dev,test", tries=3) for k in ("fleurs", "omni", "cv22")]
+
+
+def mozilla_sets(s: Session, names: str) -> list[Program]:
+    """Tried only once: the free plan allows seven downloads a day, for both machines together."""
+    if os.environ.get("MDC_API_KEY"):
+        return [s.program("mozilla", f"{PY} -m ghag.data --out {s.data}/mozilla --sources '' --splits train,dev,test --mozilla {names}")]
+    say("WARNING: no MDC_API_KEY in Secrets, going on without Mozilla's sets")
+    return []
+
+
+def join(data: Path) -> dict[str, int]:
+    """One manifest for each split from those of all collections; a text of a test is in no training clip."""
+    from .data import cap_repeats, separate
+
+    rows = [json.loads(l) for p in sorted(data.glob("*/*.jsonl")) if p.stem in ("train", "dev", "test") for l in p.read_text(encoding="utf-8").splitlines() if l]
+    rows = cap_repeats(separate(rows), 12)
+    many = {}
+    for split in ("train", "dev", "test"):
+        part = [r for r in rows if r["split"] == split]
+        (data / f"{split}.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in part), encoding="utf-8")
+        many[split] = len(part)
+    return many
+
+
 def chips() -> str:
     """Asks in a process of its own: whoever has looked at the chips once keeps them for himself."""
     ask = "import jax; d = jax.devices(); print(d[0].platform, len(d), jax.__version__)"
@@ -240,18 +271,11 @@ def tpu(s: Session):
     cores = os.cpu_count() or 4
     packs = s.data / "packs"
     beside = [
-        *(s.program(k, f"{PY} -m ghag.data --out {s.data}/{k} --sources {k} --splits train,dev,test", tries=3) for k in ("fleurs", "omni", "cv22")),
+        *open_sets(s),
         s.program("packs", f"{PY} -m ghag.packs --out {packs} --cv26 web --cv24 120 --libri 14 --room 15 --workers {min(24, cores)}", tries=2),
         s.program("tests", f"{PY} -m pytest -q {TESTS}", env=dict(JAX_PLATFORMS="cpu")),
     ]
     base, ours = s.model(BASE)
-
-    def mozilla():
-        """Only seven downloads a day are free, so they wait until the training runs."""
-        if os.environ.get("MDC_API_KEY"):
-            return [s.program("mozilla", f"{PY} -m ghag.data --out {s.data}/mozilla --sources '' --splits train,dev,test "
-                                         "--mozilla spontaneous,presenters,vlog,poetry")]
-        say("WARNING: no MDC_API_KEY in Secrets, going on without Mozilla's sets")
 
     def command(attempt, again):
         sizes = [[240, 160, 120, 80, 40, 20], [120, 80, 40, 20], [60, 40, 20]][attempt - 1]
@@ -261,7 +285,7 @@ def tpu(s: Session):
                 f"--set 'packs={json.dumps([f'{packs}/*.jsonl', f'{s.data}/*/train.jsonl'])}' "
                 f"--set 'dev={json.dumps([f'{s.data}/*/dev.jsonl'])}' --set 'test={json.dumps([f'{s.data}/*/test.jsonl'])}' --set first=3")
 
-    s.train(command, beside, on_first_step=mozilla)
+    s.train(command, beside, on_first_step=lambda: mozilla_sets(s, "spontaneous,presenters,vlog,poetry"))
     for p in beside:
         p.process.terminate()
 
@@ -271,11 +295,13 @@ def gpu(s: Session):
     say("graphics cards:", cards)
     if not cards:
         raise SystemExit("دلته GPU نشته. ښي لور ته Accelerator → GPU T4 x2 وټاکئ او بیا یې وچلوئ.")
-    mozilla = " --mozilla spontaneous,presenters,av" if os.environ.get("MDC_API_KEY") else ""
-    open_data = s.program("data", f"{PY} -m ghag.data --out {s.data} --sources fleurs,omni,cv22 --splits train,dev,test{mozilla}", tries=2)
+    sets = open_sets(s) + mozilla_sets(s, "spontaneous,presenters,av")
     base, ours = s.model(BASE)
     plan, seconds = choose(s, base)
-    if not wait([open_data]):
+    wait(sets)
+    many = join(s.data)
+    say("clips:", many)
+    if not many["dev"]:
         raise SystemExit("ډیټا رانغله. پورته لاګ راولېږئ.")
     held = f"--held {s.data}/dev.jsonl --held {s.data}/test.jsonl"
     beside = [s.program("packs", f"{PY} -m ghag.packs --out {s.data}/packs --cv26 web --workers 4 --room 12 {held}", tries=2)]

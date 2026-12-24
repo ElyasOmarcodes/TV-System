@@ -91,3 +91,15 @@ def test_goes_on_without_the_big_archive(server, tmp_path, monkeypatch, capsys):
     w = data.Writer(tmp_path)
     data.add_mozilla(w, data.Mozilla(tmp_path / "m", 0), {"full"}, {"train"}, None)
     assert not w.rows and "accept the terms" in capsys.readouterr().out
+
+
+def test_a_wrong_key_or_a_broken_archive_costs_only_its_own_set(server, tmp_path, monkeypatch, capsys):
+    server.answers = [KeyError("AuthenticationError"), None, KeyError("AuthenticationError")]
+    monkeypatch.setattr(data, "add_folder", lambda w, root, name, *a: (_ for _ in ()).throw(OSError("not an archive")))
+    names = list(data.MOZILLA_SMALL)[:2]
+    data.main(["--out", str(tmp_path), "--sources", "", "--mozilla", ",".join(names), "--splits", "train,dev"])
+    said = capsys.readouterr().out
+    assert f"WARNING: going on without {names[0]}: KeyError" in said and f"WARNING: going on without {names[1]}: OSError: not an archive" in said
+    assert (tmp_path / "train.jsonl").read_text() == ""
+    monkeypatch.setitem(sys.modules, "datacollective", None)
+    assert set(data.Mozilla(tmp_path / "m", 0).fetch({"a": "1"}, wait=True)) == {"a"}

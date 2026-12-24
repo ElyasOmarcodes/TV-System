@@ -11,8 +11,9 @@
 |---|---|
 | **اساس موډل** | [`omniASR-CTC-1B-v2`](https://huggingface.co/hf-audio/omniasr-ctc-1b-v2) (Meta). جواز Apache-2.0: سوداګریز کار هم روا دی. څلور واړه ژبې له مخکې پېژني |
 | **وړه نسخه** | [`omniASR-CTC-300M-v2`](https://huggingface.co/hf-audio/omniasr-ctc-300m-v2)، د وړیا GPU او کمزورو کمپیوټرونو لپاره |
-| **د پښتو ډیټا** | Mozilla Common Voice 28 (۱۰۶ GB، CC0) او نهه نورې سرچینې (۳ برخه) |
-| **څه پاتې دي** | په GPU کې روزل. موږ دلته GPU نه لرو، نو دا ګام ستاسو په لاس دی (۴ برخه) |
+| **د پښتو ډیټا** | په یوه ناسته کې شاوخوا ۸۵۰ ساعته پښتو غږ، او نورې سرچینې (۳ برخه) |
+| **املا** | د ۴۷۴ میلیونه پښتو کلمو حافظه (لاندې) |
+| **روزنه** | په Kaggle کې وړیا: لوی موډل په TPU کې، او یو ځل بیا په GPU کې (۴ برخه) |
 
 ### موږ دا موډلونه پخپله وازمویل
 
@@ -67,6 +68,29 @@
   بلې په زیان نه شي ښه کېدای. که `score` له لومړي (0) ګام څخه ټیټ نه شي، `best/`
   هماغه اصلي موډل پاتې کېږي.
 
+### املا: څنګه یې سمه کړو
+
+دوه لاملونه وو چې موډل غلط لیکل:
+
+1. **په ډیټا کې یوه کلمه په څو ډوله لیکل شوې وه** (کیږي، کېږي). `ghag/ps_spelling.tsv` اوس ۵۰٬۵۱۴
+   کلمې یوې بڼې ته اړوي: `کیږي→کېږي`، `پدې→په دې`، `دکابل→د کابل`. دا بڼه مو نه ده خوښه کړې:
+   هغه ده چې ډېرې سمې پاڼې یې لیکي. روزنه، کپشن او ازموینه ټول همدا کاروي.
+2. **موډل یوازې توري اوري، نه پوهېږي چې کومه کلمه شته.** `ghag/ps_words.bin` (۵٫۲ MB) په ۴۷۴
+   میلیونه سمو لیکل شویو کلمو کې شمېرلي چې کومې کلمې شته او کومه پر کومې پسې راځي. دا پخوا ۷۳
+   میلیونه وې.
+
+پر داسې کلپونو چې د تنظیم لپاره نه وو کارول شوي (پرته له روزنې):
+
+| | غلطې کلمې | داسې «کلمې» چې نشته |
+|---|---|---|
+| 1B یوازې | ۲۵٫۷٪ | ۵٫۴٪ |
+| 1B او د کلمو حافظه | **۲۳٫۰٪** | **۱٫۳٪** |
+| 300M یوازې | ۳۴٫۴٪ | ۸٫۷٪ |
+| 300M او د کلمو حافظه | **۲۶٫۰٪** | **۲٫۳٪** |
+
+د یوې ثانیې غږ لپاره ۰٫۰۰۴ ثانیې وخت اخلي. د اپ خپل د کلمو لیست (`assets/ps_lexicon.bin`) هم له
+همدې شمېرو جوړ شوی دی.
+
 ## ۲. څه جوړ دي
 
 | فایل | دنده |
@@ -76,12 +100,18 @@
 | `ghag/align.py` | اوږد غږ د خپل متن سره په کلمو برابروي او په وقفو یې پرې کوي |
 | `ghag/augment.py` | پاک غږ د تلیفون، میدان، موسیقۍ، نشید او راډیو په څېر کوي |
 | `ghag/label.py` | نا تایید شوی متن ازمويي؛ د خپلو ثبتونو لپاره متن جوړوي |
-| `ghag/train.py` | روزنه. که بنده شي، له همغه ځایه دوام کوي |
+| `ghag/packs.py` | سلګونه ساعته غږ په لویو فایلونو کې راوړي (Common Voice 26 او 24، LibriSpeech) |
+| `ghag/session.py` | **د Kaggle یوه بشپړه ناسته پخپله چلوي**: ډیټا، روزنه، ازموینه، ساتنه |
+| `ghag/tpu.py`, `jaxmodel.py`, `feed.py` | روزنه په TPU کې (JAX) |
+| `ghag/train.py` | روزنه په GPU کې (PyTorch) |
+| `ghag/words.py`, `ps_words.bin`, `ps_spelling.tsv` | د کلمو حافظه او یوه املا |
+| `tools/collect_words.py` | دا دواړه، او د اپ د کلمو لیست، له ویب څخه جوړوي |
 | `ghag/evaluate.py` | WER او CER، د هرې سرچینې او هر حالت لپاره جلا |
 | `ghag/live.py` | ژوندی متن، یا له فایل څخه SRT / VTT |
 | `ghag/server.py` | WebSocket سرور، چې د TV-System اپ ورسره ونښلي |
 | `ghag/space.py`, `space/` | موډل په Hugging Face کې چالانوي: د ازمویلو پاڼه، او هغه پته چې اپ ورته غږ لېږي |
-| `notebooks/kaggle_train.ipynb` | هر څه په یوه نوټبوک کې، د وړیا GPU لپاره |
+| `notebooks/kaggle_tpu.ipynb` | قوي روزنه، د وړیا TPU لپاره |
+| `notebooks/kaggle_train.ipynb` | همدا روزنه د وړیا GPU لپاره |
 | `notebooks/kaggle_space.ipynb` | روزل شوی موډل په یوه تڼۍ Hugging Face ته وړي |
 
 ## ۳. ډیټا
@@ -97,6 +127,9 @@
 | [Common Voice خپلسرې خبرې](https://mozilladatacollective.com/datasets/cmxnwwv3n00he06mn3uug53ec) | ۰٫۸ GB | ځوابونه | CC0 | هو |
 | [Omnilingual corpus](https://huggingface.co/datasets/facebook/omnilingual-asr-corpus) | ۴۵۰۰ ځوابونه، هر یو ۲۵–۴۵ ث | خپلسرې؛ **جنوبي، شمالي، منځنۍ لهجې** | CC-BY | نه |
 | [FLEURS](https://huggingface.co/datasets/google/fleurs) | څلور واړه ژبې؛ پښتو ۳۲۴۲ کلپونه | لوستل | CC-BY | نه |
+| [Common Voice 26](https://www.kaggle.com/datasets/karimnaimy/pashto-common-voice-26-0-preprocessed) `packs --cv26` | ۲۵۶ ساعته، ۲۴۷٬۰۰۰ بېلې جملې | لوستل | CC BY-SA | نه |
+| [Common Voice 24](https://huggingface.co/datasets/Adnan666/pashto-cv24-1m-processed) `packs --cv24 120` | تر ۱۱۳۶ ساعتو؛ په یوه ناسته کې شاوخوا ۴۵۰ | لوستل | CC0 | نه |
+| [LibriSpeech](https://huggingface.co/datasets/openslr/librispeech_asr) `packs --libri 14` | ۱۰۰ ساعته انګلیسي | کتابونه | CC-BY | نه |
 | [Common Voice 22](https://huggingface.co/datasets/fsicoli/common_voice_22_0) (عامه نقل) | ۶٫۴ ساعته د روزنې + ۵۵ ساعته نا تایید شوي | لوستل | CC0 | نه |
 
 - **ریښتیا:** د پښتو **نشید، سندرو یا تلیفون پرانیستې او لیکل شوې ډیټا مو ونه موندله**.
@@ -118,10 +151,19 @@
 2. په [Hugging Face](https://huggingface.co/settings/tokens) کې د **Write** کیلي جوړه کړئ.
 3. په [Mozilla Data Collective](https://mozilladatacollective.com) کې حساب جوړ کړئ، پورته
    پاڼې پرانیزئ، شرطونه ومنئ، او API کیلي واخلئ.
-4. `notebooks/kaggle_train.ipynb` په Kaggle کې پورته کړئ، او د لومړۍ خانې لارښوونې وکړئ.
+4. دواړه کتابچې په Kaggle کې پورته کړئ او هره یوه په `Save & Run All (Commit)` سره وچلوئ. په یوه وخت
+   چلېدلی شي، ځکه د TPU او GPU ساعتونه جلا حساب لري:
 
-هره ناسته تر ۸ ساعتونو ده. موډل ستاسو په Hugging Face حساب کې **شخصي** ساتل کېږي، او
-بله ناسته ترې دوام کوي.
+| کتابچه | Accelerator | وخت | د اوونۍ حد | موډل چېرته ځي |
+|---|---|---|---|---|
+| `kaggle_tpu.ipynb` | TPU v5e-8 | ۸ نیم ساعته | ۲۰ ساعته | `ghag-ps-1b-tpu` |
+| `kaggle_train.ipynb` | GPU T4 x2 | ۱۱ ساعته | ۳۰ ساعته | `ghag-ps-1b` |
+
+ښه شوی موډل هر ۲۰ دقیقې وروسته ستاسو په Hugging Face حساب کې **شخصي** ساتل کېږي، او بله ناسته ترې
+دوام کوي. د لاګ په پای کې یو لنډ جدول دی: غلطې کلمې مخکې، وروسته، او د کلمو له حافظې سره.
+
+Mozilla د ورځې اوه وړیا ډاونلوډونه پرېږدي (د کابل په وخت سهار ۴:۳۰ له سره پیلېږي): TPU څلور اخلي او
+GPU درې. نو په یوه ورځ کې هره کتابچه یو ځل وچلوئ.
 
 ### ب) په کرایه GPU کې، د بشپړې ډیټا سره (وروستی کیفیت)
 
@@ -199,9 +241,9 @@ python -m ghag.server --model hf-audio/omniasr-ctc-1b-v2       # ws://127.0.0.1:
 |---|---|---|
 | ۱ | څېړنه، د موډلونو ازموینه، د ډیټا موندل | ✅ |
 | ۲ | د ډیټا، روزنې، اندازې او ژوندي متن کوډ | ✅ |
-| ۳ | په Kaggle کې د 300M روزل | لومړی پړاو وشو؛ د Common Voice 28 سره دوام لري |
-| ۴ | په A100 کې د 1B روزل، له ۳۰۰۰+ ساعتونو سره | وروسته |
-| ۵ | موډل په Hugging Face کې، او اپ ورسره نښلول | روان |
+| ۳ | په Kaggle کې د 300M روزل | ✅ لومړی موډل جوړ شو |
+| ۴ | د 1B روزل په TPU او GPU کې، له ۸۵۰ ساعتونو پښتو سره | روان |
+| ۵ | موډل په Hugging Face کې، او اپ ورسره نښلول | ✅ |
 | ۶ | **ریښتینی streaming:** [Nemotron 3.5 ASR](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) د پښتو لپاره، ځنډ ۰٫۳–۱٫۱ ث | وروسته له ۴ |
 
 پر ۶ پړاو باور لرو، ځکه یو چا همدا کار په [فارسي](https://huggingface.co/mehdi-hf/nemotron-asr-streaming-farsi)
@@ -215,10 +257,14 @@ and English. It fine-tunes Meta's omniASR-CTC (Apache-2.0), which beat the
 Pashto-specific Katib-ASR in our small test before any training (WER 21.5 vs 36.2
 on Common Voice, 31.1 vs 50.4 on FLEURS, 15 clips each). Clean speech is degraded
 in training to sound like phone calls, field reports, music beds, nasheeds and
-radio. The main Pashto source is Common Voice 28 (98 GB, CC0, free Mozilla Data
-Collective account). We found no open transcribed Pashto nasheed, song or phone
-corpus; your own recordings with text (`--folder`) are the best fix. Training
-needs a GPU: `notebooks/kaggle_train.ipynb` runs on Kaggle's free one.
+radio. One session hears about 850 hours of Pashto: Common Voice 26 and 24
+without an account, FLEURS, the Omnilingual corpus, and Mozilla's smaller sets.
+We found no open transcribed Pashto nasheed, song or phone corpus; your own
+recordings with text (`--folder`) are the best fix. `ghag.session` runs a whole
+training on Kaggle's free machines: the 1B model on a TPU in JAX
+(`notebooks/kaggle_tpu.ipynb`) or on two T4 in PyTorch (`kaggle_train.ipynb`).
+Labels, captions and scores share one spelling (`ps_spelling.tsv`), and Pashto is
+written with the help of word counts from 474 million words (`words.py`).
 `ghag/space.py` puts the trained model on a private Hugging Face Space, with a page to
 try it and the HTTP address the app sends its sound to.
 
