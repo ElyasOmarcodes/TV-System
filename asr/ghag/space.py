@@ -1,6 +1,6 @@
 """Puts a trained model on a Hugging Face Space: a page to try it, and an address for the app.
 
-    HF_TOKEN=... python -m ghag.space --run ghag-ps-300m --to sammaa
+    HF_TOKEN=... python -m ghag.space --to sammaa
 
 The Space is private and uses the free shared GPUs (ZeroGPU). An account without a plan may have
 two such Spaces once it is 30 days old. The model stays in its own private repository, which is
@@ -21,15 +21,16 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-MODULES = ("__init__", "align", "audio", "captions", "hear", "models", "text")
+RUN = "ghag-ps-300m"  # the best model so far
+FILES = ("__init__.py", "align.py", "audio.py", "captions.py", "hear.py", "models.py", "text.py", "words.py", "ps_spelling.tsv", "ps_words.bin")
 
 
 def gather(folder: Path) -> Path:
     """Everything the Space is made of."""
     shutil.copytree(HERE.parent / "space", folder, dirs_exist_ok=True)
     (folder / "ghag").mkdir(exist_ok=True)
-    for m in MODULES:
-        shutil.copy(HERE / f"{m}.py", folder / "ghag")
+    for name in FILES:
+        shutil.copy(HERE / name, folder / "ghag")
     channels = HERE.parents[1] / "catalog/channels.json"
     if channels.exists():
         shutil.copy(channels, folder)
@@ -87,7 +88,7 @@ def ask(url: str, token: str | None, sound: bytes | None = None) -> dict:
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--run", required=True, help="training repository, with the model in best/; your own when no owner is named")
+    p.add_argument("--run", default=RUN, help="training repository, with the model in best/; your own when no owner is named")
     p.add_argument("--to", required=True, help="name of the Space")
     p.add_argument("--hardware", default="zero-a10g", help="zero-a10g is free; cpu-basic needs the PRO plan")
     p.add_argument("--public", action="store_true", help="everybody may use it")

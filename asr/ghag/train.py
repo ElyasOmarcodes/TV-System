@@ -1,11 +1,14 @@
 """Fine-tunes an omniASR-CTC model on our manifests.
 
-    accelerate launch -m ghag.train --config configs/kaggle-t4x2-300m.json
+    python -m ghag.train --config configs/kaggle-t4x2-1b.json --probe     # what fits this GPU
+    accelerate launch -m ghag.train --config configs/kaggle-t4x2-1b.json
     python -m ghag.train --config configs/a100-1b.json --set lr=3e-5 --set max_hours=6
 
 Made for short sessions: it saves ``last/`` regularly, stops by itself before
 ``max_hours`` and continues from ``last/`` when started again with the same
-``out``. ``best/`` is the checkpoint with the lowest Pashto dev WER, averaged over
+``out``. The learning rate falls with the steps or with the hours, whichever run
+out first, so that a session of unknown speed still ends with a finished model.
+``best/`` is the checkpoint with the lowest Pashto dev WER, averaged over
 the data sources so that one of them cannot improve at the cost of the others.
 """
 
@@ -57,12 +60,13 @@ class TrainConfig:
     optimizer: str = "adamw"  # adamw8bit needs bitsandbytes and halves memory
     grad_checkpoint: bool = True
     freeze_conv: bool = True
+    freeze_layers: int = 0  # the lowest so many layers stay as they are
     augment: bool = True
     music_dir: str | None = None
     noise_dir: str | None = None
     workers: int = 2
     eval_every: int = 1000
-    save_every: int = 500
+    save_every: int = 500  # 0: no last/, only best/
     dev_clips: int = 300  # per language, shared equally by its sources
     log_every: int = 25
     seed: int = 13
@@ -185,10 +189,82 @@ def drop_spans(x, rng, most=3, longest=0.15):
 
 
 # ---------------------------------------------------------------- run
-def lr_factor(step, warmup, total):
-    if step < warmup:
-        return (step + 1) / warmup
-    return 0.02 + 0.98 * 0.5 * (1 + math.cos(math.pi * min(1.0, (step - warmup) / max(1, total - warmup))))
+def lr_factor(step, warmup, total, time_used=0.0):
+    """Rises for ``warmup`` steps, then falls to 2 % by the last step or the end of the time."""
+    done = max((step - warmup) / max(1, total - warmup), time_used)
+    return min(1.0, (step + 1) / warmup) * (0.02 + 0.98 * 0.5 * (1 + math.cos(math.pi * min(1.0, max(0.0, done)))))
+
+
+def freeze(model, cfg) -> None:
+    """The convolutions, and the lowest layers if asked, keep their weights."""
+    low = tuple(f"layers.{i}." for i in range(cfg.freeze_layers))
+    frozen = 0
+    for name, p in model.named_parameters():
+        if (cfg.freeze_conv and "conv_layers" in name) or (low and any(f".{l}" in f".{name}" for l in low) and "conv" not in name):
+            p.requires_grad_(False)
+            frozen += p.numel()
+    if (cfg.freeze_conv or low) and not frozen:
+        raise RuntimeError("found nothing to freeze in this model")
+
+
+def build(cfg, src):
+    """(processor, model) ready for training."""
+    import torch
+    from transformers import AutoConfig, AutoModelForCTC, AutoProcessor
+
+    config = AutoConfig.from_pretrained(src)
+    config.audio_config.layerdrop = 0.0  # skipped layers would leave DDP waiting for gradients
+    model = AutoModelForCTC.from_pretrained(src, config=config, dtype=torch.float32)
+    model.config.ctc_zero_infinity = True
+    if cfg.grad_checkpoint:
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    freeze(model, cfg)
+    return AutoProcessor.from_pretrained(src), model
+
+
+def probe(cfg, shares=(1.5, 1.0, 0.75, 0.5)) -> float | None:
+    """The most seconds of sound per batch that this one GPU can train on, or None.
+
+    Two whole steps on noise, the optimizer included. The notebook asks this
+    first: an hour of preparing data must not end in "out of memory".
+    """
+    import torch
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if device.type == "cuda":
+        free, total = torch.cuda.mem_get_info()
+        # Two processes and their messages need a little that a single one does not.
+        torch.cuda.set_per_process_memory_fraction(max(0.5, (free - 0.6e9) / total))
+    _, model = build(cfg, cfg.base)
+    model.to(device).train()
+    params = [p for p in model.parameters() if p.requires_grad]
+    opt = make_optimizer(cfg, params)
+    kind = {"fp16": torch.float16, "bf16": torch.bfloat16}.get(cfg.precision)
+    scaler = torch.amp.GradScaler(device.type, enabled=cfg.precision == "fp16")
+    for share in shares:
+        seconds = share * cfg.batch_seconds
+        try:
+            for long in (cfg.max_seconds, 4.0):
+                n = max(1, int(1.1 * seconds / long))
+                x = torch.randn(n, 1, int(long * SAMPLE_RATE), device=device)
+                y = torch.randint(10, 60, (n, int(long * 12)), device=device)
+                with torch.autocast(device.type, dtype=kind, enabled=kind is not None):
+                    loss = model(input_values=x, padding_mask=torch.ones(n, x.shape[-1], dtype=torch.long, device=device), labels=y).loss
+                scaler.scale(loss).backward()
+                scaler.unscale_(opt)
+                torch.nn.utils.clip_grad_norm_(params, cfg.clip_grad)
+                scaler.step(opt)
+                scaler.update()
+                opt.zero_grad()
+            used = torch.cuda.max_memory_allocated() / 1e9 if device.type == "cuda" else 0.0
+            print(f"{seconds:.0f} s per batch fit ({used:.1f} GB)", flush=True)
+            return seconds
+        except torch.OutOfMemoryError:
+            print(f"{seconds:.0f} s per batch do not fit", flush=True)
+            opt.zero_grad(set_to_none=True)
+            loss = x = y = None
+            torch.cuda.empty_cache()
+    return None
 
 
 def make_optimizer(cfg, params):
@@ -242,11 +318,12 @@ def train(cfg: TrainConfig) -> dict:
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     import torch
     from accelerate import Accelerator
-    from accelerate.utils import set_seed
-    from transformers import AutoConfig, AutoModelForCTC, AutoProcessor
+    from accelerate.utils import DistributedDataParallelKwargs, set_seed
 
     started = time.time()
-    acc = Accelerator(mixed_precision=cfg.precision, gradient_accumulation_steps=cfg.accumulate, cpu=cfg.precision == "no")
+    acc = Accelerator(mixed_precision=cfg.precision, gradient_accumulation_steps=cfg.accumulate, cpu=cfg.precision == "no",
+                      # Otherwise every gradient is held twice: 3.9 GB more for the 1B model.
+                      kwargs_handlers=[DistributedDataParallelKwargs(gradient_as_bucket_view=True)])
     set_seed(cfg.seed)
     out = Path(cfg.out)
     last, best = out / "last", out / "best"
@@ -255,22 +332,7 @@ def train(cfg: TrainConfig) -> dict:
     resume = (last / "state.pt").exists()
     state = dict(step=0, epoch=0, batch=0, best=None)
 
-    src = str(last) if resume else cfg.base
-    processor = AutoProcessor.from_pretrained(src)
-    config = AutoConfig.from_pretrained(src)
-    config.audio_config.layerdrop = 0.0  # skipped layers would leave DDP waiting for gradients
-    model = AutoModelForCTC.from_pretrained(src, config=config, dtype=torch.float32)
-    model.config.ctc_zero_infinity = True
-    if cfg.grad_checkpoint:
-        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
-    if cfg.freeze_conv:
-        frozen = 0
-        for name, p in model.named_parameters():
-            if "conv_layers" in name:
-                p.requires_grad_(False)
-                frozen += p.numel()
-        if not frozen:
-            raise RuntimeError("freeze_conv found no convolution layers in this model")
+    processor, model = build(cfg, str(last) if resume else cfg.base)
     params = [p for p in model.parameters() if p.requires_grad]
     opt = make_optimizer(cfg, params)
     model, opt = acc.prepare(model, opt)
@@ -304,7 +366,9 @@ def train(cfg: TrainConfig) -> dict:
         if acc.is_main_process:
             tmp = dst.with_name(dst.name + ".tmp")
             shutil.rmtree(tmp, ignore_errors=True)
-            acc.unwrap_model(model).save_pretrained(tmp)
+            m = acc.unwrap_model(model)
+            # Half precision is all that listening needs, and half the upload.
+            m.save_pretrained(tmp, state_dict=None if with_state else {k: v.half() if v.is_floating_point() else v for k, v in m.state_dict().items()})
             processor.save_pretrained(tmp)
             if with_state:
                 torch.save(dict(optimizer=opt.state_dict(), state=state), tmp / "state.pt")
@@ -329,7 +393,7 @@ def train(cfg: TrainConfig) -> dict:
     if state["step"] == 0:
         check()  # the untouched base model, to compare against
     model.train()
-    losses, stop, t0 = [], state["step"] >= cfg.max_steps, time.time()
+    losses, stop, t0, used = [], state["step"] >= cfg.max_steps, time.time(), 0.0
     while not stop:
         rng = random.Random(cfg.seed + state["epoch"])
         batches = make_batches(balance(rows, cfg.lang_share, rng), cfg.batch_seconds, rng)
@@ -352,7 +416,7 @@ def train(cfg: TrainConfig) -> dict:
                         acc.print(f"step {state['step']}: gradient is not finite, skipped")
                         opt.zero_grad()
                     for g in opt.param_groups:
-                        g["lr"] = cfg.lr * lr_factor(state["step"], cfg.warmup, cfg.max_steps)
+                        g["lr"] = cfg.lr * lr_factor(state["step"], cfg.warmup, cfg.max_steps, used)
                 opt.step()
                 opt.zero_grad()
             if torch.isfinite(loss):
@@ -365,12 +429,14 @@ def train(cfg: TrainConfig) -> dict:
                 log(loss=round(torch.stack(losses).mean().item(), 4) if losses else None, lr=opt.param_groups[0]["lr"],
                     sec_per_step=round((time.time() - t0) / cfg.log_every, 2))
                 losses, t0 = [], time.time()
-            late = torch.tensor(float(time.time() - started > cfg.max_hours * 3600), device=acc.device)
-            stop = state["step"] >= cfg.max_steps or bool(acc.reduce(late, "sum") > 0)
+            # All processes must see the same clock, or their learning rates drift apart.
+            clock = torch.tensor((time.time() - started) / (cfg.max_hours * 3600), device=acc.device)
+            used = float(acc.reduce(clock, "mean"))
+            stop = state["step"] >= cfg.max_steps or used >= 1
             if stop or state["step"] % cfg.eval_every == 0:
                 check()
                 t0 = time.time()
-            if stop or state["step"] % cfg.save_every == 0:
+            if cfg.save_every and (stop or state["step"] % cfg.save_every == 0):
                 save(last, True)
             if stop:
                 break
@@ -400,8 +466,16 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config")
     p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    p.add_argument("--probe", action="store_true", help="only find the largest batch; the last line is that number")
     a = p.parse_args(argv)
-    train(load_config(a.config, a.set))
+    cfg = load_config(a.config, a.set)
+    if a.probe:
+        most = probe(cfg)
+        if most is None:
+            raise SystemExit("this model does not fit")
+        print(int(most))
+    else:
+        train(cfg)
 
 
 if __name__ == "__main__":

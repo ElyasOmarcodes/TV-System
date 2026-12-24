@@ -38,6 +38,7 @@ from ghag.audio import read_audio
 from ghag.captions import to_lines, to_srt, to_text
 from ghag.hear import write
 from ghag.models import CtcModel
+from ghag.words import memory
 
 REPO = os.getenv("MODEL_REPO", "")
 LONGEST = 60  # seconds in one request
@@ -82,6 +83,7 @@ torch.set_num_threads(CORES)
 FOLDER = model_folder()
 small = in_turn(CtcModel(FOLDER, "cpu").shrink())
 big = CtcModel(FOLDER, "cuda") if torch.cuda.is_available() else None
+WORDS = memory()  # 474 million Pashto words, counted: which word follows which
 
 
 def speed() -> float:
@@ -103,7 +105,7 @@ def gpu_seconds(sound, langs) -> int:
 
 @spaces.GPU(duration=gpu_seconds)
 def write_on_gpu(sound: np.ndarray, langs):
-    return write(big, sound.astype(np.float32) / 32768, langs, batch=8)
+    return write(big, sound.astype(np.float32) / 32768, langs, batch=8, memory=WORDS)
 
 
 def write_recording(x: np.ndarray, langs, tick=None):
@@ -113,7 +115,7 @@ def write_recording(x: np.ndarray, langs, tick=None):
             return write_on_gpu((x.clip(-1, 1) * 32767).astype(np.int16), langs), "GPU"
         except Exception as e:  # none is free, or today's minutes are used up
             print("GPU:", e, flush=True)
-    return write(small, x, langs, tick=tick), "CPU"
+    return write(small, x, langs, tick=tick, memory=WORDS), "CPU"
 
 
 # ---- the address for the app ----
@@ -138,7 +140,7 @@ async def caption(request: Request, langs: str = ",".join(LANGS)):
     if len(x) > LONGEST * SAMPLE_RATE:
         return JSONResponse(dict(error=f"longer than {LONGEST} seconds"), 413)
     t = time.perf_counter()
-    words = await run_in_threadpool(write, small, x, want)
+    words = await run_in_threadpool(write, small, x, want, memory=WORDS)
     return dict(text=" ".join(w.text for w in words), words=[[w.text, round(w.start, 2), round(w.end, 2), round(w.prob, 2)] for w in words],
                 seconds=round(len(x) / SAMPLE_RATE, 2), took=round(time.perf_counter() - t, 2))
 

@@ -23,3 +23,12 @@ def test_same_file_name_in_two_languages_stays_two_clips(tmp_path, monkeypatch):
         x, _ = sf.read(r["audio"])
         assert abs(x.mean() - (0.1 if r["lang"] == "ps" else 0.4)) < 0.01
         assert abs(len(x) / 16000 - r["duration"]) < 0.01
+
+
+def test_a_word_that_never_ends_does_not_end_the_cutting():
+    """Under music the model may stretch one word over half a minute."""
+    at = [(0, 1), (1, 40), (40, 41), (41.5, 42), (44, 45)]
+    words = [align.Word(str(i), a, b, 0.9) for i, (a, b) in enumerate(at)]
+    assert align.cut_points(words, 2, 15) == [(0, 1), (2, 5)]
+    assert align.cut_points(words[1:2], 2, 15) == []
+    assert align.cut_points(words[2:], 2, 4) == [(0, 2), (2, 3)]

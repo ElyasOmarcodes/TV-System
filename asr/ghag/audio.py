@@ -29,8 +29,21 @@ def to_16k_mono(x: np.ndarray, sr: int) -> np.ndarray:
     return x.astype(np.float32)
 
 
+def slice_of(src) -> bytes | None:
+    """The bytes behind an address ``file#offset+size``: one clip of many in a file."""
+    path, _, where = str(src).rpartition("#")
+    offset, _, size = where.partition("+")
+    if not (path and offset.isdigit() and size.isdigit()):
+        return None
+    with open(path, "rb") as f:
+        f.seek(int(offset))
+        return f.read(int(size))
+
+
 def read_audio(src) -> np.ndarray:
-    """From a path or raw file bytes. Video and m4a go through ffmpeg."""
+    """From a path, an address inside a pack, or raw file bytes. Video and m4a go through ffmpeg."""
+    if not isinstance(src, bytes) and "#" in str(src):
+        src = slice_of(src) or src
     try:
         x, sr = sf.read(io.BytesIO(src) if isinstance(src, bytes) else str(src), dtype="float32")
     except sf.LibsndfileError:

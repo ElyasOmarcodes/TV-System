@@ -16,8 +16,12 @@ def level(x: np.ndarray) -> float:
     return 20 * float(np.log10(np.sqrt(np.mean(np.square(x))) + 1e-9)) if len(x) else -180.0
 
 
-def hear(model, clips: list[np.ndarray], offsets: list[float], langs=None, min_prob=MIN_PROB, silence_db=SILENCE_DB) -> list[list[Word]]:
-    """The words of each clip; none where there is only silence, noise or music."""
+def hear(model, clips: list[np.ndarray], offsets: list[float], langs=None, min_prob=MIN_PROB, silence_db=SILENCE_DB,
+         memory=None) -> list[list[Word]]:
+    """The words of each clip; none where there is only silence, noise or music.
+
+    With ``memory`` (``words.memory()``) Pashto is written with its help.
+    """
     out: list[list[Word]] = [[] for _ in clips]
     ask = [i for i, x in enumerate(clips) if len(x) >= SAMPLE_RATE // 10 and level(x) >= silence_db]
     if not ask:
@@ -28,8 +32,38 @@ def hear(model, clips: list[np.ndarray], offsets: list[float], langs=None, min_p
         words = words_from_ids(top.indices[row, :n].tolist(), top.values[row, :n].tolist(), len(clips[i]) / SAMPLE_RATE / n,
                                model.processor.tokenizer, model.model.config.blank_token_id, offsets[i])
         if words and np.mean([w.prob for w in words]) >= min_prob:
-            out[i] = words
+            out[i] = recall(model, logits[row, :n], words, len(clips[i]) / SAMPLE_RATE / n, offsets[i], memory) if memory else words
     return out
+
+
+def recall(model, logits, words: list[Word], frame: float, offset: float, memory) -> list[Word]:
+    """The same clip written again with the word memory; as it was when that is not Pashto."""
+    from .words import follow
+
+    text, logp, near, letters, blank_at = remember(model, logits, " ".join(w.text for w in words), memory)
+    path = follow(logp, [letters.index(c) for c in text], blank_at) if near is not None else None
+    if path is None:
+        return words
+    sure = np.exp(logp[np.arange(len(path)), path])
+    return words_from_ids([int(near[k]) for k in path], sure.tolist(), frame, model.processor.tokenizer, int(near[blank_at]), offset)
+
+
+def remember(model, logits, plain: str, memory):
+    """(text, ln chances, numbers of their letters, those letters, which one is blank).
+
+    ``plain`` is what the model wrote alone. It is kept, without the rest, when it is not Pashto.
+    """
+    from .words import is_pashto, read
+
+    if not is_pashto(plain.split(), memory):
+        return plain, None, None, None, None
+    tok, blank = model.processor.tokenizer, model.model.config.blank_token_id
+    logp = logits.log_softmax(-1).cpu().numpy()
+    near = np.flatnonzero(logp.max(0) > -30)  # the letters that were heard at all
+    near = near if blank in near else np.append(near, blank)
+    letters = [tok.convert_ids_to_tokens(int(i)).replace("▁", " ") for i in near]
+    logp, blank_at = logp[:, near], int(np.flatnonzero(near == blank)[0])
+    return read(logp, letters, blank_at, memory), logp, near, letters, blank_at
 
 
 def pieces(x: np.ndarray, longest=20.0, shortest=8.0) -> list[tuple[int, int]]:
@@ -52,12 +86,12 @@ def pieces(x: np.ndarray, longest=20.0, shortest=8.0) -> list[tuple[int, int]]:
     return out + [(a, len(x))]
 
 
-def write(model, x: np.ndarray, langs=None, batch=1, tick=None) -> list[Word]:
+def write(model, x: np.ndarray, langs=None, batch=1, tick=None, memory=None) -> list[Word]:
     """Every word of a recording of any length. ``tick`` hears how far it is, 0 to 1."""
     cuts, words = pieces(x), []
     for i in range(0, len(cuts), batch):
         part = cuts[i : i + batch]
-        for found in hear(model, [x[a:b] for a, b in part], [a / SAMPLE_RATE for a, _ in part], langs):
+        for found in hear(model, [x[a:b] for a, b in part], [a / SAMPLE_RATE for a, _ in part], langs, memory=memory):
             words += found
         if tick:
             tick(min(1.0, (i + batch) / len(cuts)))

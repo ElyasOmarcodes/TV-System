@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 LETTERS = "ابتسلمنوهيپچښځ"
 FRAME = 320  # 20 ms, as in the real model
@@ -42,7 +43,7 @@ class FakeCtc:
         self.model = SimpleNamespace(config=SimpleNamespace(blank_token_id=0))
 
     def logits(self, clips, langs=None):
-        import torch
+        torch = pytest.importorskip("torch")
 
         frames = [max(1, len(x) // FRAME) for x in clips]
         out = torch.zeros(len(clips), max(frames), len(Tokenizer.vocab))

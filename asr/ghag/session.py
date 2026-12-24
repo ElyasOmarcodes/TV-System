@@ -1,0 +1,350 @@
+"""One session on a free Kaggle machine: from nothing to a trained, measured and saved model.
+
+    python -u -m ghag.session tpu      # Accelerator: TPU v5e-8, nine hours at most
+    python -u -m ghag.session gpu      # Accelerator: GPU T4 x2, twelve hours at most
+
+Needs HF_TOKEN (Write); takes MDC_API_KEY for Mozilla's sets. The notebook only
+fetches this code and starts it, so a repair here needs no new notebook.
+
+Preparing runs beside the training wherever it can. What fails is tried again or
+left out with a WARNING; only a machine without its accelerator ends the session.
+The model goes to the private repository ``ghag-ps-1b-tpu`` or ``ghag-ps-1b`` on
+Hugging Face every time it has become better, and the next session goes on from there.
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+PY = sys.executable
+BASE = "hf-audio/omniasr-ctc-1b-v2"
+SMALL_BASE = "hf-audio/omniasr-ctc-300m-v2"
+TESTS = "tests/test_text.py tests/test_words.py tests/test_feed.py tests/test_jax.py tests/test_tpu.py"
+NOISE = ("Loading weights", "it/s]", "Fetching ", "UserWarning", "warnings.warn", "FutureWarning", "Warning: You are sending")
+
+
+def say(*parts):
+    print(time.strftime("%H:%M", time.gmtime()), *parts, flush=True)
+
+
+class Program:
+    """Something that runs beside us and writes to a file."""
+
+    def __init__(self, name: str, cmd: str, folder: Path, tries: int = 1, env: dict | None = None):
+        self.name, self.cmd, self.tries, self.env = name, cmd, tries, os.environ | (env or {})
+        self.path, self.at, self.told = folder / f"{name}.log", 0, False
+        folder.mkdir(parents=True, exist_ok=True)
+        self.path.write_text("")
+        self.start()
+
+    def start(self):
+        say(f"[{self.name}] $ {self.cmd}")
+        self.tries -= 1
+        with open(self.path, "a") as f:
+            self.process = subprocess.Popen(self.cmd, shell=True, stdout=f, stderr=subprocess.STDOUT, env=self.env)
+
+    def news(self) -> list[str]:
+        """Whole lines written since the last call."""
+        with open(self.path, encoding="utf-8", errors="replace") as f:
+            f.seek(self.at)
+            text = f.read()
+        whole = text.rfind("\n") + 1
+        self.at += len(text[:whole].encode("utf-8", "replace"))
+        return [l.split("\r")[-1].rstrip() for l in text[:whole].split("\n")]
+
+    def tail(self, n=25) -> str:
+        lines = [l.split("\r")[-1] for l in self.path.read_text(encoding="utf-8", errors="replace").splitlines()]
+        return "\n".join(l for l in lines[-4 * n :] if l.strip() and not any(w in l for w in NOISE))[-n * 200 :]
+
+    def look(self, everything=False) -> str:
+        """Tells what is new. Returns running, done or failed; a failure is tried again first."""
+        code = self.process.poll()
+        for l in self.news():
+            if l.strip() and not any(w in l for w in NOISE) and (everything or l.startswith(("WARNING", "Traceback"))):
+                say(f"[{self.name}] {l[:600]}")
+        if code is None:
+            return "running"
+        if code and self.tries > 0:
+            say(f"[{self.name}] failed with {code}, once more. Its last lines:\n{self.tail(8)}")
+            time.sleep(10)
+            self.start()
+            return "running"
+        if not self.told:
+            self.told = True
+            say(f"[{self.name}] {'done' if not code else f'FAILED with {code}'}:\n{self.tail(4 if not code else 25)}")
+        return "failed" if code else "done"
+
+
+def wait(programs: list[Program], everything=False, every=5.0) -> bool:
+    """Until all of them have ended; whether all went well."""
+    while True:
+        states = [p.look(everything) for p in programs]
+        if "running" not in states:
+            return "failed" not in states
+        time.sleep(every)
+
+
+def roomiest(places=("/tmp", "/dev/shm", "/kaggle/temp")) -> Path:
+    """The folder with the most room: a disk, or memory that acts as one."""
+    free = {}
+    for p in places:
+        if os.path.isdir(p) and os.access(p, os.W_OK):
+            free[p] = shutil.disk_usage(p).free / 1e9
+    say("room:", ", ".join(f"{p} {gb:.0f} GB" for p, gb in free.items()))
+    # A disk does not use up the memory, so it wins when it is big enough.
+    return Path(places[0] if free.get(places[0], 0) > 130 else max(free, key=free.get))
+
+
+class Session:
+    def __init__(self, kind: str, hours: float, api, work: Path):
+        self.kind, self.hours, self.api, self.work = kind, hours, api, work
+        self.started = float(os.environ.get("GHAG_STARTED") or time.time())
+        self.logs, self.data, self.out = work / "logs", work / "data", work / "out/1"
+        self.repo = f"{api.whoami()['name']}/ghag-ps-1b{'-tpu' if kind == 'tpu' else ''}"
+        self.sent, self.sender, self.lock = 0.0, None, threading.Lock()
+
+    def left(self) -> float:
+        """Hours until this session should be over."""
+        return self.hours - (time.time() - self.started) / 3600
+
+    def program(self, name, cmd, tries=1, env=None) -> Program:
+        return Program(name, cmd, self.logs, tries, env)
+
+    # ------------------------------------------------------------ the model
+    def model(self, base: str) -> tuple[str, bool]:
+        """(folder, whether it is ours): the best of the last session, or the open model to begin with."""
+        from huggingface_hub import snapshot_download
+
+        self.api.create_repo(self.repo, private=True, exist_ok=True)
+        if self.api.file_exists(self.repo, "best/model.safetensors"):
+            say(f"going on from {self.repo}")
+            return str(Path(snapshot_download(self.repo, allow_patterns=["best/*"], local_dir=self.work / "ours")) / "best"), True
+        say(f"beginning with {base}")
+        return snapshot_download(base, local_dir=self.work / "base"), False
+
+    def upload(self, message="training"):
+        """The best model and what was written, if there is anything new."""
+        best = self.out / "best/model.safetensors"
+        changed = best.stat().st_mtime if best.exists() else 0.0
+        with self.lock:
+            for p in (self.out / "log.jsonl", self.out / "report.json", *self.logs.glob("*.log")):
+                if p.exists():
+                    self.api.upload_file(path_or_fileobj=p.read_bytes(), path_in_repo=f"logs/{p.name}", repo_id=self.repo, commit_message=message)
+            if changed > self.sent:
+                self.api.upload_folder(repo_id=self.repo, folder_path=self.out / "best", path_in_repo="best", commit_message=message)
+                self.sent = changed
+                say(f"[upload] the best model so far is on Hugging Face: {self.repo}")
+
+    def send_soon(self):
+        """Uploads beside the training; a failed copy must not end it."""
+
+        def work():
+            try:
+                self.upload()
+            except Exception as e:
+                say(f"[upload] WARNING: {type(e).__name__}: {str(e)[:200]}")
+
+        if self.sender is None or not self.sender.is_alive():
+            self.sender = threading.Thread(target=work, daemon=True)
+            self.sender.start()
+
+    def finish(self):
+        if self.sender:
+            self.sender.join()
+        for k in range(4):
+            try:
+                self.upload("end of a session")
+                break
+            except Exception as e:
+                say(f"[upload] WARNING: {type(e).__name__}: {str(e)[:300]}")
+                time.sleep(20 * 2**k)
+        for line in summary(self.out):
+            print(line)
+        ready = self.api.file_exists(self.repo, "best/model.safetensors")
+        say("پای. موډل په Hugging Face کې دی: " + self.repo if ready else "پای، خو موډل لا له پیل څخه ښه شوی نه دی. دا لاګ راولېږئ.")
+
+    # ------------------------------------------------------------ following a training
+    def train(self, command, beside: list[Program], on_first_step=None, every=5.0, upload_minutes=20.0) -> bool:
+        """Runs ``command(attempt, base)``, up to three times. A new attempt goes on from the best model of the last one."""
+        base = None
+        for attempt in range(1, 4):
+            self.out = self.work / f"out/{attempt}"
+            trainer = self.program(f"train{attempt}", command(attempt, base))
+            sent = time.time()
+            while (state := trainer.look(everything=True)) == "running":
+                for p in beside:
+                    p.look()
+                if on_first_step and (self.out / "log.jsonl").exists() and '"loss"' in (self.out / "log.jsonl").read_text():
+                    beside += on_first_step() or []
+                    on_first_step = None
+                if time.time() - sent > upload_minutes * 60:
+                    self.send_soon()
+                    sent = time.time()
+                time.sleep(every)
+            if state == "done":
+                return True
+            self.send_soon()
+            if self.left() < 0.7:
+                break
+            if (self.out / "best/model.safetensors").exists():
+                base = str(self.out / "best")
+        return False
+
+
+def summary(out: Path) -> list[str]:
+    """The few lines worth sending to somebody."""
+    lines, log, report = ["", "=" * 60], out / "log.jsonl", out / "report.json"
+    if log.exists():
+        rows = [json.loads(l) for l in log.read_text(encoding="utf-8").splitlines() if l.strip()]
+        scores = [(r["step"], r["hours"], r["score"]) for r in rows if "score" in r]
+        speeds = [r["speed"] for r in rows if "speed" in r]
+        lines += ["wrong Pashto words in the dev clips, percent:", *(f"  step {s:>6}  {h:4.1f} h  {w:>5}" for s, h, w in scores)]
+        if speeds:
+            lines.append(f"  speed: {sorted(speeds)[len(speeds) // 2]} x real time")
+    if report.exists():
+        got = json.loads(report.read_text(encoding="utf-8"))
+        lines += ["wrong Pashto words in the test clips, percent:", f"  {'':10}{'before':>8}{'ours':>8}{'+ words':>9}"]
+        for scene in dict.fromkeys(k.split("/")[0] for k in got):
+            v = [got.get(f"{scene}/{k}", {}).get("score") for k in ("before/letters", "ours/letters", "ours/words")]
+            lines.append(f"  {scene:10}" + "".join(f"{'-' if x is None else x:>{n}}" for x, n in zip(v, (8, 8, 9))))
+        for k in ("clean/before/letters", "clean/ours/words"):
+            if k in got:
+                lines += [f"  {k}:"] + [f"    {source:20}{w:>6}" for source, w in got[k].items() if source != "score"]
+    return lines + ["=" * 60]
+
+
+# ---------------------------------------------------------------- the two machines
+def chips() -> str:
+    """Asks in a process of its own: whoever has looked at the chips once keeps them for himself."""
+    ask = "import jax; d = jax.devices(); print(d[0].platform, len(d), jax.__version__)"
+    seen = subprocess.run([PY, "-c", ask], capture_output=True, text=True)
+    return seen.stdout.strip() or seen.stderr.strip()[-400:]
+
+
+def tpu(s: Session):
+    say("chips:", seen := chips())
+    if not seen.startswith("tpu"):
+        subprocess.run([PY, "-m", "pip", "install", "-q", "-U", "jax[tpu]"])
+        say("chips:", seen := chips())
+    if not seen.startswith("tpu"):
+        raise SystemExit("دلته TPU نشته. ښي لور ته Accelerator → TPU v5e-8 وټاکئ او بیا یې وچلوئ.")
+    cores = os.cpu_count() or 4
+    packs = s.data / "packs"
+    beside = [
+        *(s.program(k, f"{PY} -m ghag.data --out {s.data}/{k} --sources {k} --splits train,dev,test", tries=3) for k in ("fleurs", "omni", "cv22")),
+        s.program("packs", f"{PY} -m ghag.packs --out {packs} --cv26 web --cv24 120 --libri 14 --room 15 --workers {min(24, cores)}", tries=2),
+        s.program("tests", f"{PY} -m pytest -q {TESTS}", env=dict(JAX_PLATFORMS="cpu")),
+    ]
+    base, ours = s.model(BASE)
+
+    def mozilla():
+        """Only seven downloads a day are free, so they wait until the training runs."""
+        if os.environ.get("MDC_API_KEY"):
+            return [s.program("mozilla", f"{PY} -m ghag.data --out {s.data}/mozilla --sources '' --splits train,dev,test "
+                                         "--mozilla spontaneous,presenters,vlog,poetry")]
+        say("WARNING: no MDC_API_KEY in Secrets, going on without Mozilla's sets")
+
+    def command(attempt, again):
+        sizes = [[240, 160, 120, 80, 40, 20], [120, 80, 40, 20], [60, 40, 20]][attempt - 1]
+        lr = (2.4e-5 if ours else 4e-5) * (0.5 if again else 1)
+        return (f"{PY} -u -m ghag.tpu --config configs/kaggle-tpu-1b.json --set base={again or base} --set out={s.out} --set lr={lr} "
+                f"--set 'chip_seconds={json.dumps(sizes)}' --set max_hours={s.left() - 0.35:.2f} --set workers={max(2, min(48, cores // 2))} "
+                f"--set 'packs={json.dumps([f'{packs}/*.jsonl', f'{s.data}/*/train.jsonl'])}' "
+                f"--set 'dev={json.dumps([f'{s.data}/*/dev.jsonl'])}' --set 'test={json.dumps([f'{s.data}/*/test.jsonl'])}' --set first=3")
+
+    s.train(command, beside, on_first_step=mozilla)
+    for p in beside:
+        p.process.terminate()
+
+
+def gpu(s: Session):
+    cards = subprocess.run("nvidia-smi -L", shell=True, capture_output=True, text=True).stdout.count("GPU ")
+    say("graphics cards:", cards)
+    if not cards:
+        raise SystemExit("دلته GPU نشته. ښي لور ته Accelerator → GPU T4 x2 وټاکئ او بیا یې وچلوئ.")
+    mozilla = " --mozilla spontaneous,presenters,av" if os.environ.get("MDC_API_KEY") else ""
+    open_data = s.program("data", f"{PY} -m ghag.data --out {s.data} --sources fleurs,omni,cv22 --splits train,dev,test{mozilla}", tries=2)
+    base, ours = s.model(BASE)
+    plan, seconds = choose(s, base)
+    if not wait([open_data]):
+        raise SystemExit("ډیټا رانغله. پورته لاګ راولېږئ.")
+    held = f"--held {s.data}/dev.jsonl --held {s.data}/test.jsonl"
+    beside = [s.program("packs", f"{PY} -m ghag.packs --out {s.data}/packs --cv26 web --workers 4 --room 12 {held}", tries=2)]
+    cut = [s.program(f"cut{k + 1}", f"{PY} -m ghag.align --model {SMALL_BASE} --part {k + 1}/{cards} --manifest {s.data}/train.jsonl "
+                                    f"--manifest {s.data}/dev.jsonl --out {s.data}/cut-{k + 1} --clips {s.data}/cut", tries=2,
+                     env=dict(CUDA_VISIBLE_DEVICES=str(k))) for k in range(cards)]
+    if not wait([*cut, *beside]):
+        say("WARNING: going on with what is there")
+
+    def command(attempt, again):
+        dev = f"{s.data}/dev-cut.jsonl"
+        Path(dev).write_text("".join(Path(p).read_text(encoding="utf-8") for p in sorted(glob.glob(f"{s.data}/cut-*/dev.jsonl"))), encoding="utf-8")
+        train = sorted(glob.glob(f"{s.data}/cut-*/train.jsonl") + glob.glob(f"{s.data}/packs/*.jsonl"))
+        lot = max(8, int(seconds * 0.75 ** (attempt - 1)))
+        lr = (1.8e-5 if ours else 3e-5) * (0.5 if again else 1)
+        return (f"accelerate launch {'--multi_gpu ' if cards > 1 else ''}--num_processes {cards} -m ghag.train {plan} --set out={s.out} "
+                f"--set lr={lr} --set batch_seconds={lot} --set accumulate={max(1, round(290 / lot))} --set max_hours={s.left() - 0.5:.2f} "
+                + (f"--set base={again or base} " if "300m" not in plan or again else "")
+                + f"--set 'train={json.dumps(train)}' --set dev={dev}")
+
+    s.train(command, [])
+    if (s.out / "best").exists():
+        s.send_soon()
+        ask = f"{PY} -m ghag.evaluate --model {s.out}/best --manifest {s.data}/test.jsonl --per-source 60 --scenes clean,phone,music"
+        wait([s.program("test-letters", f"{ask} --out {s.out}/letters.json", env=dict(CUDA_VISIBLE_DEVICES="0")),
+              s.program("test-words", f"{ask} --memory --out {s.out}/words.json", env=dict(CUDA_VISIBLE_DEVICES=str(cards - 1)))], everything=True)
+        (s.out / "report.json").write_text(json.dumps(joined_report(s.out)), encoding="utf-8")
+
+
+def choose(s: Session, base: str) -> tuple[str, int]:
+    """The largest training that fits these graphics cards, tried before any time is spent on the rest."""
+    big, small = "--config configs/kaggle-t4x2-1b.json", "--config configs/kaggle-t4x2-300m.json"
+    for plan in (f"{big} --set base={base}", f"{big} --set base={base} --set freeze_layers=24", small):
+        p = s.program("probe", f"{PY} -m ghag.train {plan} --probe", env=dict(CUDA_VISIBLE_DEVICES="0"))
+        if wait([p], everything=True):
+            return plan.replace(f"--set base={base}", ""), int(p.tail(1).split()[-1])
+    raise SystemExit("هېڅ موډل په دې GPU کې نه ځاییږي. دا لاګ راولېږئ.")
+
+
+def joined_report(out: Path) -> dict:
+    """The two evaluations in the form of the TPU's report."""
+    from .train import dev_score
+
+    got = {}
+    for how in ("letters", "words"):
+        if (out / f"{how}.json").exists():
+            for r in json.loads((out / f"{how}.json").read_text(encoding="utf-8"))["table"]:
+                got.setdefault(f"{r['scene']}/ours/{how}", {})[f"{r['lang']}/{r['source']}"] = r["wer"]
+    return {k: dict(score=dev_score({a: dict(wer=b) for a, b in v.items()}), **v) for k, v in got.items()}
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("kind", choices=("tpu", "gpu"))
+    p.add_argument("--hours", type=float, help="how long the whole session may take")
+    a = p.parse_args(argv)
+    if not os.environ.get("HF_TOKEN"):
+        raise SystemExit("HF_TOKEN نشته: Add-ons → Secrets کې یې مخې ته نښه ولګوئ")
+    os.environ |= dict(HF_HUB_DISABLE_PROGRESS_BARS="1", TOKENIZERS_PARALLELISM="false")
+    work = roomiest() / "ghag-work"
+    os.environ.setdefault("HF_HOME", str(work / "hf"))
+    from huggingface_hub import HfApi
+
+    s = Session(a.kind, a.hours or (8.6 if a.kind == "tpu" else 11.3), HfApi(), work)
+    try:
+        (tpu if a.kind == "tpu" else gpu)(s)
+    finally:
+        s.finish()
+
+
+if __name__ == "__main__":
+    main()

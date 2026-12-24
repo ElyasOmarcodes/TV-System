@@ -1,0 +1,201 @@
+import argparse
+import importlib
+import json
+import shlex
+import sys
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from ghag import session as S
+
+PY = sys.executable
+
+
+class Hub:
+    """Hugging Face, as far as a session needs it."""
+
+    def __init__(self, fail=0):
+        self.files, self.fail, self.sent = {}, fail, []
+
+    def whoami(self):
+        return dict(name="user")
+
+    def create_repo(self, *a, **k):
+        assert k["private"] is True
+
+    def file_exists(self, repo, name):
+        return name in self.files
+
+    def upload_file(self, path_or_fileobj, path_in_repo, **k):
+        self.files[path_in_repo] = path_or_fileobj
+
+    def upload_folder(self, folder_path, path_in_repo, **k):
+        if self.fail:
+            self.fail -= 1
+            raise OSError("no network")
+        self.sent.append(str(folder_path))
+        for f in folder_path.iterdir():
+            self.files[f"{path_in_repo}/{f.name}"] = f.read_bytes()
+
+
+@pytest.fixture()
+def session(tmp_path, monkeypatch):
+    monkeypatch.setattr(S.time, "sleep", lambda s, real=time.sleep: real(min(s, 0.02)))
+    return S.Session("tpu", 8.6, Hub(), tmp_path)
+
+
+def fake_training(out, ok=True, best=True):
+    code = f"""
+import json, pathlib, sys, time
+out = pathlib.Path({str(out)!r}); (out / 'best').mkdir(parents=True)
+log = open(out / 'log.jsonl', 'w'); log.write(json.dumps(dict(step=0, hours=0.1, score=24.0)) + chr(10))
+log.write(json.dumps(dict(step=1, hours=0.2, loss=0.9, speed=900)) + chr(10)); log.flush()
+print('training'); time.sleep(0.3)
+if {best}: (out / 'best/model.safetensors').write_text({str(out)!r})
+if not {ok}: sys.exit('RESOURCE_EXHAUSTED')
+log.write(json.dumps(dict(step=9, hours=8.0, score=15.5)) + chr(10))
+"""
+    path = out.parent / f"{out.name}.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(code)
+    return f"{PY} {path}"
+
+
+def test_mozilla_waits_for_the_first_step_and_the_best_model_is_saved(session, capsys):
+    asked = []
+
+    def later():
+        asked.append(time.time())
+        return [session.program("mozilla", f"{PY} -c 'print(1)'")]
+
+    beside = [session.program("packs", f"{PY} -c 'print(\"WARNING: a pack failed\")'")]
+    assert session.train(lambda n, again: fake_training(session.out), beside, on_first_step=later, every=0.01)
+    session.finish()
+    assert len(asked) == 1 and len(beside) == 2
+    assert session.api.files["best/model.safetensors"] == str(session.work / "out/1").encode()
+    assert {"logs/log.jsonl", "logs/train1.log", "logs/packs.log"} <= session.api.files.keys()
+    said = capsys.readouterr().out
+    assert "WARNING: a pack failed" in said and "900 x real time" in said
+    assert "  step      0   0.1 h   24.0" in said and "  step      9   8.0 h   15.5" in said
+
+
+def test_a_broken_training_goes_on_from_its_best_model(session):
+    seen = []
+
+    def command(attempt, again):
+        seen.append((attempt, again))
+        return fake_training(session.out, ok=attempt == 3, best=attempt != 1)
+
+    assert session.train(command, [], every=0.01)
+    assert seen == [(1, None), (2, None), (3, str(session.work / "out/2/best"))]
+    session.finish()
+    assert session.api.files["best/model.safetensors"].decode().endswith("out/3")
+
+
+def test_it_gives_up_when_the_time_is_nearly_over(session):
+    session.started = time.time() - 8.2 * 3600
+    assert not session.train(lambda n, again: f"{PY} -c 'raise SystemExit(3)'", [], every=0.01)
+    session.finish()
+    assert "best/model.safetensors" not in session.api.files
+
+
+def test_a_lost_network_does_not_lose_the_model(session):
+    session.api.fail = 2
+    session.train(lambda n, again: fake_training(session.out), [], every=0.01, upload_minutes=0)
+    session.finish()
+    assert "best/model.safetensors" in session.api.files
+
+
+def test_a_failed_download_is_tried_again(session, tmp_path):
+    p = session.program("data", f"[ -e {tmp_path}/once ] && echo fine || (touch {tmp_path}/once; exit 1)", tries=2)
+    assert S.wait([p], every=0.01)
+    q = session.program("never", "echo some reason; exit 1", tries=2)
+    assert not S.wait([q], every=0.01) and "some reason" in q.tail()
+
+
+def test_the_report_fits_on_a_phone(tmp_path):
+    (tmp_path / "report.json").write_text(json.dumps({
+        "clean/before/letters": {"score": 24.0, "ps/omni-pbt": 30.0}, "clean/ours/letters": {"score": 17.1, "ps/omni-pbt": 20.0},
+        "clean/ours/words": {"score": 14.9, "ps/omni-pbt": 18.0}, "phone/ours/letters": {"score": 30.2}}))
+    lines = S.summary(tmp_path)
+    assert "  clean         24.0    17.1     14.9" in lines and "  phone            -    30.2        -" in lines
+    assert lines[lines.index("  clean/ours/words:") + 1] == "    ps/omni-pbt           18.0" and max(map(len, lines)) <= 60
+
+
+def test_the_roomiest_place_wins_unless_the_disk_is_big_enough(monkeypatch):
+    free = {"/tmp": 60e9, "/dev/shm": 160e9}
+    monkeypatch.setattr(S.os.path, "isdir", lambda p: p in free)
+    monkeypatch.setattr(S.os, "access", lambda p, how: True)
+    monkeypatch.setattr(S.shutil, "disk_usage", lambda p: SimpleNamespace(free=free[p]))
+    assert str(S.roomiest()) == "/dev/shm"
+    free["/tmp"] = 140e9
+    assert str(S.roomiest()) == "/tmp"
+
+
+class Understood(Exception):
+    pass
+
+
+def understood(cmd: str, monkeypatch):
+    """The settings a program would start with; fails like the program would when it does not know one."""
+    words = shlex.split(cmd)
+    if "pytest" in words:
+        return None
+    module = importlib.import_module(words[words.index("-m") + 1])
+
+    def parsed(self, args=None, namespace=None):
+        got, unknown = self.parse_known_args(args, namespace)
+        assert not unknown, (cmd, unknown)
+        raise Understood(got)
+
+    with monkeypatch.context() as m:
+        m.setattr(argparse.ArgumentParser, "parse_args", parsed)
+        with pytest.raises(Understood) as e:
+            module.main(words[words.index("-m") + 2 :])
+    got = e.value.args[0]
+    return module.load_config(got.config, got.set) if hasattr(module, "load_config") else got
+
+
+@pytest.mark.parametrize("kind", ["tpu", "gpu"])
+def test_every_program_understands_its_command(kind, session, monkeypatch):
+    """The first real run costs hours of a weekly quota, so no wrong option may wait there."""
+    asked = {}
+
+    class Pretend:
+        def __init__(self, name, cmd, folder, tries=1, env=None):
+            asked[name], self.name, self.cmd = understood(cmd, monkeypatch), name, cmd
+            self.process = SimpleNamespace(terminate=lambda: None)
+            if name.startswith("train"):
+                (session.out / "best").mkdir(parents=True)
+                (session.out / "log.jsonl").write_text(json.dumps(dict(step=1, hours=0.1, loss=1.0)))
+                self.states = ["running", "running", "done"]
+            else:
+                self.states = ["done"]
+            if name.startswith("cut"):
+                (session.data / name.replace("cut", "cut-")).mkdir(parents=True)
+
+        def look(self, everything=False):
+            return self.states.pop(0) if len(self.states) > 1 else self.states[0]
+
+        def tail(self, n=25):
+            return "36 s per batch fit (14.1 GB)\n36"
+
+    monkeypatch.setattr(S, "Program", Pretend)
+    monkeypatch.setattr(S, "chips", lambda: "tpu 8 0.9.0")
+    monkeypatch.setattr(S.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout="GPU 0: T4\nGPU 1: T4\n"))
+    monkeypatch.setattr(S.Session, "model", lambda self, base: (str(session.work / "base"), False))
+    monkeypatch.setenv("MDC_API_KEY", "x")
+    session.data.mkdir(parents=True)
+    getattr(S, kind)(session)
+    if kind == "tpu":
+        assert set(asked) == {"fleurs", "omni", "cv22", "packs", "tests", "mozilla", "train1"}
+        cfg = asked["train1"]
+        assert 7.5 < cfg.max_hours < 8.6 and cfg.packs[0].endswith("packs/*.jsonl") and cfg.chip_seconds[0] == 240
+        assert asked["mozilla"].sources == "" and asked["mozilla"].mozilla.count(",") == 3
+    else:
+        assert set(asked) == {"data", "packs", "probe", "cut1", "cut2", "train1", "test-letters", "test-words"}
+        assert asked["train1"].batch_seconds == 36 and asked["train1"].accumulate == 8 and asked["train1"].base.endswith("base")
+        assert [asked[k].part for k in ("cut1", "cut2")] == ["1/2", "2/2"] and asked["test-words"].memory
+    # Mozilla's free plan allows seven downloads a day, for both machines together.

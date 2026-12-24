@@ -47,7 +47,7 @@ def distort(x, scene, key):
     return (0.5 * y / (np.abs(y).max() + 1e-9)).astype(np.float32)
 
 
-def run(model, rows, scenes, batch_seconds=60.0):
+def run(model, rows, scenes, batch_seconds=60.0, memory=None):
     out = []
     for scene in scenes:
         todo = sorted(rows, key=lambda r: r["duration"])
@@ -57,7 +57,7 @@ def run(model, rows, scenes, batch_seconds=60.0):
                 batch.append(todo.pop(0))
             clips = [distort(read_audio(r["audio"]), scene, Path(r["audio"]).name) for r in batch]
             t = time.perf_counter()
-            hyps = model.transcribe(clips, [r["lang"] for r in batch])
+            hyps = model.transcribe(clips, [r["lang"] for r in batch], **(dict(memory=memory) if memory else {}))
             each = (time.perf_counter() - t) / len(batch)
             out += [dict(scene=scene, source=r["source"], lang=r["lang"], ref=r["text"], hyp=h,
                          seconds=r["duration"], took=each) for r, h in zip(batch, hyps)]
@@ -89,6 +89,7 @@ def main(argv=None):
     p.add_argument("--batch-seconds", type=float, default=60)
     p.add_argument("--device")
     p.add_argument("--threads", type=int)
+    p.add_argument("--memory", action="store_true", help="write Pashto with the word memory (words.py)")
     p.add_argument("--out", type=Path)
     a = p.parse_args(argv)
     if a.threads:
@@ -103,7 +104,13 @@ def main(argv=None):
     rows = pick(rows, a.per_source, a.max_seconds)
     if not rows:
         raise SystemExit("no clips match")
-    results = run(load(a.model, a.device, sorted({r["lang"] for r in rows})), rows, a.scenes.split(","), a.batch_seconds)
+    memory = None
+    if a.memory:
+        from .words import memory as remembered
+
+        memory = remembered()
+    # Every language of ours, as on air: the model has to find out for itself which one it hears.
+    results = run(load(a.model, a.device), rows, a.scenes.split(","), a.batch_seconds, memory)
     t = table(results)
     print(f"{'scene':9}{'lang':5}{'source':10}{'clips':>6}{'WER':>8}{'CER':>8}{'rtf':>7}")
     for r in t:

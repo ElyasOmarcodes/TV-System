@@ -1,8 +1,16 @@
+import json
+import os
+import subprocess
+import sys
 from collections import Counter
+from pathlib import Path
 
 import numpy as np
+import pytest
 import soundfile as sf
 
+import tiny
+from ghag.packs import write_pack
 from ghag.train import BatchDataset, TrainConfig, dev_score, fits, pick_dev
 
 
@@ -56,3 +64,55 @@ def test_other_languages_keep_their_share_next_to_much_pashto():
     out = balance(rows, TrainConfig().lang_share, random.Random(0))
     share = {l: sum(r["lang"] == l for r in out) / len(out) for l in hours}
     assert share["fa"] > 0.13 and share["ar"] > 0.12 and share["en"] > 0.05 and 0.6 < share["ps"] < 0.7
+
+
+@pytest.fixture()
+def small(tmp_path):
+    """A tiny model with random weights, and something to learn. Gives a way to run our programs on it."""
+    pytest.importorskip("accelerate")
+    pytest.importorskip("transformers", "5.27")
+    pytest.importorskip("safetensors")
+    tiny.base(tmp_path / "base")
+    for i, (name, n) in enumerate((("train", 80), ("dev", 12))):
+        write_pack(tmp_path / name, tiny.clips(n, i), frozenset(), "ps", "read", "x")
+    settings = dict(base="base", out="out", train=["train.jsonl"], dev="dev.jsonl", precision="no", batch_seconds=8, accumulate=2, max_seconds=4,
+                    max_steps=16, warmup=3, lr=0.004, log_every=4, eval_every=8, save_every=0, workers=1, augment=False, lang_share=dict(ps=1))
+    (tmp_path / "config.json").write_text(json.dumps(settings))
+    env = os.environ | dict(PYTHONPATH=str(Path(__file__).parents[1]), OMP_NUM_THREADS="1", CUDA_VISIBLE_DEVICES="")
+
+    def run(*words):
+        got = subprocess.run([sys.executable, *words], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=300)
+        assert got.returncode == 0, (got.stdout + got.stderr)[-4000:]
+        return got.stdout
+
+    return run
+
+
+def test_a_whole_training_in_two_processes(small, tmp_path):
+    small("-m", "torch.distributed.run", "--nproc_per_node", "2", "--master_port", "0", "--rdzv_backend", "c10d", "--rdzv_endpoint", "localhost:0",
+          "-m", "ghag.train", "--config", "config.json")
+    log = [json.loads(l) for l in open(tmp_path / "out/log.jsonl")]
+    losses = [l["loss"] for l in log if "loss" in l]
+    assert losses[-1] < 0.7 * losses[0] and [l["step"] for l in log if "score" in l] == [0, 8, 16]
+    assert {"config.json", "tokenizer.json", "model.safetensors"} <= {f.name for f in (tmp_path / "out/best").iterdir()}
+    assert not (tmp_path / "out/last").exists()
+
+
+def test_it_finds_the_largest_batch_first(small):
+    assert small("-m", "ghag.train", "--config", "config.json", "--probe").split()[-1] == "12"
+    assert small("-m", "ghag.train", "--config", "config.json", "--probe", "--set", "freeze_layers=1").split()[-1] == "12"
+
+
+def test_cutting_and_measuring_run_on_the_same_files(small, tmp_path):
+    """The two other programs of a GPU session, as it calls them."""
+    for k in (1, 2):
+        small("-m", "ghag.align", "--model", "base", "--part", f"{k}/2", "--manifest", "train.jsonl", "--manifest", "dev.jsonl", "--out", f"cut-{k}",
+              "--clips", "cut", "--max-seconds", "1", "--target-seconds", "0.5", "--min-prob", "0")
+    got = [json.loads(l) for k in (1, 2) for l in open(tmp_path / f"cut-{k}/dev.jsonl")]
+    short = [r for r in map(json.loads, open(tmp_path / "dev.jsonl")) if r["duration"] <= 1]
+    assert {r["audio"] for r in short} == {r["audio"] for r in got if ".bin#" in r["audio"]}
+    assert (tmp_path / "cut-2/train.jsonl").exists() and all(Path(r["audio"]).exists() for r in got if ".bin#" not in r["audio"])
+    for more in ([], ["--memory"]):
+        small("-m", "ghag.evaluate", "--model", "base", "--manifest", "dev.jsonl", "--per-source", "5", "--scenes", "clean,phone", *more, "--out", "e.json")
+        table = json.loads((tmp_path / "e.json").read_text())["table"]
+        assert {(r["scene"], r["source"]) for r in table} == {("clean", "read"), ("phone", "read")} and all(r["wer"] > 0 for r in table)

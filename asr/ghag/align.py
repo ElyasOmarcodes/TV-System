@@ -3,7 +3,7 @@
     python -m ghag.align --model hf-audio/omniasr-ctc-1b-v2 --manifest data/train.jsonl \\
         --out data/train-cut.jsonl --clips data/audio/cut
 
-Clips up to ``--max-seconds`` pass through. Longer ones (omni's 25-45 s answers, or a
+With several manifests ``--out`` is a folder. Clips up to ``--max-seconds`` pass through. Longer ones (omni's 25-45 s answers, or a
 news programme with its text) are force-aligned and cut at the pauses between words.
 """
 
@@ -96,21 +96,23 @@ def cut_points(words: list[Word], target: float, longest: float) -> list[tuple[i
                 best, gap = b, g if span >= target else -1.0
             elif span < target:
                 best = b
+        if best is None:  # one word longer than a whole piece: here the model lost its way
+            a += 1
+            continue
         out.append((a, best))
         a = best
     return out
 
 
 def main(argv=None):
-    import soundfile as sf
-
     from .evaluate import read_manifest
     from .models import CtcModel
 
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--model", required=True)
-    p.add_argument("--manifest", required=True)
+    p.add_argument("--manifest", action="append", required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--part", default="1/1", metavar="K/N", help="only every N-th row from the K-th on, to share the work")
     p.add_argument("--clips", type=Path, required=True)
     p.add_argument("--target-seconds", type=float, default=6)
     p.add_argument("--max-seconds", type=float, default=15)
@@ -118,10 +120,19 @@ def main(argv=None):
     p.add_argument("--limit", type=int)
     p.add_argument("--device")
     a = p.parse_args(argv)
-    model, kept, cut, dropped = CtcModel(a.model, a.device), 0, 0, 0
+    model, first, step = CtcModel(a.model, a.device), *map(int, a.part.split("/"))
     a.clips.mkdir(parents=True, exist_ok=True)
-    rows = read_manifest(a.manifest)
-    with open(a.out, "w", encoding="utf-8") as f:
+    for manifest in a.manifest:
+        out = a.out if len(a.manifest) == 1 else a.out / Path(manifest).name
+        out.parent.mkdir(parents=True, exist_ok=True)
+        cut_all(model, read_manifest(manifest)[first - 1 :: step], out, a)
+
+
+def cut_all(model, rows, out: Path, a):
+    import soundfile as sf
+
+    kept, cut, dropped, tmp = 0, 0, 0, out.with_name(out.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
         done = 0
         for r in rows:
             if r["duration"] <= a.max_seconds:
@@ -152,7 +163,8 @@ def main(argv=None):
                 f.write(json.dumps({**r, "audio": str(path), "duration": round(len(y) / SAMPLE_RATE, 3), "text": text, "raw": text},
                                    ensure_ascii=False) + "\n")
                 cut += 1
-    print(f"kept {kept} short clips, cut {cut} new clips, dropped {dropped}")
+    tmp.rename(out)
+    print(f"{out.name}: kept {kept} short clips, cut {cut} new clips, dropped {dropped}", flush=True)
 
 
 if __name__ == "__main__":

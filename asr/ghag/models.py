@@ -61,10 +61,15 @@ class CtcModel:
         frames = [max(1, round(out.shape[1] * len(c) / longest)) for c in clips]
         return out, frames
 
-    def transcribe(self, clips, langs=None) -> list[str]:
+    def transcribe(self, clips, langs=None, memory=None) -> list[str]:
         logits, frames = self.logits(clips)
         ids = logits.argmax(-1).cpu()
-        return [self.decode(row[:n].tolist()) for row, n in zip(ids, frames)]
+        texts = [self.decode(row[:n].tolist()) for row, n in zip(ids, frames)]
+        if memory:
+            from .hear import remember
+
+            texts = [remember(self, row[:n], t, memory)[0] for row, n, t in zip(logits, frames, texts)]
+        return texts
 
     def decode(self, ids: list[int]) -> str:
         return self.processor.tokenizer.decode(ids, skip_special_tokens=True).strip()

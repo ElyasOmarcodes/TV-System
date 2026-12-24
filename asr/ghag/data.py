@@ -312,10 +312,16 @@ class Mozilla:
         return missing
 
 
+def small_sets(which: set[str]) -> dict[str, str]:
+    """The small sets that were asked for: ``small`` is all of them."""
+    return {name: id for name, id in MOZILLA_SMALL.items() if name in which or "small" in which}
+
+
 def add_mozilla(w: Writer, m: Mozilla, which: set[str], splits, limit, full_hours=400.0, full_minutes=75.0):
-    if "small" in which:
-        missing = m.fetch(MOZILLA_SMALL, wait=True)
-        for name in MOZILLA_SMALL:
+    small = small_sets(which)
+    if small:
+        missing = m.fetch(small, wait=True)
+        for name in small:
             if name in m.got:
                 add_folder(w, m.got[name], name, "ps", splits, limit)
         for name, why in missing.items():
@@ -448,7 +454,7 @@ def main(argv=None):
     p.add_argument("--langs", default="ps,fa,ar,en")
     p.add_argument("--splits", default="train,dev,test,unchecked")
     p.add_argument("--cv-dir", action="append", default=[], metavar="[LANG=]DIR", help="unpacked Common Voice folder")
-    p.add_argument("--mozilla", default="", help="small, full or both; reads MDC_API_KEY")
+    p.add_argument("--mozilla", default="", help=f"small, full, or some of {','.join(MOZILLA_SMALL)}; reads MDC_API_KEY")
     p.add_argument("--mozilla-wait", type=float, default=25, metavar="MINUTES", help="how long to sit out rate limits")
     p.add_argument("--full-hours", type=float, default=400, help="how much of Common Voice 28 to train on")
     p.add_argument("--full-minutes", type=float, default=75, help="longest time to spend on its download")
@@ -460,10 +466,12 @@ def main(argv=None):
     a.out.mkdir(parents=True, exist_ok=True)
     w = Writer(a.out)
     which = set(filter(None, a.mozilla.split(",")))
+    if which - {"small", "full", *MOZILLA_SMALL}:
+        p.error(f"--mozilla does not know {sorted(which - {'small', 'full', *MOZILLA_SMALL})}")
     m = Mozilla(a.out / "mozilla", a.mozilla_wait * 60) if which else None
-    if "small" in which:
+    if small_sets(which):
         # First, so that a limit can pass while the other sources download.
-        m.fetch(MOZILLA_SMALL, wait=False)
+        m.fetch(small_sets(which), wait=False)
     for s in filter(None, a.sources.split(",")):
         ADDERS[s](w, langs, splits, a.limit)
     for d in a.cv_dir:
@@ -480,8 +488,9 @@ def main(argv=None):
     rows = cap_repeats(separate(w.rows), a.max_repeats)
     for split in sorted(splits):
         part = [r for r in rows if r["split"] == split]
-        with open(a.out / f"{split}.jsonl", "w", encoding="utf-8") as f:
-            f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in part)
+        tmp = a.out / f"{split}.jsonl.tmp"  # a training that is already running may be looking
+        tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in part), encoding="utf-8")
+        tmp.rename(a.out / f"{split}.jsonl")
     print(summary(rows))
     print("dropped:", dict(w.dropped))
 

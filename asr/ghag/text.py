@@ -7,7 +7,8 @@ brought to one Afghan-standard spelling before training.
 
 Two levels:
 - ``clean``: the training label, and what the user reads in a caption. It keeps
-  distinctions that matter to a reader (ی / ي, ې, ۍ, ئ).
+  distinctions that matter to a reader (ی / ي, ې, ۍ, ئ), and gives every word
+  one spelling (``respell``).
 - ``score_form``: for WER only. It also folds spelling choices that nobody
   would call a wrong word (ي / ی, أ / ا, ZWNJ / space).
 """
@@ -16,6 +17,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
+from pathlib import Path
 
 ZWNJ = "\u200c"
 
@@ -68,6 +71,25 @@ _SPACE = re.compile(r"\s+")
 PASHTO_ONLY = frozenset("ټډړږښڅځڼګېۍ")
 
 
+@lru_cache(maxsize=1)
+def spellings() -> dict[str, str]:
+    """How people also write a word -> how most good pages write it (``ghag.words``)."""
+    with open(Path(__file__).with_name("ps_spelling.tsv"), encoding="utf-8") as f:
+        return dict(line.rstrip("\n").split("\t") for line in f)
+
+
+def respell(text: str) -> str:
+    """کیږي -> کېږي, چي -> چې, ډیر -> ډېر, دکابل -> د کابل.
+
+    Only where one spelling is plainly the usual one. دی, دي and دې are three
+    words, so they stay as they are.
+    """
+    table = spellings()
+    # Inside a word ي and ی look the same.
+    words = (w[:-1].replace("ي", "ی") + w[-1] for w in text.split())
+    return " ".join(table.get(w, w) for w in words)
+
+
 def clean(text: str, lang: str) -> str:
     """Canonical lower-case label without punctuation or tags."""
     text = _TAG.sub(" ", text)
@@ -81,7 +103,7 @@ def clean(text: str, lang: str) -> str:
     if lang != "en":
         text = text.replace(ZWNJ, " ")
     text = _NOT_LETTER[lang].sub(" ", text)
-    return _SPACE.sub(" ", text).strip()
+    return respell(text) if lang == "ps" else _SPACE.sub(" ", text).strip()
 
 
 def reject_reason(text: str, lang: str) -> str | None:

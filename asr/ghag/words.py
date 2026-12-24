@@ -1,0 +1,261 @@
+"""The word memory: which Pashto words exist, and which follow each other.
+
+The model hears letters. Where one was unclear it writes a word that nobody
+uses, or one that does not belong there. ``read`` weighs how well each word was
+heard against how often it follows the two words before it in half a billion
+words of well-spelled Pashto. It knows nothing of the other languages, so
+``is_pashto`` decides first.
+
+``ps_words.bin`` was made by ``tools/collect_words.py``.
+"""
+
+from __future__ import annotations
+
+import io
+import lzma
+import math
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+
+from .text import PASHTO_ONLY
+
+BITS = 18  # of a word's number
+UNKNOWN, EDGE = 0, 1  # an unknown word; the beginning or end of a line
+FIRST = 2  # number of the most frequent word
+STEP = 12  # costs (-ln of the chance) are kept in twelfths
+FILE = Path(__file__).with_name("ps_words.bin")
+_NEVER = -1e10
+
+
+def _key(*ids) -> int:
+    k = 0
+    for i in ids:
+        k = k << BITS | i
+    return k
+
+
+class Words:
+    """Chances of single words, pairs and threes, with backing off in between."""
+
+    def __init__(self, path=FILE):
+        with np.load(io.BytesIO(lzma.decompress(Path(path).read_bytes()))) as f:
+            self.words = f["words"].tobytes().decode().split("\n")
+            self.one, self.one_rest = f["one"] / STEP, f["one_rest"] / STEP
+            self.pairs, self.pair, self.pair_rest = joined(f, "pairs"), f["pair"] / STEP, f["pair_rest"] / STEP
+            self.threes, self.three = joined(f, "threes"), f["three"] / STEP
+        self.numbers = {w: i for i, w in enumerate(self.words, FIRST)}
+        self.begun = {}  # what a word that starts like this costs at least
+        for w, i in self.numbers.items():  # the most frequent first
+            for n in range(1, len(w) + 1):
+                self.begun.setdefault(w[:n], -float(self.one[i]))
+        self.known = {}
+
+    @staticmethod
+    def _find(keys, key) -> int:
+        i = int(np.searchsorted(keys, np.uint64(key)))
+        return i if i < len(keys) and int(keys[i]) == key else -1
+
+    def chance(self, u: int, v: int, w: int) -> float:
+        """ln P(w after u v)."""
+        key = (u, v, w)
+        if key not in self.known:
+            if len(self.known) > 2_000_000:
+                self.known.clear()
+            self.known[key] = -self._cost(u, v, w)
+        return self.known[key]
+
+    def _cost(self, u, v, w) -> float:
+        rest = 0.0
+        if u and v:
+            i = self._find(self.threes, _key(u, v, w))
+            if i >= 0:
+                return float(self.three[i])
+            i = self._find(self.pairs, _key(u, v))
+            rest = float(self.pair_rest[i]) if i >= 0 else 0.0
+        if v:
+            i = self._find(self.pairs, _key(v, w))
+            if i >= 0:
+                return rest + float(self.pair[i])
+            rest += float(self.one_rest[v])
+        return rest + float(self.one[w])
+
+
+def is_pashto(text: list[str], words: Words) -> bool:
+    """Whether these words, as the model heard them, are Pashto rather than Dari, Arabic or English.
+
+    Half of the evidence is how usual the words are, half the letters only Pashto has.
+    """
+    if not text:
+        return False
+    cost = [min(16.0, float(words.one[words.numbers[w]])) if w in words.numbers else 16.0 for w in text]
+    own = [any(c in PASHTO_ONLY for c in w) for w in text]
+    return sum(cost) / len(text) - 10 * sum(own) / len(text) < 10.2
+
+
+def joined(f, name) -> np.ndarray:
+    """Sorted numbers, kept as the bytes of their differences."""
+    planes = f[name]
+    d = np.zeros(planes.shape[1], np.uint64)
+    for i, p in enumerate(planes):
+        d |= p.astype(np.uint64) << np.uint64(8 * i)
+    return np.cumsum(d, dtype=np.uint64)
+
+
+def split(keys: np.ndarray) -> np.ndarray:
+    d = np.diff(keys, prepend=np.uint64(0))
+    many = max(1, (int(d.max(initial=0)).bit_length() + 7) // 8)
+    return np.stack([(d >> np.uint64(8 * i) & np.uint64(255)).astype(np.uint8) for i in range(many)])
+
+
+@lru_cache(maxsize=1)
+def memory() -> Words:
+    return Words()
+
+
+def _add(a: float, b: float) -> float:
+    """ln(e^a + e^b)"""
+    if a < b:
+        a, b = b, a
+    return a if b < a - 40 else a + math.log1p(math.exp(b - a))
+
+
+def read(logp: np.ndarray, letters: list[str], blank: int, words: Words, before: tuple[str, ...] | None = None, weight=0.4, bonus=0.6,
+         strange=-18.0, strange_letter=-1.0, width=16, cut=-7.0, most=8) -> str:
+    """The most likely text of one clip.
+
+    ``logp`` [frames, letters] are the model's ln chances. ``weight`` is how much
+    the memory counts, ``bonus`` keeps it from preferring few words, and a word it
+    does not know costs ``strange`` and ``strange_letter`` for each letter.
+    ``before`` holds the words said just before this clip: () at the beginning
+    of a text, None when nobody knows.
+    """
+    begun, number, chance = words.begun, words.numbers, words.chance
+
+    def cost(history, word):
+        """What the memory says to this word, and the history after it."""
+        i = number.get(word, UNKNOWN)
+        s = chance(*history, i) if i else strange + strange_letter * len(word)
+        return weight * s + bonus, (history[1], i)
+
+    history = (UNKNOWN, UNKNOWN) if before is None else tuple([EDGE, EDGE, *(number.get(w, UNKNOWN) for w in before[-2:])][-2:])
+    # text so far -> [ends in blank, ends in its last letter, memory's sum, last two words, where the word under way starts]
+    beam = {"": [0.0, _NEVER, 0.0, history, 0]}
+    order = np.argsort(-logp, axis=1)[:, : most + 1]
+    for t in range(len(logp)):
+        row = logp[t]
+        quiet = float(row[blank])
+        if quiet > -1e-3:  # nothing is said here
+            for e in beam.values():
+                e[0], e[1] = _add(e[0], e[1]) + quiet, _NEVER
+            continue
+        heard = [(letters[i], float(row[i])) for i in order[t] if i != blank and row[i] > cut]
+        new = {}
+        for text, (pb, pl, s, h, start) in beam.items():
+            both, last = _add(pb, pl), text[-1:]
+            e = new.get(text)
+            if e is None:
+                e = new[text] = [_NEVER, _NEVER, s, h, start]
+            e[0] = _add(e[0], both + quiet)
+            for c, l in heard:
+                if c == last:  # the same letter goes on, or a second one after a blank
+                    e[1] = _add(e[1], pl + l)
+                    p = pb + l
+                else:
+                    p = both + l
+                if p < -1e9 or (c == " " and (not text or last == " ")):
+                    continue
+                longer = text + c
+                f = new.get(longer)
+                if f is None:
+                    if c == " ":
+                        more, after = cost(h, text[start:])
+                        f = new[longer] = [_NEVER, _NEVER, s + more, after, len(longer)]
+                    else:
+                        f = new[longer] = [_NEVER, _NEVER, s, h, start]
+                f[1] = _add(f[1], p)
+
+        def rank(item):
+            text, (pb, pl, s, _, start) = item
+            r = _add(pb, pl) + s
+            if len(text) > start:  # a word under way pays early for what it will cost at least
+                part = text[start:]
+                r += weight * begun.get(part, strange + strange_letter * len(part))
+            return r
+
+        beam = dict(sorted(new.items(), key=rank, reverse=True)[:width]) if len(new) > 1 else new
+    best = {}
+    for text, (pb, pl, s, h, start) in beam.items():
+        more = cost(h, text[start:])[0] if len(text) > start else 0.0
+        best[text.strip()] = max(best.get(text.strip(), -math.inf), _add(pb, pl) + s + more)
+    return max(best, key=best.get)
+
+
+def follow(logp: np.ndarray, ids: list[int], blank: int) -> list[int] | None:
+    """For each frame the letter of a known text, or blank: the likeliest way to say it in this time."""
+    n, frames = len(ids), len(logp)
+    if not n or frames < n + sum(a == b for a, b in zip(ids, ids[1:])):
+        return None
+    path = np.full(2 * n + 1, blank)
+    path[1::2] = ids
+    skip = np.zeros(2 * n + 1, bool)
+    skip[3::2] = path[3::2] != path[1:-2:2]
+    emit = logp[:, path]
+    a = np.full(2 * n + 1, -np.inf)
+    a[:2] = emit[0, :2]
+    came = np.zeros((frames, 2 * n + 1), np.int8)
+    for t in range(1, frames):
+        one = np.concatenate([[-np.inf], a[:-1]])
+        two = np.where(skip, np.concatenate([[-np.inf, -np.inf], a[:-2]]), -np.inf)
+        ways = np.stack([a, one, two])
+        came[t] = ways.argmax(0)
+        a = ways.max(0) + emit[t]
+    s = 2 * n if a[2 * n] > a[2 * n - 1] else 2 * n - 1
+    if not np.isfinite(a[s]):
+        return None
+    out = [0] * frames
+    for t in range(frames - 1, -1, -1):
+        out[t] = int(path[s])
+        s -= came[t, s]
+    return out
+
+
+def write(path, words: list[str], one, pairs, pair, threes, three, spare=(0.6, 0.75, 0.85)) -> dict:
+    """Turns counts into chances and saves them.
+
+    ``one`` counts by number (unknown, edge, words...), ``pairs`` and ``threes``
+    are sorted keys and ``pair`` and ``three`` their counts. ``spare`` is what every
+    count gives up for words that were not seen there (absolute discounting).
+    """
+    one = np.asarray(one, np.float64)[: len(words) + FIRST]
+    size = len(one)
+    everything = one.sum()
+    p1 = np.maximum(one, 0.5) / everything
+    pair, three = np.asarray(pair, np.float64), np.asarray(three, np.float64)
+    low = np.uint64((1 << BITS) - 1)
+    v, w = (pairs >> np.uint64(BITS)).astype(np.int64), (pairs & low).astype(np.int64)
+    kinds, sums = np.bincount(v, minlength=size), np.bincount(v, weights=pair, minlength=size)
+    seen = np.maximum(one, sums)
+    rest1 = np.clip(1 - (sums - spare[1] * kinds) / np.maximum(seen, 1), 1e-3, 1)
+    p2 = np.maximum(pair - spare[1], 0) / seen[v] + rest1[v] * p1[w]
+
+    context = np.searchsorted(pairs, threes >> np.uint64(BITS))
+    known = (context < len(pairs)) & (pairs[np.minimum(context, len(pairs) - 1)] == threes >> np.uint64(BITS))
+    threes, three, context = threes[known], three[known], context[known]
+    kinds, sums = np.bincount(context, minlength=len(pairs)), np.bincount(context, weights=three, minlength=len(pairs))
+    seen = np.maximum(pair, sums)
+    rest2 = np.clip(1 - (sums - spare[2] * kinds) / seen, 1e-3, 1)
+    # P(w | v) of each three's last two words, backed off where that pair was not kept.
+    at = np.searchsorted(pairs, threes & np.uint64((1 << 2 * BITS) - 1))
+    found = (at < len(pairs)) & (pairs[np.minimum(at, len(pairs) - 1)] == threes & np.uint64((1 << 2 * BITS) - 1))
+    v, w = (threes >> np.uint64(BITS) & low).astype(np.int64), (threes & low).astype(np.int64)
+    lower = np.where(found, p2[np.minimum(at, len(pairs) - 1)], rest1[v] * p1[w])
+    p3 = np.maximum(three - spare[2], 0) / seen[context] + rest2[context] * lower
+
+    small = lambda p: np.clip(np.round(-np.log(p) * STEP), 0, 255).astype(np.uint8)
+    f = io.BytesIO()
+    np.savez(f, words=np.frombuffer("\n".join(words).encode(), np.uint8), one=small(p1), one_rest=small(rest1), pairs=split(pairs),
+             pair=small(p2), pair_rest=small(rest2), threes=split(threes), three=small(p3))
+    Path(path).write_bytes(lzma.compress(f.getvalue(), preset=6))
+    return dict(words=len(words), pairs=len(pairs), threes=len(threes), megabytes=round(Path(path).stat().st_size / 1e6, 1))

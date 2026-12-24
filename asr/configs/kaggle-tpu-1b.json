@@ -1,0 +1,14 @@
+{
+  "share": {"ps": 0.70, "fa": 0.12, "ar": 0.09, "en": 0.09},
+  "even": 0.5,
+  "lr": 4e-05,
+  "warmup": 400,
+  "dropout": 0.1,
+  "layerdrop": 0.05,
+  "ema": 0.9995,
+  "max_seconds": 45,
+  "chip_seconds": [240, 160, 120, 80, 40, 20],
+  "eval_minutes": 45,
+  "dev_clips": 400,
+  "test_clips": 100
+}

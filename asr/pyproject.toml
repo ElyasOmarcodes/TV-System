@@ -15,6 +15,7 @@ dev = ["pytest"]
 
 [tool.setuptools]
 packages = ["ghag"]
+package-data = { ghag = ["ps_spelling.tsv", "ps_words.bin"] }
 
 [tool.pytest.ini_options]
 pythonpath = [".", "tests"]

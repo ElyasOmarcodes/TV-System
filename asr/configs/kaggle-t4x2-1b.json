@@ -6,7 +6,11 @@
   "batch_seconds": 36,
   "accumulate": 8,
   "lr": 3e-05,
-  "max_steps": 10000,
-  "max_hours": 8.3,
-  "save_every": 200
+  "warmup": 150,
+  "max_steps": 100000,
+  "max_hours": 10.5,
+  "lang_share": {"ps": 0.72, "fa": 0.11, "ar": 0.09, "en": 0.08},
+  "eval_every": 350,
+  "save_every": 0,
+  "dev_clips": 240
 }
