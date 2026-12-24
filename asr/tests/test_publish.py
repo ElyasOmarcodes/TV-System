@@ -15,7 +15,8 @@ OURS = [dict(r, wer=r["wer"] - 10) for r in BASE] + [dict(scene="clean", lang="e
 def test_card_shows_the_measured_numbers():
     from huggingface_hub import ModelCard
 
-    text = publish.card("me/tsrak-300m", "v0.1", "hf-audio/x", 5331, BASE, OURS)
+    text = publish.card("me/sammaa-300m", "v0.1", "hf-audio/x", 5331, BASE, OURS, "سمّاع")
+    assert "# سمّاع\n" in text
     data = ModelCard(text).data
     assert data.pipeline_tag == "automatic-speech-recognition" and data.language == ["ps", "fa", "ar", "en"]
     assert {(e.dataset_name, e.metric_value) for e in data.eval_results} >= {("FLEURS (en)", 28.0), ("Common Voice 22 (ps)", 32.0)}

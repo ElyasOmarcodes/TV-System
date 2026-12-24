@@ -1,6 +1,6 @@
 """Turns a training repository into a tidy model page on Hugging Face.
 
-    python -m ghag.publish --run USER/ghag-ps-300m --to USER/tsrak-300m --version v0.1
+    python -m ghag.publish --run USER/ghag-ps-300m --to USER/sammaa-300m --version v0.1
 
 The training repository keeps checkpoints in folders, so its page shows no size,
 no card and no versions. This puts ``best/`` at the top of a second repository
@@ -47,7 +47,7 @@ def compare(base: list[dict] | None, ours: list[dict]) -> str:
     return "\n".join(out)
 
 
-def card(repo: str, version: str, base_model: str, steps: int | None, base, ours) -> str:
+def card(repo: str, version: str, base_model: str, steps: int | None, base, ours, title: str = "") -> str:
     name = repo.split("/")[1]
     index = [dict(task=dict(type="automatic-speech-recognition"), dataset=dict(name=f"{SOURCE.get(r['source'], r['source'])} ({r['lang']})", type=r["source"]),
                   metrics=[dict(type="wer", value=r["wer"])]) for r in ours or [] if r["scene"] == "clean"]
@@ -63,7 +63,7 @@ def card(repo: str, version: str, base_model: str, steps: int | None, base, ours
 {head}
 ---
 
-# {name}
+# {title or name}
 
 **د پښتو غږ په متن اړول.** دا موډل پښتو خبرې په ژوندۍ بڼه په لیکلي متن اړوي، او فارسي، عربي او انګلیسي هم پېژني.
 
@@ -128,6 +128,7 @@ def main(argv=None):
     p.add_argument("--to", required=True, help="repository of the model page")
     p.add_argument("--version", required=True, help="for example v0.1")
     p.add_argument("--base", default="hf-audio/omniasr-ctc-300m-v2")
+    p.add_argument("--title", default="", help="heading of the page, in any script")
     p.add_argument("--public", action="store_true")
     a = p.parse_args(argv)
     if a.run == a.to:
@@ -145,7 +146,7 @@ def main(argv=None):
             print("WARNING: no eval-ours.json yet, the page will show no results", flush=True)
         page = Path(d) / "page"
         shutil.move(run / "best", page)
-        (page / "README.md").write_text(card(a.to, a.version, a.base, last_step(run / "log.jsonl"), results_of(run / "eval-base.json"), ours), encoding="utf-8")
+        (page / "README.md").write_text(card(a.to, a.version, a.base, last_step(run / "log.jsonl"), results_of(run / "eval-base.json"), ours, a.title), encoding="utf-8")
         api.upload_folder(repo_id=a.to, folder_path=page, commit_message=a.version)
     api.create_tag(a.to, tag=a.version)
     print(f"done: https://huggingface.co/{a.to}")
