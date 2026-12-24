@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from . import SAMPLE_RATE
-from .audio import read_audio
+from .audio import clip_name, read_audio
 
 
 @dataclass
@@ -146,7 +146,7 @@ def main(argv=None):
                 nxt = words[j].start if j < len(words) else len(x) / SAMPLE_RATE
                 hi = part[-1].end + min(0.3, (nxt - part[-1].end) / 2)
                 y = x[int(max(0, lo) * SAMPLE_RATE) : int(hi * SAMPLE_RATE)]
-                path = (a.clips / f"{r['source']}_{Path(r['audio']).stem}_{k:03d}.flac").resolve()
+                path = (a.clips / clip_name(r["audio"], k)).resolve()
                 sf.write(str(path), y, SAMPLE_RATE)
                 text = " ".join(w.text for w in part)
                 f.write(json.dumps({**r, "audio": str(path), "duration": round(len(y) / SAMPLE_RATE, 3), "text": text, "raw": text},

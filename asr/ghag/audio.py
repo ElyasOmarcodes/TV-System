@@ -4,11 +4,19 @@ from __future__ import annotations
 
 import io
 import subprocess
+import zlib
+from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 
 from . import SAMPLE_RATE
+
+
+def clip_name(source, k: int) -> str:
+    """Name for piece ``k`` of a recording. The whole path counts: recordings
+    of different languages or folders often share a file name."""
+    return f"{Path(source).stem}_{zlib.crc32(str(source).encode()):08x}_{k:04d}.flac"
 
 
 def to_16k_mono(x: np.ndarray, sr: int) -> np.ndarray:

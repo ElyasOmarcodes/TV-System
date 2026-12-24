@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from . import SAMPLE_RATE
-from .audio import read_audio
+from .audio import clip_name, read_audio
 from .data import AUDIO
 from .evaluate import read_manifest
 from .live import LiveCaptioner
@@ -99,7 +99,7 @@ def main(argv=None):
                 x = read_audio(path)
                 total += len(x) / SAMPLE_RATE
                 for k, (lo, hi, text) in enumerate(pseudo(model, second, x, a.lang, a.max_cer, a.min_prob)):
-                    dst = (a.clips / f"{path.stem}_{k:04d}.flac").resolve()
+                    dst = (a.clips / clip_name(path, k)).resolve()
                     sf.write(str(dst), x[int(lo * SAMPLE_RATE) : int(hi * SAMPLE_RATE)], SAMPLE_RATE)
                     kept += hi - lo
                     f.write(json.dumps(dict(audio=str(dst), duration=round(hi - lo, 3), text=text, raw=text, lang=a.lang, source="pseudo",
