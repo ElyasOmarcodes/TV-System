@@ -115,11 +115,13 @@ def test_a_wrong_key_is_told_and_a_busy_server_asked_again(tmp_path, monkeypatch
             S.own_repo(Refusing(*[code] * 9), "x")
 
 
-def test_it_gives_up_when_the_time_is_nearly_over(session):
+def test_it_gives_up_when_the_time_is_nearly_over(session, capsys):
     session.started = time.time() - 8.2 * 3600
     assert not session.train(lambda n, again: f"{PY} -c 'raise SystemExit(3)'", [], every=0.01)
+    capsys.readouterr()
     session.finish()
-    assert "best/model.safetensors" not in session.api.files
+    assert "best/model.safetensors" not in session.api.files and "logs/train1.log" in session.api.files
+    assert "=====" not in capsys.readouterr().out  # an empty table would only hide the reason
 
 
 def test_a_lost_network_does_not_lose_the_model(session):

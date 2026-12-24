@@ -188,6 +188,8 @@ class Session:
             except Exception as e:
                 say(f"[upload] WARNING: {type(e).__name__}: {str(e)[:300]}")
                 time.sleep(20 * 2**k)
+        if not (self.out / "log.jsonl").exists():
+            return  # it ended before any training; why, is told elsewhere
         for line in summary(self.out):
             print(line)
         ready = self.api.file_exists(self.repo, "best/model.safetensors")
