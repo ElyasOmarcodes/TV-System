@@ -5,18 +5,21 @@
 
 Made for short sessions: it saves ``last/`` regularly, stops by itself before
 ``max_hours`` and continues from ``last/`` when started again with the same
-``out``. ``best/`` is the checkpoint with the lowest Pashto dev WER.
+``out``. ``best/`` is the checkpoint with the lowest Pashto dev WER, averaged over
+the data sources so that one of them cannot improve at the cost of the others.
 """
 
 from __future__ import annotations
 
 import argparse
 import dataclasses
+import itertools
 import json
 import math
 import random
 import shutil
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -57,7 +60,7 @@ class TrainConfig:
     workers: int = 2
     eval_every: int = 1000
     save_every: int = 500
-    dev_clips: int = 300  # per language
+    dev_clips: int = 300  # per language, shared equally by its sources
     log_every: int = 25
     seed: int = 13
 
@@ -88,6 +91,27 @@ def balance(rows: list[dict], share: dict, rng: random.Random) -> list[dict]:
                 out.append(r)
                 need -= r["duration"]
     return out
+
+
+def pick_dev(rows: list[dict], per_lang: int, seed: int = 0) -> list[dict]:
+    """``per_lang`` clips of each language, drawn in turn from each of its sources."""
+    by = {}
+    for r in rows:
+        by.setdefault(r["lang"], {}).setdefault(r.get("source", ""), []).append(r)
+    rng, out = random.Random(seed), []
+    for sources in by.values():
+        for pool in sources.values():
+            rng.shuffle(pool)
+        turns = itertools.chain.from_iterable(itertools.zip_longest(*sources.values()))
+        out += list(itertools.islice((r for r in turns if r is not None), per_lang))
+    return out
+
+
+def dev_score(metrics: dict, lang: str = "ps") -> float:
+    """Mean WER over the sources of ``lang`` (of all languages if it has none)."""
+    own = [m["wer"] for k, m in metrics.items() if k.startswith(lang + "/")]
+    own = own or [m["wer"] for k, m in metrics.items() if "/" in k]
+    return round(sum(own) / len(own), 2)
 
 
 def make_batches(rows: list[dict], seconds: float, rng: random.Random) -> list[list[dict]]:
@@ -176,9 +200,9 @@ def evaluate(model, processor, rows, device, batch_seconds):
             order.append(r)
     model.train()
     out = {}
-    for lang in sorted({r["lang"] for r in order}):
-        pairs = [(r["text"], h) for r, h in zip(order, hyps) if r["lang"] == lang]
-        out[lang] = error_rates([a for a, _ in pairs], [b for _, b in pairs], lang)
+    for lang, source in sorted({(r["lang"], r.get("source", "")) for r in order}):
+        pairs = [(r["text"], h) for r, h in zip(order, hyps) if (r["lang"], r.get("source", "")) == (lang, source)]
+        out[f"{lang}/{source}"] = error_rates([a for a, _ in pairs], [b for _, b in pairs], lang)
     return out
 
 
@@ -234,11 +258,8 @@ def train(cfg: TrainConfig) -> dict:
         acc.print(f"continuing from step {state['step']}")
 
     rows = [r for m in cfg.train for r in read_manifest(m) if r["duration"] <= cfg.max_seconds]
-    dev, n = [], {}
-    for r in read_manifest(cfg.dev):
-        if r["duration"] <= cfg.max_seconds and n.get(r["lang"], 0) < cfg.dev_clips:
-            n[r["lang"]] = n.get(r["lang"], 0) + 1
-            dev.append(r)
+    dev = pick_dev([r for r in read_manifest(cfg.dev) if r["duration"] <= cfg.max_seconds], cfg.dev_clips, cfg.seed)
+    n = dict(Counter(f"{r['lang']}/{r.get('source', '')}" for r in dev))
     hours = {l: round(sum(r["duration"] for r in rows if r["lang"] == l) / 3600, 1) for l in {r["lang"] for r in rows}}
     acc.print(f"train hours {hours}, dev clips {n}, {sum(p.numel() for p in params) / 1e6:.0f}M trainable, {acc.num_processes} process(es)")
     out.mkdir(parents=True, exist_ok=True)
@@ -269,10 +290,10 @@ def train(cfg: TrainConfig) -> dict:
         if acc.num_processes > 1:
             torch.distributed.broadcast_object_list(box, 0)
         metrics = box[0]
-        log(dev=metrics)
-        main = metrics.get("ps") or next(iter(metrics.values()))
-        if state["best"] is None or main["wer"] < state["best"]:
-            state["best"] = main["wer"]
+        score = dev_score(metrics)
+        log(dev=metrics, score=score)
+        if state["best"] is None or score < state["best"]:
+            state["best"] = score
             save(best, False)
         return metrics
 
