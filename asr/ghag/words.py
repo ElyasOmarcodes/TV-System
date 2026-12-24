@@ -217,7 +217,7 @@ def follow(logp: np.ndarray, ids: list[int], blank: int) -> list[int] | None:
     out = [0] * frames
     for t in range(frames - 1, -1, -1):
         out[t] = int(path[s])
-        s -= came[t, s]
+        s -= int(came[t, s])
     return out
 
 

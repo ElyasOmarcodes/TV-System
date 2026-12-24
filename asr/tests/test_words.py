@@ -85,11 +85,12 @@ def test_following_a_known_text_gives_every_letter_its_time():
     assert W.follow(np.zeros((3, 16)), ids, 0) is None  # too short for so many letters
 
 
-def test_captions_use_the_memory_and_keep_their_times(small, monkeypatch):
+@pytest.mark.parametrize("many", [1, 20])
+def test_captions_use_the_memory_and_keep_their_times(small, monkeypatch, many):
     monkeypatch.setattr(W, "is_pashto", lambda text, words: True)
-    x = say("سلام ښه نن")
+    x = say(" ".join(["سلام ښه نن"] * many))
     plain, helped = (hear(FakeCtc(), [x], [5.0], memory=m)[0] for m in (None, small))
-    assert [w.text for w in helped] == [w.text for w in plain] == ["سلام", "ښه", "نن"]
+    assert [w.text for w in helped] == [w.text for w in plain] == ["سلام", "ښه", "نن"] * many
     assert all(abs(a.start - b.start) < 0.05 and abs(a.end - b.end) < 0.05 for a, b in zip(plain, helped))
 
 
