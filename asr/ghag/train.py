@@ -294,22 +294,25 @@ def train(cfg: TrainConfig) -> dict:
             b = {k: v.to(acc.device, non_blocking=True) for k, v in b.items()}
             with acc.accumulate(model):
                 loss = model(**b).loss
-                if not torch.isfinite(loss):
-                    loss = torch.nan_to_num(loss, nan=0.0, posinf=0.0, neginf=0.0)
                 acc.backward(loss)
                 if acc.sync_gradients:
-                    acc.clip_grad_norm_(params, cfg.clip_grad)
+                    norm = acc.clip_grad_norm_(params, cfg.clip_grad)
+                    # fp16's loss scaler skips such steps itself; the others would ruin the model.
+                    if cfg.precision != "fp16" and not torch.isfinite(norm):
+                        acc.print(f"step {state['step']}: gradient is not finite, skipped")
+                        opt.zero_grad()
                     for g in opt.param_groups:
                         g["lr"] = cfg.lr * lr_factor(state["step"], cfg.warmup, cfg.max_steps)
                 opt.step()
                 opt.zero_grad()
-            losses.append(loss.detach())
+            if torch.isfinite(loss):
+                losses.append(loss.detach())
             state["batch"] += 1
             if not acc.sync_gradients:
                 continue
             state["step"] += 1
             if state["step"] % cfg.log_every == 0:
-                log(loss=round(torch.stack(losses).mean().item(), 4), lr=opt.param_groups[0]["lr"],
+                log(loss=round(torch.stack(losses).mean().item(), 4) if losses else None, lr=opt.param_groups[0]["lr"],
                     sec_per_step=round((time.time() - t0) / cfg.log_every, 2))
                 losses, t0 = [], time.time()
             late = torch.tensor(float(time.time() - started > cfg.max_hours * 3600), device=acc.device)
