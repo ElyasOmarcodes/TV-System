@@ -108,3 +108,22 @@ def test_folder_with_text_files_and_with_nothing(tmp_path):
     w = Writer(tmp_path)
     add_folder(w, tmp_path, "tv", "ps", {"train", "dev", "test"}, None)
     assert [(r["text"], r["duration"], r["source"]) for r in w.rows] == [("سلام", 1.0, "tv")]
+
+
+def test_a_video_without_sound_costs_only_itself(tmp_path):
+    import json as j
+
+    import numpy as np
+    import soundfile as sf
+
+    from ghag import data as d
+
+    root = tmp_path / "in"
+    root.mkdir()
+    sf.write(root / "good.wav", np.zeros(32000, np.float32) + 0.1, 16000)
+    (root / "mute.webm").write_bytes(b"no sound in here")
+    texts = {"good.wav": "دا\u2028ښه دی", "mute.webm": "دا نه اورېدل کېږي"}
+    (root / "t.jsonl").write_text("".join(j.dumps(dict(file=k, text=v), ensure_ascii=False) + "\n" for k, v in texts.items()), encoding="utf-8")
+    w = d.Writer(tmp_path / "out")
+    d.add_folder(w, root, "av", "ps", {"train", "dev", "test"}, None)
+    assert len(w.rows) == 1 and w.dropped["av/ps: no sound"] == 1

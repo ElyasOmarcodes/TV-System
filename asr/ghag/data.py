@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import collections
 import csv
+import io
 import json
 import tarfile
 import time
@@ -368,14 +369,14 @@ AUDIO = {".wav", ".flac", ".mp3", ".ogg", ".opus", ".m4a", ".webm", ".mp4"}
 def read_table(path: Path) -> list[dict]:
     text = path.read_text(encoding="utf-8-sig")
     if path.suffix == ".jsonl":
-        return [json.loads(l) for l in text.splitlines() if l.strip()]
+        return [json.loads(l) for l in text.split("\n") if l.strip()]  # splitlines() would also cut inside a text
     if path.suffix == ".json":
         d = json.loads(text)
         return d if isinstance(d, list) and d and isinstance(d[0], dict) else []
     head = text.split("\n", 1)[0]
     sep = max("\t,|;", key=head.count)
     quoting = csv.QUOTE_NONE if sep == "\t" else csv.QUOTE_MINIMAL
-    return list(csv.DictReader(text.splitlines(), delimiter=sep, quoting=quoting))
+    return list(csv.DictReader(io.StringIO(text, newline=""), delimiter=sep, quoting=quoting))
 
 
 def folder_pairs(root: Path, lang: str) -> list[tuple[Path, str]]:
@@ -439,7 +440,12 @@ def add_folder(w: Writer, root: Path, name: str, lang: str, splits, limit):
         bucket = zlib.crc32(clean(raw, lang).encode()) % 100
         split = "test" if bucket < 4 else "dev" if bucket < 8 else "train"
         if split in splits:
-            w.add(path.resolve(), seconds(path), raw, lang, name, split, None, "see source")
+            try:
+                long = seconds(path)
+            except RuntimeError:  # a video without sound, a broken file
+                w.dropped[f"{name}/{lang}: no sound"] += 1
+                continue
+            w.add(path.resolve(), long, raw, lang, name, split, None, "see source")
 
 
 ADDERS = {"fleurs": add_fleurs, "omni": add_omni, "cv22": add_cv22}

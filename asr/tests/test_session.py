@@ -225,3 +225,11 @@ def test_every_program_understands_its_command(kind, session, monkeypatch):
         assert asked["train1"].batch_seconds == 36 and asked["train1"].accumulate == 8 and asked["train1"].base.endswith("base")
         assert [asked[k].part for k in ("cut1", "cut2")] == ["1/2", "2/2"] and asked["test-words"].memory
     assert len(small_sets(set(asked["mozilla"].mozilla.split(",")))) == (4 if kind == "tpu" else 3)  # Mozilla's free plan: seven a day
+
+
+def test_joining_keeps_a_text_with_odd_line_marks(tmp_path):
+    (tmp_path / "omni").mkdir()
+    row = dict(text="ښه ورځ", raw="ښه\u2028ورځ\x85", split="dev", lang="ps", source="omni", audio="a", duration=1)
+    (tmp_path / "omni/dev.jsonl").write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+    assert S.join(tmp_path) == dict(train=0, dev=1, test=0)
+    assert S.join(tmp_path)["dev"] == 1

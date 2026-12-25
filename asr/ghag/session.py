@@ -263,8 +263,9 @@ def mozilla_sets(s: Session, names: str) -> list[Program]:
 def join(data: Path) -> dict[str, int]:
     """One manifest for each split from those of all collections; a text of a test is in no training clip."""
     from .data import cap_repeats, separate
+    from .evaluate import read_manifest
 
-    rows = [json.loads(l) for p in sorted(data.glob("*/*.jsonl")) if p.stem in ("train", "dev", "test") for l in p.read_text(encoding="utf-8").splitlines() if l]
+    rows = [r for p in sorted(data.glob("*/*.jsonl")) if p.stem in ("train", "dev", "test") for r in read_manifest(p)]
     rows = cap_repeats(separate(rows), 12)
     many = {}
     for split in ("train", "dev", "test"):
