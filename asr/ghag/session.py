@@ -8,9 +8,10 @@ fetches this code and starts it, so a repair here needs no new notebook.
 
 Preparing runs beside the training wherever it can. What fails is tried again or
 left out with a WARNING; only a machine without its accelerator ends the session.
-The TPU trains the model of three billion weights, the GPUs the one of a billion.
-It goes to the private repository ``ghag-ps-3b`` or ``ghag-ps-1b-gpu`` on Hugging
-Face when it has become better, and the next session goes on from there.
+Both machines train the one model of a billion weights: a session begins with the
+newest that either has made. It goes to the private repository ``ghag-ps-1b-gpu``
+or ``ghag-ps-1b-tpu`` on Hugging Face when it has become better. With ``--big`` the
+TPU trains the open model of three billion weights instead (``ghag-ps-3b``).
 """
 
 from __future__ import annotations
@@ -28,7 +29,8 @@ from pathlib import Path
 
 PY = sys.executable
 BASE = "hf-audio/omniasr-ctc-1b-v2"
-REPOS = dict(tpu="ghag-ps-3b", gpu="ghag-ps-1b-gpu")
+REPOS = dict(tpu="ghag-ps-1b-tpu", gpu="ghag-ps-1b-gpu", big="ghag-ps-3b")
+CV24_FILES = 80  # some 300 hours: what two T4s hear of Pashto in one session, beside the rest
 SMALL_BASE = "hf-audio/omniasr-ctc-300m-v2"
 TESTS = "tests/test_text.py tests/test_words.py tests/test_feed.py tests/test_jax.py tests/test_tpu.py"
 NOISE = ("Loading weights", "it/s]", "Fetching ", "UserWarning", "warnings.warn", "FutureWarning", "Warning: You are sending")
@@ -136,11 +138,12 @@ def own_repo(api, name: str) -> str:
 
 
 class Session:
-    def __init__(self, kind: str, hours: float, api, work: Path):
+    def __init__(self, kind: str, hours: float, api, work: Path, big=False):
+        self.big = big
         self.kind, self.hours, self.api, self.work = kind, hours, api, work
         self.started = float(os.environ.get("GHAG_STARTED") or time.time())
         self.logs, self.data, self.out = work / "logs", work / "data", work / "out/1"
-        self.repo = own_repo(api, REPOS[kind])
+        self.repo = own_repo(api, REPOS["big" if big else kind])
         self.sent, self.sender, self.lock = 0.0, None, threading.Lock()
 
     def left(self) -> float:
@@ -152,14 +155,20 @@ class Session:
 
     # ------------------------------------------------------------ the model
     def model(self, base: str) -> tuple[str, bool]:
-        """(folder, whether it is ours): the best of the last session, or the open model to begin with."""
+        """(folder, whether it is ours): the newest of our models, whichever machine made it, or the open one to begin with."""
         from huggingface_hub import snapshot_download
 
-        if self.api.file_exists(self.repo, "best/model.safetensors"):
-            say(f"going on from {self.repo}")
-            return str(Path(snapshot_download(self.repo, allow_patterns=["best/*"], local_dir=self.work / "ours")) / "best"), True
+        if repo := self.newest():
+            say(f"going on from {repo}")
+            return str(Path(snapshot_download(repo, allow_patterns=["best/*"], local_dir=self.work / "ours")) / "best"), True
         say(f"beginning with {base}")
         return snapshot_download(base, local_dir=self.work / "base"), False
+
+    def newest(self) -> str | None:
+        mine, owner = "best/model.safetensors", self.repo.split("/")[0]
+        repos = [self.repo] if self.big else [f"{owner}/{REPOS[k]}" for k in ("gpu", "tpu")]
+        made = {r: self.api.get_paths_info(r, [mine], expand=True)[0].last_commit.date for r in repos if self.api.file_exists(r, mine)}
+        return max(made, key=made.get, default=None)
 
     def big_model(self) -> tuple[str, bool]:
         """The same for the three billion weights, which come from Meta's own server.
@@ -176,7 +185,7 @@ class Session:
             say("beginning with the open model of three billion weights")
             return str(folder), False
         say("WARNING: the model of three billion weights did not come, going on with the one of a billion")
-        self.repo = own_repo(self.api, REPOS["gpu"])
+        self.repo, self.big = own_repo(self.api, REPOS["tpu"]), False
         return self.model(BASE)
 
     def upload(self, message="training"):
@@ -325,10 +334,10 @@ def tpu(s: Session):
         s.program("packs", f"{PY} -m ghag.packs --out {packs} --cv26 web --cv24 120 --libri 14 --room 15 --workers {min(24, cores)}", tries=4),
         s.program("tests", f"{PY} -m pytest -q {TESTS}", env=dict(JAX_PLATFORMS="cpu")),
     ]
-    base, ours = s.big_model()
+    base, ours = s.big_model() if s.big else s.model(BASE)
 
     def command(attempt, again):
-        sizes = [[160, 120, 80, 40, 20], [80, 40, 20], [40, 20]][attempt - 1]
+        sizes = [[160, 120, 80, 40, 20] if s.big else [240, 160, 120, 80, 40, 20], [80, 40, 20], [40, 20]][attempt - 1]
         lr = (2e-5 if ours else 3e-5) * (0.5 if again else 1)
         return (f"{PY} -u -m ghag.tpu --config configs/kaggle-tpu.json --set base={again or base} --set out={s.out} --set lr={lr} "
                 f"--set 'chip_seconds={json.dumps(sizes)}' --set max_hours={s.left() - 0.35:.2f} --set workers={max(2, min(48, cores // 2))} "
@@ -336,7 +345,7 @@ def tpu(s: Session):
                 f"--set 'dev={json.dumps([f'{s.data}/*/dev.jsonl'])}' --set 'test={json.dumps([f'{s.data}/*/test.jsonl'])}' --set first=3")
 
     s.train(command, beside, on_first_step=lambda: mozilla_sets(s, "spontaneous,presenters,vlog,poetry"),
-            upload_minutes=60)  # six gigabytes each time
+            upload_minutes=60 if s.big else 20)  # three billion weights are six gigabytes
     for p in beside:
         p.process.terminate()
 
@@ -346,7 +355,7 @@ def gpu(s: Session):
     say("graphics cards:", cards)
     if not cards:
         raise SystemExit("دلته GPU نشته. ښي لور ته Accelerator → GPU T4 x2 وټاکئ او بیا یې وچلوئ.")
-    sets = open_sets(s) + mozilla_sets(s, "spontaneous,presenters")
+    sets = open_sets(s) + mozilla_sets(s, "presenters,spontaneous")
     base, ours = s.model(BASE)
     plan, seconds = choose(s, base)
     wait(sets, minutes=25)
@@ -355,19 +364,23 @@ def gpu(s: Session):
     if not many["dev"]:
         raise SystemExit("ډیټا رانغله. پورته لاګ راولېږئ.")
     held = f"--held {s.data}/dev.jsonl --held {s.data}/test.jsonl"
-    beside = [s.program("packs", f"{PY} -m ghag.packs --out {s.data}/packs --cv26 web --workers 4 --room 12 --rounds 2 {held}", tries=2)]
+    # Other speech in every session: all 60 files of cv26 have been heard, cv24 has 300.
+    at = CV24_FILES * int(time.time() // 43200) % 300 if ours else 0
+    much = f"--cv24 {CV24_FILES} --cv24-from {at} --libri 4" if ours else "--cv26 web --libri 4"
+    beside = [s.program("packs", f"{PY} -m ghag.packs --out {s.data}/packs {much} --workers 4 --room 12 --rounds 2 {held}", tries=2)]
     cut = [s.program(f"cut{k + 1}", f"{PY} -m ghag.align --model {SMALL_BASE} --part {k + 1}/{cards} --manifest {s.data}/train.jsonl "
                                     f"--manifest {s.data}/dev.jsonl --out {s.data}/cut-{k + 1} --clips {s.data}/cut", tries=2,
                      env=dict(CUDA_VISIBLE_DEVICES=str(k))) for k in range(cards)]
-    if not wait([*cut, *beside]):
+    if not wait([*cut, *beside], minutes=75):
         say("WARNING: going on with what is there")
 
     def command(attempt, again):
         dev = f"{s.data}/dev-cut.jsonl"
         Path(dev).write_text("".join(Path(p).read_text(encoding="utf-8") for p in sorted(glob.glob(f"{s.data}/cut-*/dev.jsonl"))), encoding="utf-8")
-        train = sorted(glob.glob(f"{s.data}/cut-*/train.jsonl") + glob.glob(f"{s.data}/packs/*.jsonl"))
+        # Conversations, interviews and broadcasts are few beside the sentences read aloud, so they are heard three times, each time in another scene.
+        train = 3 * sorted(glob.glob(f"{s.data}/cut-*/train.jsonl")) + sorted(glob.glob(f"{s.data}/packs/*.jsonl"))
         lot = max(8, int(seconds * 0.75 ** (attempt - 1)))
-        lr = (1.8e-5 if ours else 3e-5) * (0.5 if again else 1)
+        lr = (2e-5 if ours else 3e-5) * (0.5 if again else 1)
         return (f"accelerate launch {'--multi_gpu ' if cards > 1 else ''}--num_processes {cards} -m ghag.train {plan} --set out={s.out} "
                 f"--set lr={lr} --set batch_seconds={lot} --set accumulate={max(1, round(290 / lot))} --set max_hours={s.left() - 0.5:.2f} "
                 + (f"--set base={again or base} " if "300m" not in plan or again else "")
@@ -408,6 +421,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("kind", choices=("tpu", "gpu"))
     p.add_argument("--hours", type=float, help="how long the whole session may take")
+    p.add_argument("--big", action="store_true", help="the TPU trains three billion weights instead of one")
     a = p.parse_args(argv)
     if not os.environ.get("HF_TOKEN"):
         raise SystemExit("HF_TOKEN نشته: Add-ons → Secrets کې یې مخې ته نښه ولګوئ")
@@ -416,7 +430,7 @@ def main(argv=None):
     os.environ.setdefault("HF_HOME", str(work / "hf"))
     from huggingface_hub import HfApi
 
-    s = Session(a.kind, a.hours or (8.6 if a.kind == "tpu" else 11.3), HfApi(), work)
+    s = Session(a.kind, a.hours or (8.6 if a.kind == "tpu" else 11.3), HfApi(), work, a.big and a.kind == "tpu")
     try:
         (tpu if a.kind == "tpu" else gpu)(s)
     finally:

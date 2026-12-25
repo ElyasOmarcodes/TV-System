@@ -240,6 +240,7 @@ def main(argv=None):
     p.add_argument("--out", type=Path, default=Path("data/packs"))
     p.add_argument("--cv26", nargs="?", const="web", help="folder of the Kaggle dataset; downloads it when no folder is given")
     p.add_argument("--cv24", type=int, default=0, metavar="N", help="how many of its 300 files, 3.8 h each")
+    p.add_argument("--cv24-from", type=int, default=0, metavar="N", help="the first of them; after the last comes the first again")
     p.add_argument("--libri", type=int, default=0, metavar="N", help="how many of its 14 files, 7 h each")
     p.add_argument("--room", type=float, default=5.0, metavar="GB", help="stop when the disk has no more than this left")
     p.add_argument("--held", action="append", default=[], help="manifests of dev and test sets, whose texts must stay out")
@@ -261,8 +262,8 @@ def main(argv=None):
                  for i, x in enumerate(names)]
     if a.cv24:
         tok = str(fetch(WHISPER_TOKENIZER, a.out / "whisper-tokenizer.json"))
-        names = CV24_PARTS[: a.cv24]
-        jobs += [dict(kind="cv24", src=CV24 + x, dst=str(a.out / f"cv24-{i:03d}"), held=str(held), tokenizer=tok) for i, x in enumerate(names)]
+        names = [(k % len(CV24_PARTS), CV24_PARTS[k % len(CV24_PARTS)]) for k in range(a.cv24_from, a.cv24_from + min(a.cv24, len(CV24_PARTS)))]
+        jobs += [dict(kind="cv24", src=CV24 + x, dst=str(a.out / f"cv24-{i:03d}"), held=str(held), tokenizer=tok) for i, x in names]
     jobs += [dict(kind="libri", src=x, dst=str(a.out / f"libri-{i:03d}"), held=str(held)) for i, x in enumerate(LIBRI[: a.libri])]
     random.Random(0).shuffle(jobs)  # some of each from the start
     run(jobs, a.workers, a.room, a.rounds)

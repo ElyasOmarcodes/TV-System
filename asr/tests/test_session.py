@@ -18,7 +18,7 @@ class Hub:
     """Hugging Face, as far as a session needs it."""
 
     def __init__(self, fail=0):
-        self.files, self.fail, self.sent = {}, fail, []
+        self.files, self.fail, self.sent, self.dates = {}, fail, [], {}
 
     def whoami(self):
         return dict(name="user")
@@ -28,6 +28,9 @@ class Hub:
 
     def file_exists(self, repo, name):
         return name in self.files
+
+    def get_paths_info(self, repo, paths, expand):
+        return [SimpleNamespace(last_commit=SimpleNamespace(date=self.dates.get(repo, 0)))]
 
     def super_squash_history(self, repo_id):
         self.squashed = repo_id
@@ -186,8 +189,8 @@ def understood(cmd: str, monkeypatch):
     return module.load_config(got.config, got.set) if hasattr(module, "load_config") else got
 
 
-@pytest.mark.parametrize("kind", ["tpu", "gpu"])
-def test_every_program_understands_its_command(kind, session, monkeypatch):
+@pytest.mark.parametrize("kind, ours", [("tpu", True), ("big", False), ("gpu", False), ("gpu", True)])
+def test_every_program_understands_its_command(kind, ours, session, monkeypatch):
     """The first real run costs hours of a weekly quota, so no wrong option may wait there."""
     asked = {}
 
@@ -203,6 +206,7 @@ def test_every_program_understands_its_command(kind, session, monkeypatch):
                 self.states = ["done"]
             if name.startswith("cut"):
                 (session.data / name.replace("cut", "cut-")).mkdir(parents=True)
+                (session.data / name.replace("cut", "cut-") / "train.jsonl").touch()
 
         def look(self, everything=False):
             return self.states.pop(0) if len(self.states) > 1 else self.states[0]
@@ -213,22 +217,26 @@ def test_every_program_understands_its_command(kind, session, monkeypatch):
     monkeypatch.setattr(S, "Program", Pretend)
     monkeypatch.setattr(S, "chips", lambda: "tpu 8 0.9.0")
     monkeypatch.setattr(S.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout="GPU 0: T4\nGPU 1: T4\n"))
-    monkeypatch.setattr(S.Session, "model", lambda self, base: (str(session.work / "base"), False))
+    monkeypatch.setattr(S.Session, "model", lambda self, base: (str(session.work / "base"), ours))
     monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=lambda *a, **k: "like"))
     monkeypatch.setenv("MDC_API_KEY", "x")
     (session.data / "fleurs").mkdir(parents=True)
     (session.data / "fleurs/dev.jsonl").write_text(json.dumps(dict(text="ښه", split="dev", lang="ps", source="fleurs", audio="a", duration=1)))
-    getattr(S, kind)(session)
-    if kind == "tpu":
-        assert set(asked) == {"base", "fleurs", "omni", "cv22", "packs", "tests", "mozilla", "train1"}
+    session.big = kind == "big"
+    getattr(S, kind.replace("big", "tpu"))(session)
+    if kind != "gpu":
+        assert set(asked) - {"base"} == {"fleurs", "omni", "cv22", "packs", "tests", "mozilla", "train1"}
         cfg = asked["train1"]
-        assert 7.5 < cfg.max_hours < 8.6 and cfg.packs[0].endswith("packs/*.jsonl") and cfg.chip_seconds[0] == 160 and cfg.base.endswith("base3b")
+        assert 7.5 < cfg.max_hours < 8.6 and cfg.packs[0].endswith("packs/*.jsonl") and cfg.chip_seconds[0] == (160 if session.big else 240)
+        assert cfg.base.endswith("base3b" if session.big else "base")
         assert asked["mozilla"].sources == "" and asked["mozilla"].mozilla.count(",") == 3
     else:
         assert set(asked) == {"fleurs", "omni", "cv22", "mozilla", "packs", "probe", "cut1", "cut2", "train1", "test-letters", "test-words"}
         assert asked["train1"].batch_seconds == 36 and asked["train1"].accumulate == 8 and asked["train1"].base.endswith("base")
         assert [asked[k].part for k in ("cut1", "cut2")] == ["1/2", "2/2"] and asked["test-words"].memory
-    assert len(small_sets(set(asked["mozilla"].mozilla.split(",")))) == (4 if kind == "tpu" else 2)  # Mozilla's free plan: seven a day
+        assert (asked["packs"].cv26, asked["packs"].cv24) == ((None, 80) if ours else ("web", 0))
+        assert sum("/cut-1/" in p for p in asked["train1"].train) == 3
+    assert len(small_sets(set(asked["mozilla"].mozilla.split(",")))) == (2 if kind == "gpu" else 4)  # Mozilla's free plan: seven a day
 
 
 def test_without_the_big_model_it_goes_on_with_the_smaller(session, monkeypatch):
@@ -237,9 +245,19 @@ def test_without_the_big_model_it_goes_on_with_the_smaller(session, monkeypatch)
     now = [time.time()]
     monkeypatch.setattr(S.time, "time", lambda: now.__setitem__(0, now[0] + 1) or now[0])
     session.api.file_exists = lambda repo, name: repo.endswith("1b-gpu")
-    assert session.repo.endswith("ghag-ps-3b")
+    session.big = True
     base, ours = session.big_model()
-    assert ours and base.endswith("ours/best") and session.repo.endswith("ghag-ps-1b-gpu")
+    assert ours and base.endswith("ours/best") and session.repo.endswith("ghag-ps-1b-tpu")
+
+
+def test_both_machines_go_on_with_the_newest_model(session, monkeypatch):
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=lambda repo, **k: f"/x/{repo}"))
+    assert session.model("open") == ("/x/open", False)
+    session.api.file_exists = lambda repo, name: True
+    session.api.dates = {"user/ghag-ps-1b-gpu": 2, "user/ghag-ps-1b-tpu": 1}
+    assert session.model("open") == ("/x/user/ghag-ps-1b-gpu/best", True)
+    session.api.dates["user/ghag-ps-1b-tpu"] = 3
+    assert session.model("open") == ("/x/user/ghag-ps-1b-tpu/best", True)
 
 
 def test_joining_keeps_a_text_with_odd_line_marks(tmp_path):
