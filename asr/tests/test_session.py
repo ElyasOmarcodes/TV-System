@@ -221,7 +221,7 @@ def test_every_program_understands_its_command(kind, session, monkeypatch):
         assert 7.5 < cfg.max_hours < 8.6 and cfg.packs[0].endswith("packs/*.jsonl") and cfg.chip_seconds[0] == 240
         assert asked["mozilla"].sources == "" and asked["mozilla"].mozilla.count(",") == 3
     else:
-        assert set(asked) == {"fleurs", "omni", "cv22", "mozilla", "videos", "packs", "probe", "cut1", "cut2", "train1", "test-letters", "test-words"}
+        assert set(asked) == {"fleurs", "omni", "cv22", "mozilla", "packs", "probe", "cut1", "cut2", "train1", "test-letters", "test-words"}
         assert asked["train1"].batch_seconds == 36 and asked["train1"].accumulate == 8 and asked["train1"].base.endswith("base")
         assert [asked[k].part for k in ("cut1", "cut2")] == ["1/2", "2/2"] and asked["test-words"].memory
     assert len(small_sets(set(asked["mozilla"].mozilla.split(",")))) == (4 if kind == "tpu" else 2)  # Mozilla's free plan: seven a day

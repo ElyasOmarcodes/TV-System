@@ -54,7 +54,7 @@ TRAIN = [
 2. `Add-ons` → `Secrets` → د `HF_TOKEN` او `MDC_API_KEY` **دواړو** مخې ته نښه ولګوئ.
 3. `Save Version` → **Save & Run All (Commit)** → `Save`.
 
-شاوخوا ۱۱ ساعته چلېږي او پخپله ودرېږي. ښه شوی موډل هر ۲۰ دقیقې وروسته ستاسو Hugging Face ته ځي (`ghag-ps-1b`). بله ورځ یې بیا وچلوئ: له همدې ځایه دوام کوي."""),
+شاوخوا ۱۱ ساعته چلېږي او پخپله ودرېږي. ښه شوی موډل هر ۲۰ دقیقې وروسته ستاسو Hugging Face ته ځي (`ghag-ps-1b-gpu`). بله ورځ یې بیا وچلوئ: له همدې ځایه دوام کوي."""),
     ("code", START + """sh(f'{sys.executable} -m pip install -q -e .[train,mozilla,dev]')"""),
     ("code", """sh(f'{sys.executable} -u -m ghag.session gpu')"""),
 ]

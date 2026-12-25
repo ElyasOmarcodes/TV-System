@@ -259,7 +259,10 @@ def probe(cfg, shares=(1.5, 1.0, 0.75, 0.5)) -> float | None:
             used = torch.cuda.max_memory_allocated() / 1e9 if device.type == "cuda" else 0.0
             print(f"{seconds:.0f} s per batch fit ({used:.1f} GB)", flush=True)
             return seconds
-        except torch.OutOfMemoryError:
+        except RuntimeError as e:
+            # Kernels from outside of torch hide the real name of the error.
+            if not isinstance(e, torch.OutOfMemoryError) and "API call failed" not in str(e) and "out of memory" not in str(e):
+                raise
             print(f"{seconds:.0f} s per batch do not fit", flush=True)
             opt.zero_grad(set_to_none=True)
             loss = x = y = None
@@ -318,12 +321,10 @@ def train(cfg: TrainConfig) -> dict:
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     import torch
     from accelerate import Accelerator
-    from accelerate.utils import DistributedDataParallelKwargs, set_seed
+    from accelerate.utils import set_seed
 
     started = time.time()
-    acc = Accelerator(mixed_precision=cfg.precision, gradient_accumulation_steps=cfg.accumulate, cpu=cfg.precision == "no",
-                      # Otherwise every gradient is held twice: 3.9 GB more for the 1B model.
-                      kwargs_handlers=[DistributedDataParallelKwargs(gradient_as_bucket_view=True)])
+    acc = Accelerator(mixed_precision=cfg.precision, gradient_accumulation_steps=cfg.accumulate, cpu=cfg.precision == "no")
     set_seed(cfg.seed)
     out = Path(cfg.out)
     last, best = out / "last", out / "best"
@@ -335,7 +336,9 @@ def train(cfg: TrainConfig) -> dict:
     processor, model = build(cfg, str(last) if resume else cfg.base)
     params = [p for p in model.parameters() if p.requires_grad]
     opt = make_optimizer(cfg, params)
-    model, opt = acc.prepare(model, opt)
+    # Not wrapped for several GPUs: torch's wrapper holds every gradient a second time while
+    # they accumulate, 3.9 GB for the 1B model. ``share`` below does its work.
+    model, opt = acc.prepare_model(model, evaluation_mode=True), acc.prepare(opt)
     if resume:
         s = torch.load(last / "state.pt", map_location="cpu", weights_only=True)
         opt.load_state_dict(s["optimizer"])
@@ -360,6 +363,15 @@ def train(cfg: TrainConfig) -> dict:
             with open(out / "log.jsonl", "a", encoding="utf-8") as f:
                 f.write(json.dumps(dict(step=state["step"], hours=round((time.time() - started) / 3600, 3), **kw)) + "\n")
         acc.print(state["step"], kw, flush=True)
+
+    def share():
+        """Every process goes on with the mean of all gradients."""
+        if acc.num_processes > 1:
+            for p in params:
+                if p.grad is None:  # a layer that was dropped here, but maybe not elsewhere
+                    p.grad = torch.zeros_like(p)
+                torch.distributed.all_reduce(p.grad)
+                p.grad /= acc.num_processes
 
     def save(dst: Path, with_state: bool):
         acc.wait_for_everyone()
@@ -387,7 +399,8 @@ def train(cfg: TrainConfig) -> dict:
         log(dev=metrics, score=score)
         if state["best"] is None or score < state["best"]:
             state["best"] = score
-            save(best, False)
+            if state["step"]:  # the untouched base is on the Hub already
+                save(best, False)
         return metrics
 
     if state["step"] == 0:
@@ -410,6 +423,7 @@ def train(cfg: TrainConfig) -> dict:
                 loss = model(**b).loss
                 acc.backward(loss)
                 if acc.sync_gradients:
+                    share()
                     norm = acc.clip_grad_norm_(params, cfg.clip_grad)
                     # fp16's loss scaler skips such steps itself; the others would ruin the model.
                     if cfg.precision != "fp16" and not torch.isfinite(norm):
