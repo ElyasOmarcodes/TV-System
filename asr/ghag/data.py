@@ -17,9 +17,11 @@ import collections
 import csv
 import io
 import json
+import os
 import tarfile
 import time
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .bigcv import RemoteFile, spread, take_part
@@ -436,13 +438,20 @@ def add_folder(w: Writer, root: Path, name: str, lang: str, splits, limit):
     """Your own data, or a community corpus. 4 % goes to dev and 4 % to test."""
     pairs = folder_pairs(root, lang)
     print(f"{name}: {len(pairs)} clips with text; for example {pairs[0][0].name}: {pairs[0][1][:60]!r}")
-    for path, raw in pairs[:limit]:
+
+    def length(pair):
+        try:
+            return seconds(pair[0])
+        except RuntimeError:  # a video without sound, a broken file
+            return None
+
+    with ThreadPoolExecutor(os.cpu_count() or 1) as pool:  # videos are decoded whole
+        lengths = list(pool.map(length, pairs[:limit]))
+    for (path, raw), long in zip(pairs[:limit], lengths):
         bucket = zlib.crc32(clean(raw, lang).encode()) % 100
         split = "test" if bucket < 4 else "dev" if bucket < 8 else "train"
         if split in splits:
-            try:
-                long = seconds(path)
-            except RuntimeError:  # a video without sound, a broken file
+            if long is None:
                 w.dropped[f"{name}/{lang}: no sound"] += 1
                 continue
             w.add(path.resolve(), long, raw, lang, name, split, None, "see source")

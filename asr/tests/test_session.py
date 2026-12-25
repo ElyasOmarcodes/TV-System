@@ -221,10 +221,10 @@ def test_every_program_understands_its_command(kind, session, monkeypatch):
         assert 7.5 < cfg.max_hours < 8.6 and cfg.packs[0].endswith("packs/*.jsonl") and cfg.chip_seconds[0] == 240
         assert asked["mozilla"].sources == "" and asked["mozilla"].mozilla.count(",") == 3
     else:
-        assert set(asked) == {"fleurs", "omni", "cv22", "mozilla", "packs", "probe", "cut1", "cut2", "train1", "test-letters", "test-words"}
+        assert set(asked) == {"fleurs", "omni", "cv22", "mozilla", "videos", "packs", "probe", "cut1", "cut2", "train1", "test-letters", "test-words"}
         assert asked["train1"].batch_seconds == 36 and asked["train1"].accumulate == 8 and asked["train1"].base.endswith("base")
         assert [asked[k].part for k in ("cut1", "cut2")] == ["1/2", "2/2"] and asked["test-words"].memory
-    assert len(small_sets(set(asked["mozilla"].mozilla.split(",")))) == (4 if kind == "tpu" else 3)  # Mozilla's free plan: seven a day
+    assert len(small_sets(set(asked["mozilla"].mozilla.split(",")))) == (4 if kind == "tpu" else 2)  # Mozilla's free plan: seven a day
 
 
 def test_joining_keeps_a_text_with_odd_line_marks(tmp_path):
@@ -233,3 +233,9 @@ def test_joining_keeps_a_text_with_odd_line_marks(tmp_path):
     (tmp_path / "omni/dev.jsonl").write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
     assert S.join(tmp_path) == dict(train=0, dev=1, test=0)
     assert S.join(tmp_path)["dev"] == 1
+
+
+def test_what_takes_too_long_is_given_up(session, capsys):
+    p = session.program("videos", f"exec {PY} -c 'import time; time.sleep(60)'")
+    assert not S.wait([p], every=0.01, minutes=0.002)
+    assert p.process.wait(5) and "going on without videos" in capsys.readouterr().out

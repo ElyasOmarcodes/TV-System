@@ -88,12 +88,19 @@ class Program:
         return "failed" if code else "done"
 
 
-def wait(programs: list[Program], everything=False, every=5.0) -> bool:
-    """Until all of them have ended; whether all went well."""
+def wait(programs: list[Program], everything=False, every=5.0, minutes=float("inf")) -> bool:
+    """Until all of them have ended; whether all went well. What is not ready after ``minutes`` is given up."""
+    end = time.time() + 60 * minutes
     while True:
         states = [p.look(everything) for p in programs]
         if "running" not in states:
             return "failed" not in states
+        if time.time() > end:
+            for p, state in zip(programs, states):
+                if state == "running":
+                    say(f"WARNING: going on without {p.name}, it takes too long")
+                    p.process.terminate()
+            return False
         time.sleep(every)
 
 
@@ -252,10 +259,10 @@ def open_sets(s: Session) -> list[Program]:
     return [s.program(k, f"{PY} -m ghag.data --out {s.data}/{k} --sources {k} --splits train,dev,test", tries=3) for k in ("fleurs", "omni", "cv22")]
 
 
-def mozilla_sets(s: Session, names: str) -> list[Program]:
+def mozilla_sets(s: Session, names: str, name="mozilla") -> list[Program]:
     """Tried only once: the free plan allows seven downloads a day, for both machines together."""
     if os.environ.get("MDC_API_KEY"):
-        return [s.program("mozilla", f"{PY} -m ghag.data --out {s.data}/mozilla --sources '' --splits train,dev,test --mozilla {names}")]
+        return [s.program(name, f"{PY} -m ghag.data --out {s.data}/{name} --sources '' --splits train,dev,test --mozilla {names}")]
     say("WARNING: no MDC_API_KEY in Secrets, going on without Mozilla's sets")
     return []
 
@@ -316,10 +323,12 @@ def gpu(s: Session):
     say("graphics cards:", cards)
     if not cards:
         raise SystemExit("دلته GPU نشته. ښي لور ته Accelerator → GPU T4 x2 وټاکئ او بیا یې وچلوئ.")
-    sets = open_sets(s) + mozilla_sets(s, "spontaneous,presenters,av")
+    sets = open_sets(s) + mozilla_sets(s, "spontaneous,presenters")
+    extra = mozilla_sets(s, "av", "videos")  # nice to have: not worth idle graphics cards
     base, ours = s.model(BASE)
     plan, seconds = choose(s, base)
-    wait(sets)
+    wait(sets, minutes=25)
+    wait(extra, minutes=5)
     many = join(s.data)
     say("clips:", many)
     if not many["dev"]:
