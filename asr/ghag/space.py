@@ -21,7 +21,7 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-RUN = "ghag-ps-300m"  # the best model so far
+RUN = "ghag-ps-1b-gpu"  # the best model so far
 FILES = ("__init__.py", "align.py", "audio.py", "captions.py", "hear.py", "models.py", "text.py", "words.py", "ps_spelling.tsv", "ps_words.bin")
 
 
@@ -50,6 +50,7 @@ def create(api, run: str, to: str, hardware: str, public: bool, read_token: str 
     try:
         api.create_repo(to, repo_type="space", private=not public, exist_ok=True, space_sdk="gradio", space_hardware=hardware,
                         space_volumes=volumes or None, space_variables=[dict(key="MODEL_REPO", value=run)])
+        api.add_space_variable(to, "MODEL_REPO", run)  # a Space that was there already keeps its old one otherwise
         now = api.get_space_runtime(to)
         if hardware not in (now.hardware, now.requested_hardware):
             api.request_space_hardware(to, hardware)

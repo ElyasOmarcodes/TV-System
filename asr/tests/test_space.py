@@ -55,11 +55,13 @@ def test_a_read_token_replaces_the_mounted_model():
     now = SimpleNamespace(hardware=None, requested_hardware="zero-a10g", volumes=[SimpleNamespace(source="u/run")])
     api = SimpleNamespace(
         list_repo_files=lambda *a, **k: ["ghag/hear.py"], create_repo=note("create"), get_space_runtime=lambda _: now,
-        request_space_hardware=note("hardware"), set_space_volumes=note("volumes"), add_space_secret=note("secret"))
+        request_space_hardware=note("hardware"), set_space_volumes=note("volumes"), add_space_secret=note("secret"),
+        add_space_variable=note("name"))
     space.create(api, "u/run", "u/s", "zero-a10g", False)
-    assert [name for name, *_ in asked] == ["create"]
+    assert [name for name, *_ in asked] == ["create", "name"]
+    assert asked[1][1] == ("u/s", "MODEL_REPO", "u/run")
     assert asked[0][2]["private"] is True and asked[0][2]["space_volumes"][0].source == "u/run"
     asked.clear()
     space.create(api, "u/run", "u/s", "zero-a10g", False, read_token="hf_read")
-    assert [(name, a) for name, a, _ in asked[1:]] == [("volumes", ("u/s", [])), ("secret", ("u/s", "HF_TOKEN", "hf_read"))]
+    assert [(name, a) for name, a, _ in asked[2:]] == [("volumes", ("u/s", [])), ("secret", ("u/s", "HF_TOKEN", "hf_read"))]
     assert asked[0][2]["space_volumes"] is None
