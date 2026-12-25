@@ -171,6 +171,44 @@ void main() {
       });
     });
 
+    test('a clip that breaks the server does not hold up the others for ever', () {
+      fakeAsync((async) {
+        int? bad;
+        var n = 0;
+        final e = engine((r) {
+          if (r.url.path == '/about') return about;
+          if (r.url.host == 'huggingface.co') return json({'id': 'someone/sammaa', 'stage': 'RUNNING'});
+          bad ??= r.bodyBytes.length;
+          if (r.bodyBytes.length != bad) return words('سم دی');
+          n++;
+          return http.Response('broken', 500);
+        });
+        say(e, async);
+        e.add(block(at++, at: now)); // the second clip is longer
+        say(e, async);
+        wait(async, 30);
+        expect(n, 8);
+        expect(texts().map((t) => t.text), ['سم دی']);
+        expect(states().last.state, EngineState.ready);
+      });
+    });
+
+    test('five minutes without internet lose nothing', () {
+      fakeAsync((async) {
+        final back = now.add(const Duration(minutes: 6));
+        var n = 0;
+        final e = engine((r) {
+          if (now.isBefore(back)) throw http.ClientException('no route');
+          return r.url.path == '/about' ? about : words('ټوټه ${++n}');
+        });
+        for (var i = 0; i < 60; i++) {
+          say(e, async);
+        }
+        wait(async, 150);
+        expect(texts().length, 60);
+      });
+    });
+
     test('stops at a wrong token, and says so', () {
       fakeAsync((async) {
         var asked = 0;

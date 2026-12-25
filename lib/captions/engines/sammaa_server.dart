@@ -80,10 +80,11 @@ class SammaaServer {
   }
 
   /// The words in [sound] (a FLAC or WAV file of up to a minute). With
-  /// [langs], only their letters are written.
+  /// [langs], only their letters are written. A long clip is 140 kB: a weak
+  /// line of 16 kbit/s needs over a minute for it, and must not begin again and again.
   Future<List<SammaaWord>> caption(Uint8List sound, {List<String> langs = const []}) async {
     final url = base.replace(path: '/caption', queryParameters: langs.isEmpty ? null : {'langs': langs.join(',')});
-    final j = await _json(() => _client.post(url, headers: {..._headers, 'content-type': 'audio/flac'}, body: sound), const Duration(seconds: 30));
+    final j = await _json(() => _client.post(url, headers: {..._headers, 'content-type': 'audio/flac'}, body: sound), const Duration(seconds: 90));
     return [
       for (final w in (j['words'] as List).cast<List<dynamic>>())
         SammaaWord('${w[0]}', (w[1] as num).toDouble(), (w[2] as num).toDouble(), (w[3] as num).toDouble()),

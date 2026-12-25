@@ -39,6 +39,7 @@ from .feed import BUCKETS, feed, find, letter_ids, pad, shape
 from .metrics import error_rates
 from .text import letters
 from .train import dev_score, fair_score, pick_dev, replace_dir
+from .words import plain
 
 
 @dataclass
@@ -336,20 +337,13 @@ def listen(machine: Machine, w, frozen, clips: list[np.ndarray], seconds, allowe
     return out
 
 
-def plain(logp: np.ndarray, names: list[str], blank: int) -> str:
-    """The likeliest letter of every frame, as the model alone writes."""
-    ids = logp.argmax(-1)
-    ids = ids[np.append(True, ids[1:] != ids[:-1])]
-    return "".join(names[i] for i in ids if i != blank).strip()
-
-
 def recalled(job) -> str:
-    """The same with the word memory, for Pashto."""
-    from .words import is_pashto, memory, read
+    """The same as ``plain`` with the word memory, for Pashto and Dari."""
+    from .words import memories, recall
 
     logp, names, blank = job
-    text, words = plain(logp, names, blank), memory()
-    return read(logp.astype(np.float32), names, blank, words) if is_pashto(text.split(), words) else text
+    got = recall(logp.astype(np.float32), names, blank, memories())
+    return got[1] if got else plain(logp, names, blank)
 
 
 def rates(rows, texts) -> dict:

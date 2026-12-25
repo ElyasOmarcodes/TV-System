@@ -89,9 +89,35 @@ def test_following_a_known_text_gives_every_letter_its_time():
 def test_captions_use_the_memory_and_keep_their_times(small, monkeypatch, many):
     monkeypatch.setattr(W, "is_pashto", lambda text, words: True)
     x = say(" ".join(["سلام ښه نن"] * many))
-    plain, helped = (hear(FakeCtc(), [x], [5.0], memory=m)[0] for m in (None, small))
+    plain, helped = (hear(FakeCtc(), [x], [5.0], langs=("ps",), memory=m)[0] for m in (None, dict(ps=small)))
     assert [w.text for w in helped] == [w.text for w in plain] == ["سلام", "ښه", "نن"] * many
     assert all(abs(a.start - b.start) < 0.05 and abs(a.end - b.end) < 0.05 for a, b in zip(plain, helped))
+
+
+def test_dari_and_pashto_are_told_apart_and_dari_gets_its_own_letters():
+    known = W.memories()
+    letters = ["", " ", *sorted(W.letters_of(("ps", "fa")))]
+
+    def heard(text, also=()):
+        """Chances of ``text``; ``also`` says which letter was nearly as likely as another."""
+        rows, near = [], dict(also)
+        for c in text:
+            p = np.full(len(letters), 1e-6)
+            p[letters.index(c)] = 1
+            if c in near:
+                p[letters.index(near[c])] = 0.4
+            rows += [p, np.eye(len(letters))[0] + 1e-6]
+        p = np.array(rows)
+        return np.log(p / p.sum(1, keepdims=True)).astype(np.float32)
+
+    # As the model wrote it on Radio Azadi: Dari with the letters of Pashto.
+    dari = heard("پېشرفت زندګی در افغانستان متوقف نېست و مردم مې تواند کار کند", {"ې": "ی", "ګ": "گ"}.items())
+    lang, text, logp = W.recall(dari, letters, 0, known)
+    assert lang == "fa" and text.startswith("پیشرفت زندگی در افغانستان متوقف نیست")
+    assert W.follow(logp, [letters.index(c) for c in text], 0)
+    pashto = heard("نن په کابل کې د امنیت شورا غونډه وشوه", {"ې": "ی", "ګ": "گ"}.items())
+    assert W.recall(pashto, letters, 0, known)[:2] == ("ps", "نن په کابل کې د امنیت شورا غونډه وشوه")
+    assert W.recall(dari, letters, 0, known, ("ar",)) is None and W.recall(pashto, letters, 0, known, ("ps",))[0] == "ps"
 
 
 def test_the_real_memory_knows_pashto_from_its_neighbours():
@@ -101,5 +127,7 @@ def test_the_real_memory_knows_pashto_from_its_neighbours():
     assert not W.is_pashto("امروز در کابل نشست شورای امنیت برگزار شد".split(), m)
     assert not W.is_pashto("the security council met in kabul today".split(), m)
     assert not W.is_pashto([], m)
+    for other in ("the security council met in kabul today", "اجتمع مجلس الامن اليوم في العاصمة وناقش الوضع", ""):
+        assert W.tongue(other, other, W.memories()) is None
     n = m.numbers
     assert m.chance(n["د"], n["افغانستان"], n["د"]) > m.chance(n["د"], n["افغانستان"], n["زما"])

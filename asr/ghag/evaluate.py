@@ -106,7 +106,7 @@ def main(argv=None):
         raise SystemExit("no clips match")
     memory = None
     if a.memory:
-        from .words import memory as remembered
+        from .words import memories as remembered
 
         memory = remembered()
     # Every language of ours, as on air: the model has to find out for itself which one it hears.

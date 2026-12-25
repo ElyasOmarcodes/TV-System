@@ -49,8 +49,12 @@ class SammaaEngine implements CaptionEngine {
   /// Clips that wait, in the order they were spoken.
   final _queue = <(int, SpeechSegment)>[];
 
-  /// More sound than this does not wait for a server that is away.
-  static const _patience = Duration(minutes: 3);
+  /// More sound than this does not wait for a server that is away (19 MB).
+  static const _patience = Duration(minutes: 10);
+
+  /// So often a clip is sent before the ones behind it stop waiting for it.
+  static const _tries = 8;
+  final _tried = <int, int>{};
 
   /// Clips under way at one time: while one is written, the next goes up.
   static const _atOnce = 2;
@@ -74,7 +78,8 @@ class SammaaEngine implements CaptionEngine {
   void add(AudioBlock block) {
     if (_over) return;
     final s = _cutter.add(block);
-    if (s == null || s.voicedShare < 0.25) return;
+    // A second of speech is a sentence, however long the quiet around it.
+    if (s == null || s.voicedShare < 0.25 && s.voicedShare * s.duration.inMilliseconds < 1000) return;
     if (skipSongs && (s.speechScore < 0.1 || s.musicShare > 0.6 && s.speechScore < 0.35)) return;
     _queue.add((_seq++, s));
     var waiting = _queue.fold(Duration.zero, (sum, c) => sum + c.$2.duration);
@@ -133,7 +138,7 @@ class SammaaEngine implements CaptionEngine {
       _cutter.learn(clip.duration, _now().difference(sent));
       _done[n] = _texts(words, clip);
     } on SammaaError catch (e) {
-      if (e.badSound) {
+      if (e.badSound || (_tried[n] = (_tried[n] ?? 0) + 1) >= _tries) {
         _emit(EngineDebug(e.message));
         _done[n] = const [];
       } else {
@@ -143,6 +148,7 @@ class SammaaEngine implements CaptionEngine {
         if (_ready) _away(e);
       }
     }
+    if (_done.containsKey(n)) _tried.remove(n);
     _inFlight--;
     // In the order the clips were spoken.
     while (_done.containsKey(_nextToEmit)) {

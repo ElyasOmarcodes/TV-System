@@ -38,7 +38,7 @@ from ghag.audio import read_audio
 from ghag.captions import to_lines, to_srt, to_text
 from ghag.hear import write
 from ghag.models import CtcModel
-from ghag.words import memory
+from ghag.words import memories
 
 REPO = os.getenv("MODEL_REPO", "")
 LONGEST = 60  # seconds in one request
@@ -83,7 +83,7 @@ torch.set_num_threads(CORES)
 FOLDER = model_folder()
 small = in_turn(CtcModel(FOLDER, "cpu").shrink())
 big = CtcModel(FOLDER, "cuda") if torch.cuda.is_available() else None
-WORDS = memory()  # 474 million Pashto words, counted: which word follows which
+WORDS = memories()  # half a billion words of Pashto and a collection of Dari, counted: which word follows which
 
 
 def speed() -> float:

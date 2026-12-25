@@ -1,12 +1,12 @@
-"""The word memory: which Pashto words exist, and which follow each other.
+"""The word memory: which Pashto and Dari words exist, and which follow each other.
 
 The model hears letters. Where one was unclear it writes a word that nobody
 uses, or one that does not belong there. ``read`` weighs how well each word was
 heard against how often it follows the two words before it in half a billion
-words of well-spelled Pashto. It knows nothing of the other languages, so
-``is_pashto`` decides first.
+words of well-spelled Pashto, or a smaller collection of Dari. It knows nothing
+of the other languages, so ``tongue`` decides first.
 
-``ps_words.bin`` was made by ``tools/collect_words.py``.
+``ps_words.bin`` was made by ``tools/collect_words.py``, ``fa_words.bin`` by ``tools/collect_dari.py``.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .text import PASHTO_ONLY
+from .text import PASHTO_ONLY, letters as letters_of
 
 BITS = 18  # of a word's number
 UNKNOWN, EDGE = 0, 1  # an unknown word; the beginning or end of a line
@@ -94,6 +94,21 @@ def is_pashto(text: list[str], words: Words) -> bool:
     return sum(cost) / len(text) - 10 * sum(own) / len(text) < 10.2
 
 
+def tongue(pashto: str, dari: str, memories: dict[str, Words]) -> str | None:
+    """Which language was spoken: "ps", "fa" or neither.
+
+    The model often writes Dari with the letters of Pashto, so both are given:
+    the sound written with the letters of Pashto, and of Dari. The usual words tell.
+    """
+    ps, fa = pashto.split(), dari.split()
+    if not ps or not fa:
+        return None
+    mean = lambda ws, m: sum(min(16.0, float(m.one[m.numbers[w]])) if w in m.numbers else 16.0 for w in ws) / len(ws)
+    a, b = mean(ps, memories["ps"]), mean(fa, memories["fa"])
+    own = sum(any(c in PASHTO_ONLY for c in w) and w in memories["ps"].numbers for w in ps) / len(ps)
+    return ("ps" if a - 3 * own < b else "fa") if min(a - 10 * own, b) < 10.2 else None
+
+
 def joined(f, name) -> np.ndarray:
     """Sorted numbers, kept as the bytes of their differences."""
     planes = f[name]
@@ -109,9 +124,43 @@ def split(keys: np.ndarray) -> np.ndarray:
     return np.stack([(d >> np.uint64(8 * i) & np.uint64(255)).astype(np.uint8) for i in range(many)])
 
 
+@lru_cache(maxsize=2)
+def memory(lang="ps") -> Words:
+    return Words(FILE.with_name(f"{lang}_words.bin"))
+
+
 @lru_cache(maxsize=1)
-def memory() -> Words:
-    return Words()
+def memories() -> dict[str, Words]:
+    return dict(ps=memory("ps"), fa=memory("fa"))
+
+
+def only(logp: np.ndarray, letters: list[str], blank: int, lang: str) -> np.ndarray:
+    """The same chances when nothing but the letters of ``lang`` may be written."""
+    ok = letters_of((lang,)) | {" "}
+    out = np.where([i == blank or c in ok for i, c in enumerate(letters)], logp, -1e4)
+    most = out.max(1, keepdims=True)
+    return out - most - np.log(np.exp(out - most).sum(1, keepdims=True))
+
+
+def plain(logp: np.ndarray, letters: list[str], blank: int) -> str:
+    """The likeliest letter of every frame, as the model alone writes."""
+    ids = logp.argmax(-1)
+    ids = ids[np.append(True, ids[1:] != ids[:-1])]
+    return " ".join("".join(letters[i] for i in ids if i != blank).split())
+
+
+def recall(logp: np.ndarray, letters: list[str], blank: int, known: dict[str, Words], langs=("ps", "fa")) -> tuple[str, str, np.ndarray] | None:
+    """(language, text, the chances it was read from) of a Pashto or Dari clip; None when it is neither."""
+    if "ps" in langs and "fa" in langs and "fa" in known:
+        lang = tongue(plain(only(logp, letters, blank, "ps"), letters, blank), plain(only(logp, letters, blank, "fa"), letters, blank), known)
+    else:
+        lang = next((l for l in ("ps", "fa") if l in langs and l in known), None)
+        if lang == "ps" and not is_pashto(plain(logp, letters, blank).split(), known["ps"]):
+            lang = None
+    if lang is None:
+        return None
+    logp = only(logp, letters, blank, "fa") if lang == "fa" else logp
+    return lang, read(logp, letters, blank, known[lang]), logp
 
 
 def _add(a: float, b: float) -> float:
