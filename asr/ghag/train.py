@@ -8,7 +8,7 @@ Made for short sessions: it saves ``last/`` regularly, stops by itself before
 ``max_hours`` and continues from ``last/`` when started again with the same
 ``out``. The learning rate falls with the steps or with the hours, whichever run
 out first, so that a session of unknown speed still ends with a finished model.
-``best/`` is the checkpoint with the lowest Pashto dev WER, averaged over
+``best/`` is the checkpoint with the lowest Pashto dev WER that has not harmed the other languages, averaged over
 the data sources so that one of them cannot improve at the cost of the others.
 """
 
@@ -119,6 +119,20 @@ def dev_score(metrics: dict, lang: str = "ps") -> float:
     own = [m["wer"] for k, m in metrics.items() if k.startswith(lang + "/")]
     own = own or [m["wer"] for k, m in metrics.items() if "/" in k]
     return round(sum(own) / len(own), 2)
+
+
+def fair_score(metrics: dict, start: dict, slack: float = 0.3) -> float:
+    """The Pashto score, and on top of it all that the other languages have lost since ``start``.
+
+    The first long training made Arabic 1.9 points worse and English 1.2 while Pashto gained 3.
+    A model that pays for Pashto with another language must not count as the better one.
+    """
+    def of(m, lang):
+        own = [v["wer"] for k, v in m.items() if k.startswith(lang + "/")]
+        return sum(own) / len(own)
+
+    others = {k.split("/")[0] for k in metrics if "/" in k and k in start} - {"ps"}
+    return round(dev_score(metrics) + sum(max(0.0, of(metrics, l) - of(start, l) - slack) for l in others), 2)
 
 
 def make_batches(rows: list[dict], seconds: float, rng: random.Random) -> list[list[dict]]:
@@ -352,7 +366,7 @@ def train(cfg: TrainConfig) -> dict:
     dev_id = zlib.crc32("\n".join(sorted(Path(r["audio"]).name for r in dev)).encode())
     if resume and state.get("dev") != dev_id:
         acc.print("the dev clips changed; best/ is chosen anew")
-        state["best"] = None
+        state["best"] = state["start"] = None
     state["dev"] = dev_id
     hours = {l: round(sum(r["duration"] for r in rows if r["lang"] == l) / 3600, 1) for l in {r["lang"] for r in rows}}
     acc.print(f"train hours {hours}, dev clips {n}, {sum(p.numel() for p in params) / 1e6:.0f}M trainable, {acc.num_processes} process(es)")
@@ -395,8 +409,9 @@ def train(cfg: TrainConfig) -> dict:
         if acc.num_processes > 1:
             torch.distributed.broadcast_object_list(box, 0)
         metrics = box[0]
-        score = dev_score(metrics)
-        log(dev=metrics, score=score)
+        state["start"] = state.get("start") or metrics
+        score = fair_score(metrics, state["start"])
+        log(dev=metrics, score=score, pashto=dev_score(metrics))
         if state["best"] is None or score < state["best"]:
             state["best"] = score
             if state["step"]:  # the untouched base is on the Hub already

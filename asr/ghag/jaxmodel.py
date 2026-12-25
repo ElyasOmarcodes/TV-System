@@ -163,8 +163,11 @@ def _layer(h, p, on, cfg, key, dropout, layerdrop):
     return h + keep * _drop(r, dropout, keys[2])
 
 
-def forward(p, x, samples, cfg, *, key=None, dropout=0.0, layerdrop=0.0, dtype=jnp.float32, remat=False):
-    """int16 sound [clips, samples] -> letter scores [clips, frames, letters] and the real frames of each clip."""
+def forward(p, x, samples, cfg, *, key=None, dropout=0.0, layerdrop=0.0, dtype=jnp.float32, remat=False, fetch=None):
+    """int16 sound [clips, samples] -> letter scores [clips, frames, letters] and the real frames of each clip.
+
+    ``fetch`` makes the weights of one layer ready just before they are used.
+    """
     h = lax.stop_gradient(convolutions(p, x, samples, cfg, dtype))
     keys = [None] * 2 if key is None else jax.random.split(key, 2)
     frames = frames_of(samples, cfg)
@@ -180,7 +183,7 @@ def forward(p, x, samples, cfg, *, key=None, dropout=0.0, layerdrop=0.0, dtype=j
 
     def body(h, xs):
         lp, k = xs
-        return _layer(h, lp, on, cfg, k, dropout, layerdrop), None
+        return _layer(h, fetch(lp) if fetch else lp, on, cfg, k, dropout, layerdrop), None
 
     if remat:
         body = jax.checkpoint(body, prevent_cse=False)

@@ -8,8 +8,9 @@ fetches this code and starts it, so a repair here needs no new notebook.
 
 Preparing runs beside the training wherever it can. What fails is tried again or
 left out with a WARNING; only a machine without its accelerator ends the session.
-The model goes to the private repository ``ghag-ps-1b-tpu`` or ``ghag-ps-1b-gpu`` on
-Hugging Face every time it has become better, and the next session goes on from there.
+The TPU trains the model of three billion weights, the GPUs the one of a billion.
+It goes to the private repository ``ghag-ps-3b`` or ``ghag-ps-1b-gpu`` on Hugging
+Face when it has become better, and the next session goes on from there.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from pathlib import Path
 
 PY = sys.executable
 BASE = "hf-audio/omniasr-ctc-1b-v2"
+REPOS = dict(tpu="ghag-ps-3b", gpu="ghag-ps-1b-gpu")
 SMALL_BASE = "hf-audio/omniasr-ctc-300m-v2"
 TESTS = "tests/test_text.py tests/test_words.py tests/test_feed.py tests/test_jax.py tests/test_tpu.py"
 NOISE = ("Loading weights", "it/s]", "Fetching ", "UserWarning", "warnings.warn", "FutureWarning", "Warning: You are sending")
@@ -138,7 +140,7 @@ class Session:
         self.kind, self.hours, self.api, self.work = kind, hours, api, work
         self.started = float(os.environ.get("GHAG_STARTED") or time.time())
         self.logs, self.data, self.out = work / "logs", work / "data", work / "out/1"
-        self.repo = own_repo(api, f"ghag-ps-1b-{kind}")
+        self.repo = own_repo(api, REPOS[kind])
         self.sent, self.sender, self.lock = 0.0, None, threading.Lock()
 
     def left(self) -> float:
@@ -159,6 +161,24 @@ class Session:
         say(f"beginning with {base}")
         return snapshot_download(base, local_dir=self.work / "base"), False
 
+    def big_model(self) -> tuple[str, bool]:
+        """The same for the three billion weights, which come from Meta's own server.
+
+        Without them the TPU goes on with the billion of the graphics cards, so that its hours are not lost.
+        """
+        from huggingface_hub import snapshot_download
+
+        if self.api.file_exists(self.repo, "best/model.safetensors"):
+            return self.model(BASE)
+        like = snapshot_download(BASE, local_dir=self.work / "like", allow_patterns=["*.json"])
+        folder = self.work / "base3b"
+        if wait([self.program("base", f"{PY} -m ghag.bigbase {folder} --like {like}", tries=3)]):
+            say("beginning with the open model of three billion weights")
+            return str(folder), False
+        say("WARNING: the model of three billion weights did not come, going on with the one of a billion")
+        self.repo = own_repo(self.api, REPOS["gpu"])
+        return self.model(BASE)
+
     def upload(self, message="training"):
         """The best model and what was written, if there is anything new."""
         best = self.out / "best/model.safetensors"
@@ -170,6 +190,8 @@ class Session:
             if changed > self.sent:
                 self.api.upload_folder(repo_id=self.repo, folder_path=self.out / "best", path_in_repo="best", commit_message=message)
                 self.sent = changed
+                # Older versions count against the free 100 GB of a private account.
+                self.api.super_squash_history(repo_id=self.repo)
                 say(f"[upload] the best model so far is on Hugging Face: {self.repo}")
 
     def send_soon(self):
@@ -238,7 +260,7 @@ def summary(out: Path) -> list[str]:
         rows = [json.loads(l) for l in log.read_text(encoding="utf-8").splitlines() if l.strip()]
         scores = [(r["step"], r["hours"], r["score"]) for r in rows if "score" in r]
         speeds = [r["speed"] for r in rows if "speed" in r]
-        lines += ["wrong Pashto words in the dev clips, percent:", *(f"  step {s:>6}  {h:4.1f} h  {w:>5}" for s, h, w in scores)]
+        lines += ["wrong Pashto words in the dev clips, percent, and what other languages lost:", *(f"  step {s:>6}  {h:4.1f} h  {w:>5}" for s, h, w in scores)]
         if speeds:
             lines.append(f"  speed: {sorted(speeds)[len(speeds) // 2]} x real time")
     if report.exists():
@@ -303,17 +325,18 @@ def tpu(s: Session):
         s.program("packs", f"{PY} -m ghag.packs --out {packs} --cv26 web --cv24 120 --libri 14 --room 15 --workers {min(24, cores)}", tries=4),
         s.program("tests", f"{PY} -m pytest -q {TESTS}", env=dict(JAX_PLATFORMS="cpu")),
     ]
-    base, ours = s.model(BASE)
+    base, ours = s.big_model()
 
     def command(attempt, again):
-        sizes = [[240, 160, 120, 80, 40, 20], [120, 80, 40, 20], [60, 40, 20]][attempt - 1]
-        lr = (2.4e-5 if ours else 4e-5) * (0.5 if again else 1)
-        return (f"{PY} -u -m ghag.tpu --config configs/kaggle-tpu-1b.json --set base={again or base} --set out={s.out} --set lr={lr} "
+        sizes = [[160, 120, 80, 40, 20], [80, 40, 20], [40, 20]][attempt - 1]
+        lr = (2e-5 if ours else 3e-5) * (0.5 if again else 1)
+        return (f"{PY} -u -m ghag.tpu --config configs/kaggle-tpu.json --set base={again or base} --set out={s.out} --set lr={lr} "
                 f"--set 'chip_seconds={json.dumps(sizes)}' --set max_hours={s.left() - 0.35:.2f} --set workers={max(2, min(48, cores // 2))} "
                 f"--set 'packs={json.dumps([f'{packs}/*.jsonl', f'{s.data}/*/train.jsonl'])}' "
                 f"--set 'dev={json.dumps([f'{s.data}/*/dev.jsonl'])}' --set 'test={json.dumps([f'{s.data}/*/test.jsonl'])}' --set first=3")
 
-    s.train(command, beside, on_first_step=lambda: mozilla_sets(s, "spontaneous,presenters,vlog,poetry"))
+    s.train(command, beside, on_first_step=lambda: mozilla_sets(s, "spontaneous,presenters,vlog,poetry"),
+            upload_minutes=60)  # six gigabytes each time
     for p in beside:
         p.process.terminate()
 

@@ -1,6 +1,6 @@
 """Trains our model on the free TPU of Kaggle (v5e-8: eight chips of 16 GB).
 
-    python -m ghag.tpu --config configs/kaggle-tpu-1b.json --set base=out/base --set max_hours=8
+    python -m ghag.tpu --config configs/kaggle-tpu.json --set base=out/base --set max_hours=8
 
 A session there lasts nine hours and ends without asking, so everything follows
 the clock: the learning rate falls to nothing by ``max_hours``, however fast the
@@ -11,7 +11,8 @@ the first ones are being made.
 
 The weights kept for evaluation are a running mean of the trained ones, which
 is steadier than any single step. The optimizer's numbers lie spread over the
-chips; that is what makes a model of a billion weights fit.
+chips; that, and fetching the weights of one layer at a time,
+is what makes a model of three billion weights fit.
 """
 
 from __future__ import annotations
@@ -37,13 +38,13 @@ from .evaluate import distort, pick, read_manifest
 from .feed import BUCKETS, feed, find, letter_ids, pad, shape
 from .metrics import error_rates
 from .text import letters
-from .train import dev_score, pick_dev, replace_dir
+from .train import dev_score, fair_score, pick_dev, replace_dir
 
 
 @dataclass
 class TpuConfig:
     base: str = "out/base"
-    out: str = "out/ps-1b"
+    out: str = "out/ps-3b"
     # Manifests, by name or pattern. Clips with a text of ``dev`` or ``test`` are never trained on.
     packs: list = field(default_factory=lambda: ["data/packs/*.jsonl", "data/train.jsonl", "data/*/train.jsonl"])
     dev: list = field(default_factory=lambda: ["data/dev.jsonl", "data/*/dev.jsonl"])
@@ -74,6 +75,9 @@ class TpuConfig:
     first: int = 1  # so many manifests of ``dev`` should be there before it begins
     log_every: int = 50
     precision: str = "bfloat16"
+    # At every measuring also so much of the training, the rest from the model it began with:
+    # what the other languages lose comes back sooner than what Pashto has won.
+    mixes: list = field(default_factory=lambda: [1.0, 0.75, 0.5])
     seed: int = 13
 
 
@@ -122,7 +126,7 @@ class Machine:
         # .copy(): two names for one buffer would be given away twice.
         state = dict(
             w={k: put(k, v) for k, v in train.items()},
-            m={k: put(k, np.zeros(v.shape, np32)) for k, v in train.items()},
+            m={k: put(k, np.zeros(v.shape, jax.numpy.dtype(self.cfg.precision) if v.ndim > 2 else np32)) for k, v in train.items()},
             v={k: put(k, np.zeros(v.shape, np32)) for k, v in train.items()},
             ema={k: put(k, v.copy()) for k, v in train.items()},
             count=jax.device_put(np.int32(0), self.everywhere),
@@ -130,11 +134,29 @@ class Machine:
         return state, frozen
 
     def ready(self, p):
-        """Weights for computing: whole on every chip, the big ones in half precision."""
+        """Weights for computing: whole on every chip, the big ones in half precision. Those of the layers wait for ``fetch``."""
         import jax.numpy as jnp
 
         dt = jnp.dtype(self.cfg.precision)
-        return {k: self.jax.lax.with_sharding_constraint(v.astype(dt) if v.ndim > 2 else v, self.everywhere) for k, v in p.items()}
+        half = {k: v.astype(dt) if v.ndim > 2 else v for k, v in p.items()}
+        return {k: v if k.startswith("layers.") else self.jax.lax.with_sharding_constraint(v, self.everywhere) for k, v in half.items()}
+
+    def fetch(self, layer):
+        """One layer, whole on every chip for as long as it computes; its gradient goes back spread.
+
+        All layers at once would need 6 GB on every chip for three billion weights, and as much for the gradients.
+        """
+        jax = self.jax
+        from jax.sharding import NamedSharding, PartitionSpec as P
+
+        def one(k, v):
+            home = NamedSharding(self.mesh, P(*self.where["layers." + k].spec[1:]))
+            whole = jax.custom_vjp(lambda a: jax.lax.with_sharding_constraint(a, self.everywhere))
+            whole.defvjp(lambda a: (jax.lax.with_sharding_constraint(a, self.everywhere), None),
+                         lambda _, g: (jax.lax.with_sharding_constraint(g, home),))
+            return whole(v)
+
+        return {k: one(k, v) for k, v in layer.items()}
 
     def step(self, state, frozen, batch, lr, key):
         import jax.numpy as jnp
@@ -147,7 +169,7 @@ class Machine:
         def loss_of(w):
             p = {**self.ready(w), **frozen}
             scores, frames = forward(p, x, samples, self.model, key=key, dropout=cfg.dropout, layerdrop=cfg.layerdrop,
-                                     dtype=jnp.dtype(cfg.precision), remat=True)
+                                     dtype=jnp.dtype(cfg.precision), remat=True, fetch=self.fetch)
             each = ctc_loss(jax.nn.log_softmax(scores, -1), frames, y, long, self.model["blank"])
             ok = (each < 1e20) & (long > 0)
             # Mean over the letters of each clip, then over the clips, as in PyTorch.
@@ -164,14 +186,14 @@ class Machine:
         new = dict(w={}, m={}, v={}, ema={}, count=jnp.where(fine, t, state["count"]))
         for k, a in state["w"].items():
             d = jnp.where(fine, g[k], 0) * scale
-            m = b1 * state["m"][k] + (1 - b1) * d
+            m = b1 * state["m"][k].astype(jnp.float32) + (1 - b1) * d
             v = b2 * state["v"][k] + (1 - b2) * jnp.square(d)
             change = (m / (1 - b1**t)) / (jnp.sqrt(v / (1 - b2**t)) + 1e-8)
             if k.endswith(".weight") and "norm" not in k:
                 change = change + cfg.weight_decay * a
             w = a - lr * change
             e = decay * state["ema"][k] + (1 - decay) * w
-            for name, was, now in (("w", a, w), ("m", state["m"][k], m), ("v", state["v"][k], v), ("ema", state["ema"][k], e)):
+            for name, was, now in (("w", a, w), ("m", state["m"][k], m.astype(state["m"][k].dtype)), ("v", state["v"][k], v), ("ema", state["ema"][k], e)):
                 new[name][k] = jax.lax.with_sharding_constraint(jnp.where(fine, now, was), self.where[k])
         return new, loss, norm
 
@@ -181,7 +203,7 @@ class Machine:
 
         from .jaxmodel import forward
 
-        scores, frames = forward({**self.ready(w), **frozen}, x, samples, self.model, dtype=jnp.dtype(self.cfg.precision))
+        scores, frames = forward({**self.ready(w), **frozen}, x, samples, self.model, dtype=jnp.dtype(self.cfg.precision), fetch=self.fetch)
         return self.jax.nn.log_softmax(scores[..., allowed], -1).astype(jnp.float16), frames
 
     # -------------------------------------------------------- compiling
@@ -368,6 +390,9 @@ def train(cfg: TpuConfig) -> dict:
     model, params = read_config(cfg.base), load_params(cfg.base)
     machine = Machine(cfg, model)
     state, frozen = machine.begin(params)
+    first = {k: jax.device_put(params[k].astype(np.float16), machine.where[k]) for k in state["w"]}  # what we began with
+    blend = jax.jit(lambda new, old, a: {k: old[k].astype(np.float32) * (1 - a) + v * a for k, v in new.items()},
+                    out_shardings={k: machine.where[k] for k in state["w"]})
     print(f"{sum(v.size for v in params.values()) / 1e6:.0f}M weights on the chips after {time.time() - started:.0f} s", flush=True)
     ids = letter_ids(cfg.base)
     ours = sorted((letters(LANGS) | {" "}) & ids.keys())
@@ -397,7 +422,7 @@ def train(cfg: TpuConfig) -> dict:
             raise SystemExit(f"none of {cfg.dev} after {cfg.patience:.0f} minutes")
         time.sleep(5)
         waited += 5 / 60
-    best, dev, sounds = None, [], []
+    best, dev, sounds, start = None, [], [], {}
     log_file = open(out / "log.jsonl", "a", encoding="utf-8")
 
     def log(**kw):
@@ -407,23 +432,35 @@ def train(cfg: TpuConfig) -> dict:
         print(kw, flush=True)
 
     def check():
-        nonlocal best, dev, sounds
+        nonlocal best, dev, sounds, start
         t = time.time()
         now = pick_dev(rows_of(cfg.dev), cfg.dev_clips, cfg.seed)
         if [r["audio"] for r in now] != [r["audio"] for r in dev]:
             # More tests have arrived. A score only compares with scores on the same clips.
-            dev, best = now, None
+            dev, best, start = now, None, {}
             with ThreadPoolExecutor(min(16, cfg.workers + 1)) as pool:
                 sounds = list(pool.map(sound_of, [(r["audio"], "clean") for r in dev]))
-        texts = [plain(l, names, blank) for l in listen(machine, state["ema"], frozen, sounds, seconds, allowed)]
-        metrics = rates(dev, texts)
-        score = dev_score(metrics)
-        log(score=score, dev={k: v["wer"] for k, v in metrics.items()}, clips=len(dev), took=round(time.time() - t))
-        if best is None or score < best:
+
+        def measure(w):
+            return rates(dev, [plain(l, names, blank) for l in listen(machine, w, frozen, sounds, seconds, allowed)])
+
+        if not start:
+            start = measure(blend(state["ema"], first, np.float32(0)))
+        found = {}
+        for a in cfg.mixes if done else ():
+            metrics = measure(blend(state["ema"], first, np.float32(a)))
+            found[a] = fair_score(metrics, start), metrics
+        mix = min(found, key=lambda a: found[a][0], default=0.0)
+        score, metrics = found.get(mix, (dev_score(start), start))
+        log(score=score, mix=mix, pashto=dev_score(metrics), dev={k: v["wer"] for k, v in metrics.items()}, clips=len(dev),
+            others={a: s for a, (s, _) in found.items()}, took=round(time.time() - t))
+        if best is None:
+            best = dev_score(start)  # to be beaten, also on clips that came later
+        if score < best:
             best = score
             t = time.time()
             if done:  # the untouched base is on the Hub already
-                whole = {**jax.device_get(state["ema"]), **jax.device_get(frozen)}
+                whole = {**jax.device_get(blend(state["ema"], first, np.float32(mix))), **jax.device_get(frozen)}
                 tmp = out / "best.tmp"
                 save_params(whole, cfg.base, tmp)
                 replace_dir(tmp, out / "best")
@@ -464,7 +501,8 @@ def train(cfg: TpuConfig) -> dict:
     check()
     if cfg.test_clips and (out / "best").exists() and find(cfg.test):
         trained = set(state["w"])
-        state.clear()  # its room is needed for the two models
+        state.clear()  # their room is needed for the two models
+        first.clear()
 
         def load(path):
             return {k: machine.put(k, v) for k, v in load_params(path).items() if k in trained}

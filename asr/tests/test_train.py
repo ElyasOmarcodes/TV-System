@@ -11,7 +11,7 @@ import soundfile as sf
 
 import tiny
 from ghag.packs import write_pack
-from ghag.train import BatchDataset, TrainConfig, dev_score, fits, pick_dev
+from ghag.train import BatchDataset, TrainConfig, dev_score, fair_score, fits, pick_dev
 
 
 def rows(lang, source, n):
@@ -30,6 +30,14 @@ def test_one_source_cannot_improve_at_the_cost_of_another():
     assert dev_score(before) == 43.0
     assert dev_score(after) > dev_score(before)
     assert dev_score({"fa/fleurs": {"wer": 30.0}}) == 30.0
+
+
+def test_pashto_must_not_be_paid_for_by_another_language():
+    wer = lambda **k: {f"{l}/x": {"wer": v} for l, v in k.items()}
+    start = wer(ps=23.0, fa=22.0, ar=8.5, en=11.3)
+    assert fair_score(wer(ps=20.0, fa=13.0, ar=8.7, en=11.3), start) == 20.0  # what Dari gains is not set off
+    assert fair_score(wer(ps=20.0, fa=13.0, ar=10.4, en=12.6), start) == 22.6
+    assert fair_score(wer(ps=20.0), start) == 20.0
 
 
 def test_a_clip_longer_than_stated_cannot_blow_up_the_batch(tmp_path, capsys):

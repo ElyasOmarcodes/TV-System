@@ -29,6 +29,9 @@ class Hub:
     def file_exists(self, repo, name):
         return name in self.files
 
+    def super_squash_history(self, repo_id):
+        self.squashed = repo_id
+
     def upload_file(self, path_or_fileobj, path_in_repo, **k):
         self.files[path_in_repo] = path_or_fileobj
 
@@ -211,20 +214,32 @@ def test_every_program_understands_its_command(kind, session, monkeypatch):
     monkeypatch.setattr(S, "chips", lambda: "tpu 8 0.9.0")
     monkeypatch.setattr(S.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout="GPU 0: T4\nGPU 1: T4\n"))
     monkeypatch.setattr(S.Session, "model", lambda self, base: (str(session.work / "base"), False))
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=lambda *a, **k: "like"))
     monkeypatch.setenv("MDC_API_KEY", "x")
     (session.data / "fleurs").mkdir(parents=True)
     (session.data / "fleurs/dev.jsonl").write_text(json.dumps(dict(text="ښه", split="dev", lang="ps", source="fleurs", audio="a", duration=1)))
     getattr(S, kind)(session)
     if kind == "tpu":
-        assert set(asked) == {"fleurs", "omni", "cv22", "packs", "tests", "mozilla", "train1"}
+        assert set(asked) == {"base", "fleurs", "omni", "cv22", "packs", "tests", "mozilla", "train1"}
         cfg = asked["train1"]
-        assert 7.5 < cfg.max_hours < 8.6 and cfg.packs[0].endswith("packs/*.jsonl") and cfg.chip_seconds[0] == 240
+        assert 7.5 < cfg.max_hours < 8.6 and cfg.packs[0].endswith("packs/*.jsonl") and cfg.chip_seconds[0] == 160 and cfg.base.endswith("base3b")
         assert asked["mozilla"].sources == "" and asked["mozilla"].mozilla.count(",") == 3
     else:
         assert set(asked) == {"fleurs", "omni", "cv22", "mozilla", "packs", "probe", "cut1", "cut2", "train1", "test-letters", "test-words"}
         assert asked["train1"].batch_seconds == 36 and asked["train1"].accumulate == 8 and asked["train1"].base.endswith("base")
         assert [asked[k].part for k in ("cut1", "cut2")] == ["1/2", "2/2"] and asked["test-words"].memory
     assert len(small_sets(set(asked["mozilla"].mozilla.split(",")))) == (4 if kind == "tpu" else 2)  # Mozilla's free plan: seven a day
+
+
+def test_without_the_big_model_it_goes_on_with_the_smaller(session, monkeypatch):
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=lambda *a, **k: str(k["local_dir"])))
+    monkeypatch.setattr(S, "PY", "false")
+    now = [time.time()]
+    monkeypatch.setattr(S.time, "time", lambda: now.__setitem__(0, now[0] + 1) or now[0])
+    session.api.file_exists = lambda repo, name: repo.endswith("1b-gpu")
+    assert session.repo.endswith("ghag-ps-3b")
+    base, ours = session.big_model()
+    assert ours and base.endswith("ours/best") and session.repo.endswith("ghag-ps-1b-gpu")
 
 
 def test_joining_keeps_a_text_with_odd_line_marks(tmp_path):
