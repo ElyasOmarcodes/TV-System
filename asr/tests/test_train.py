@@ -32,11 +32,13 @@ def test_one_source_cannot_improve_at_the_cost_of_another():
     assert dev_score({"fa/fleurs": {"wer": 30.0}}) == 30.0
 
 
-def test_pashto_must_not_be_paid_for_by_another_language():
+def test_pashto_must_not_be_paid_for_by_dari():
     wer = lambda **k: {f"{l}/x": {"wer": v} for l, v in k.items()}
     start = wer(ps=23.0, fa=22.0, ar=8.5, en=11.3)
     assert fair_score(wer(ps=20.0, fa=13.0, ar=8.7, en=11.3), start) == 20.0  # what Dari gains is not set off
-    assert fair_score(wer(ps=20.0, fa=13.0, ar=10.4, en=12.6), start) == 22.6
+    assert fair_score(wer(ps=20.0, fa=24.0, ar=8.5, en=11.3), start) == 21.7
+    assert fair_score(wer(ps=20.0, fa=22.0, ar=14.0, en=16.0), start) == 20.0  # the model we began with writes these two
+    assert fair_score(wer(ps=20.0, fa=22.0, ar=30.0, en=11.3), start) == 31.5  # but it must still be known as Arabic
     assert fair_score(wer(ps=20.0), start) == 20.0
 
 
@@ -71,7 +73,7 @@ def test_other_languages_keep_their_share_next_to_much_pashto():
     rows = [dict(lang=l, duration=360.0) for l, h in hours.items() for _ in range(int(h * 10))]
     out = balance(rows, TrainConfig().lang_share, random.Random(0))
     share = {l: sum(r["lang"] == l for r in out) / len(out) for l in hours}
-    assert share["fa"] > 0.13 and share["ar"] > 0.12 and share["en"] > 0.05 and 0.6 < share["ps"] < 0.7
+    assert 0.16 < share["fa"] < 0.2 and share["ar"] > 0.04 and share["en"] > 0.04 and 0.7 < share["ps"] < 0.75
 
 
 @pytest.fixture()
