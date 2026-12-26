@@ -37,6 +37,8 @@ def say(text, seconds_after=0.0):
 
 
 class FakeCtc:
+    langs = ("ps", "fa", "ar", "en")
+
     def __init__(self, confidence=12.0):
         self.confidence = confidence
         self.processor = SimpleNamespace(tokenizer=Tokenizer())

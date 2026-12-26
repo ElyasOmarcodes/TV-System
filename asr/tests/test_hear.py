@@ -48,3 +48,27 @@ def test_speech_recorded_far_too_softly_is_still_heard():
     assert level(soft) < -58
     assert [w.text for w in hear(Model(), [soft], [0.0])[0]] == ["سلام", "ښه"]
     assert hear(Model(), [np.full(16000, 1e-5, np.float32)], [0.0]) == [[]] and len(asked) == 1
+
+
+def test_arabic_and_english_are_written_by_the_model_we_began_with(monkeypatch):
+    from ghag import words as W
+
+    class Named(FakeCtc):
+        def __init__(self):
+            super().__init__()
+            self.asked = []
+
+        def logits(self, clips, langs=None):
+            self.asked.append((len(clips), langs))
+            return super().logits(clips)
+
+    told = iter(["en", None, "ar", "en"])
+    monkeypatch.setattr(W, "language", lambda *a: next(told))
+    ours, first = Named(), Named()
+    clips = [say(t) for t in ("سلام", "نن", "ښه", "ځوان نن")]
+    got = hear(ours, clips, [0.0, 5.0, 9.0, 12.0], memory={"ps": None}, others=first)
+    assert [" ".join(w.text for w in g) for g in got] == ["سلام", "نن", "ښه", "ځوان نن"]
+    assert ours.asked == [(4, Named.langs)] and first.asked == [(2, ("en",)), (1, ("ar",))]
+    assert got[2][0].start >= 9.0 and got[3][0].start >= 12.0
+    hear(ours, clips[:1], [0.0], ("ar",), memory={"ps": None}, others=first)  # only Arabic is asked for: ours is not needed
+    assert len(ours.asked) == 1 and first.asked[-1] == (1, ("ar",))

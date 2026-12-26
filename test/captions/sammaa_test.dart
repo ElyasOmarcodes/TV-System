@@ -309,10 +309,10 @@ void main() {
     expect([gemini.lead, ours.lead, none.lead], [34, 30, null]);
     final e = buildEngine(channel, ours);
     expect(e, isA<SammaaEngine>());
-    expect((e as SammaaEngine).langs, ['ps', 'fa', 'en']);
-    expect(sammaaLanguages(const []), ['ps', 'fa']);
-    expect(sammaaLanguages(const ['fa']), ['ps', 'fa']);
-    expect(sammaaLanguages(const ['ar']), ['ar']);
+    expect((e as SammaaEngine).langs, ['ps', 'fa', 'ar', 'en']);
+    expect(sammaaLanguages(const []), ['ps', 'fa', 'ar', 'en']);
+    expect(sammaaLanguages(const ['fa']), ['ps', 'fa', 'ar', 'en']);
+    expect(sammaaLanguages(const ['ur', 'ar']), ['ps', 'fa', 'ar', 'en']);
     expect(sammaaLanguages(const ['ur']), isEmpty);
   });
 }

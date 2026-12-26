@@ -339,11 +339,12 @@ def listen(machine: Machine, w, frozen, clips: list[np.ndarray], seconds, allowe
 
 def recalled(job) -> str:
     """The same as ``plain`` with the word memory, for Pashto and Dari."""
-    from .words import memories, recall
+    from .words import language, memories, recall
 
     logp, names, blank = job
-    got = recall(logp.astype(np.float32), names, blank, memories())
-    return got[1] if got else plain(logp, names, blank)
+    chances = logp.astype(np.float32)
+    lang = language(chances, names, blank, memories())
+    return recall(chances, names, blank, memories(), lang)[0] if lang else plain(logp, names, blank)
 
 
 def rates(rows, texts) -> dict:

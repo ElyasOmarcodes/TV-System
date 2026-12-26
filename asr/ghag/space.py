@@ -22,7 +22,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 RUN = "ghag-ps-1b-gpu"  # the best model so far
-FILES = ("__init__.py", "align.py", "audio.py", "captions.py", "hear.py", "models.py", "text.py", "words.py", "ps_spelling.tsv", "ps_words.bin", "fa_words.bin")
+FILES = ("__init__.py", "align.py", "audio.py", "captions.py", "hear.py", "models.py", "text.py", "words.py", "ps_spelling.tsv", "ps_words.bin", "fa_words.bin", "ar_words.txt")
 
 
 def gather(folder: Path) -> Path:

@@ -14,12 +14,12 @@ short_description: Pashto speech to captions
 
 # سمّاع
 
-پښتو غږ په لیکلي متن اړوي. دا پاڼه د موډل د ازمویلو لپاره ده، او د «غږلیک» اپ هم همدلته غږ رالېږي.
+پښتو، دري، عربي او انګلیسي غږ په لیکلي متن اړوي، او پخپله پېژني چې کومه ژبه ده. دا پاڼه د موډل د ازمویلو لپاره ده، او د «غږلیک» اپ هم همدلته غږ رالېږي.
 
 Made by `asr/ghag/space.py` in the TV-System repository; change it there, not here.
 
 ```
-curl -H "Authorization: Bearer $HF_TOKEN" --data-binary @speech.flac "https://USER-sammaa.hf.space/caption?langs=ps,fa"
+curl -H "Authorization: Bearer $HF_TOKEN" --data-binary @speech.flac "https://USER-sammaa.hf.space/caption"
 ```
 
 `sample.flac` is a clip of [FLEURS](https://huggingface.co/datasets/google/fleurs) by Google, CC-BY-4.0.

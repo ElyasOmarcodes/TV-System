@@ -94,9 +94,9 @@ def test_captions_use_the_memory_and_keep_their_times(small, monkeypatch, many):
     assert all(abs(a.start - b.start) < 0.05 and abs(a.end - b.end) < 0.05 for a, b in zip(plain, helped))
 
 
-def test_dari_and_pashto_are_told_apart_and_dari_gets_its_own_letters():
-    known = W.memories()
-    letters = ["", " ", *sorted(W.letters_of(("ps", "fa")))]
+def test_the_four_languages_are_told_apart_and_dari_gets_its_own_letters():
+    known, every = W.memories(), ("ps", "fa", "ar", "en")
+    letters = ["", " ", *sorted(W.letters_of(every))]
 
     def heard(text, also=()):
         """Chances of ``text``; ``also`` says which letter was nearly as likely as another."""
@@ -112,12 +112,18 @@ def test_dari_and_pashto_are_told_apart_and_dari_gets_its_own_letters():
 
     # As the model wrote it on Radio Azadi: Dari with the letters of Pashto.
     dari = heard("پېشرفت زندګی در افغانستان متوقف نېست و مردم مې تواند کار کند", {"ې": "ی", "ګ": "گ"}.items())
-    lang, text, logp = W.recall(dari, letters, 0, known)
-    assert lang == "fa" and text.startswith("پیشرفت زندگی در افغانستان متوقف نیست")
+    assert W.language(dari, letters, 0, known) == W.language(dari, letters, 0, known, every) == "fa"
+    text, logp = W.recall(dari, letters, 0, known, "fa")
+    assert text.startswith("پیشرفت زندگی در افغانستان متوقف نیست")
     assert W.follow(logp, [letters.index(c) for c in text], 0)
     pashto = heard("نن په کابل کې د امنیت شورا غونډه وشوه", {"ې": "ی", "ګ": "گ"}.items())
-    assert W.recall(pashto, letters, 0, known)[:2] == ("ps", "نن په کابل کې د امنیت شورا غونډه وشوه")
-    assert W.recall(dari, letters, 0, known, ("ar",)) is None and W.recall(pashto, letters, 0, known, ("ps",))[0] == "ps"
+    assert all(W.language(pashto, letters, 0, known, l) == "ps" for l in (("ps",), ("ps", "fa"), every))
+    assert W.recall(pashto, letters, 0, known, "ps")[0] == "نن په کابل کې د امنیت شورا غونډه وشوه"
+    arabic = heard("اجتمع مجلس الأمن اليوم في العاصمة وناقش الوضع في المنطقة")
+    assert W.language(arabic, letters, 0, known, every) == "ar" and W.language(arabic, letters, 0, known) is None
+    assert all(W.language(x, letters, 0, known, ("ar",)) is None for x in (dari, pashto))
+    assert W.language(heard("the security council met in kabul today"), letters, 0, known, every) == "en"
+    assert W.language(heard("سلام"), letters, 0, known, ("ar", "en")) is None and W.language(heard(" "), letters, 0, known, every) is None
 
 
 def test_the_real_memory_knows_pashto_from_its_neighbours():

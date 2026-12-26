@@ -94,6 +94,11 @@ def is_pashto(text: list[str], words: Words) -> bool:
     return sum(cost) / len(text) - 10 * sum(own) / len(text) < 10.2
 
 
+def usual(text: list[str], words: Words) -> float:
+    """What these words cost on average: about 8 in their own language, 12 to 16 in another."""
+    return sum(min(16.0, float(words.one[words.numbers[w]])) if w in words.numbers else 16.0 for w in text) / len(text)
+
+
 def tongue(pashto: str, dari: str, memories: dict[str, Words]) -> str | None:
     """Which language was spoken: "ps", "fa" or neither.
 
@@ -103,8 +108,7 @@ def tongue(pashto: str, dari: str, memories: dict[str, Words]) -> str | None:
     ps, fa = pashto.split(), dari.split()
     if not ps or not fa:
         return None
-    mean = lambda ws, m: sum(min(16.0, float(m.one[m.numbers[w]])) if w in m.numbers else 16.0 for w in ws) / len(ws)
-    a, b = mean(ps, memories["ps"]), mean(fa, memories["fa"])
+    a, b = usual(ps, memories["ps"]), usual(fa, memories["fa"])
     own = sum(any(c in PASHTO_ONLY for c in w) and w in memories["ps"].numbers for w in ps) / len(ps)
     return ("ps" if a - 3 * own < b else "fa") if min(a - 10 * own, b) < 10.2 else None
 
@@ -149,18 +153,38 @@ def plain(logp: np.ndarray, letters: list[str], blank: int) -> str:
     return " ".join("".join(letters[i] for i in ids if i != blank).split())
 
 
-def recall(logp: np.ndarray, letters: list[str], blank: int, known: dict[str, Words], langs=("ps", "fa")) -> tuple[str, str, np.ndarray] | None:
-    """(language, text, the chances it was read from) of a Pashto or Dari clip; None when it is neither."""
+@lru_cache(maxsize=1)
+def arabic() -> dict[str, float]:
+    """-ln of the chance of the usual Arabic words (``tools/collect_arabic.py``)."""
+    with open(FILE.with_name("ar_words.txt"), encoding="utf-8") as f:
+        return {w: float(cost) for w, cost in map(str.split, f)}
+
+
+def language(logp: np.ndarray, letters: list[str], blank: int, known: dict[str, Words], langs=("ps", "fa")) -> str | None:
+    """Which of ``langs`` was spoken in this clip; None when that is not clear."""
+    said = plain(logp, letters, blank)
+    if "en" in langs and 2 * sum("a" <= c <= "z" for c in said) > len(said.replace(" ", "")):
+        return "en"
     if "ps" in langs and "fa" in langs and "fa" in known:
-        lang = tongue(plain(only(logp, letters, blank, "ps"), letters, blank), plain(only(logp, letters, blank, "fa"), letters, blank), known)
+        lang = tongue(*(plain(only(logp, letters, blank, l), letters, blank) for l in ("ps", "fa")), known)
     else:
         lang = next((l for l in ("ps", "fa") if l in langs and l in known), None)
-        if lang == "ps" and not is_pashto(plain(logp, letters, blank).split(), known["ps"]):
+        if lang == "ps" and not is_pashto(said.split(), known["ps"]):
             lang = None
-    if lang is None:
-        return None
+    if lang is None and "ar" in langs:
+        text = {l: plain(only(logp, letters, blank, l), letters, blank).split() for l in ("ar", *known)}
+        # Few words prove nothing. The Arabic of our tests is clearer than this by 1 to 6.
+        if len(text["ar"]) > 2 and all(text.values()):
+            cost = sum(arabic().get(w, 16.0) for w in text["ar"]) / len(text["ar"])
+            if cost + 1 < min(usual(text[l], known[l]) for l in known):
+                return "ar"
+    return lang
+
+
+def recall(logp: np.ndarray, letters: list[str], blank: int, known: dict[str, Words], lang: str) -> tuple[str, np.ndarray]:
+    """The text of a Pashto or Dari clip, and the chances it was read from."""
     logp = only(logp, letters, blank, "fa") if lang == "fa" else logp
-    return lang, read(logp, letters, blank, known[lang]), logp
+    return read(logp, letters, blank, known[lang]), logp
 
 
 def _add(a: float, b: float) -> float:

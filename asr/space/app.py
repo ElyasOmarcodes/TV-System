@@ -41,6 +41,7 @@ from ghag.models import CtcModel
 from ghag.words import memories
 
 REPO = os.getenv("MODEL_REPO", "")
+FIRST = os.getenv("FIRST_MODEL", "hf-audio/omniasr-ctc-1b-v2")  # what ours began as; it writes Arabic and English
 LONGEST = 60  # seconds in one request
 GPU_FROM = 60  # recordings longer than this are worth a GPU
 
@@ -66,16 +67,31 @@ def model_folder() -> str:
     return os.path.join(snapshot_download(REPO, allow_patterns=["best/*"]), "best")
 
 
+TURN = threading.Lock()
+
+
 def in_turn(model):
     """Clips take turns on the processor, and slip in between the pieces of a long recording."""
-    turn, logits = threading.Lock(), model.logits
+    logits = model.logits
 
     def one(*args):
-        with turn:
+        with TURN:
             return logits(*args)
 
     model.logits = one
     return model
+
+
+def first_models():
+    """The untouched model for the processor and the GPU. Without it ours writes all four languages."""
+    from huggingface_hub import snapshot_download
+
+    try:
+        folder = snapshot_download(FIRST, allow_patterns=["*.json", "*.safetensors", "*.txt", "*.model"])
+        return in_turn(CtcModel(folder, "cpu").shrink()), CtcModel(folder, "cuda") if torch.cuda.is_available() else None
+    except Exception as e:
+        print("Arabic and English stay with our model:", type(e).__name__, e, flush=True)
+        return None, None
 
 
 CORES = cores()
@@ -83,6 +99,7 @@ torch.set_num_threads(CORES)
 FOLDER = model_folder()
 small = in_turn(CtcModel(FOLDER, "cpu").shrink())
 big = CtcModel(FOLDER, "cuda") if torch.cuda.is_available() else None
+small_first, big_first = first_models()
 WORDS = memories()  # half a billion words of Pashto and a collection of Dari, counted: which word follows which
 
 
@@ -105,7 +122,7 @@ def gpu_seconds(sound, langs) -> int:
 
 @spaces.GPU(duration=gpu_seconds)
 def write_on_gpu(sound: np.ndarray, langs):
-    return write(big, sound.astype(np.float32) / 32768, langs, batch=8, memory=WORDS)
+    return write(big, sound.astype(np.float32) / 32768, langs, batch=8, memory=WORDS, others=big_first)
 
 
 def write_recording(x: np.ndarray, langs, tick=None):
@@ -115,7 +132,7 @@ def write_recording(x: np.ndarray, langs, tick=None):
             return write_on_gpu((x.clip(-1, 1) * 32767).astype(np.int16), langs), "GPU"
         except Exception as e:  # none is free, or today's minutes are used up
             print("GPU:", e, flush=True)
-    return write(small, x, langs, tick=tick, memory=WORDS), "CPU"
+    return write(small, x, langs, tick=tick, memory=WORDS, others=small_first), "CPU"
 
 
 # ---- the address for the app ----
@@ -125,7 +142,7 @@ app = FastAPI()
 
 @app.get("/about")
 def about():
-    return dict(name="sammaa", model=REPO, langs=LANGS, cores=CORES, speed=round(SPEED, 3))
+    return dict(name="sammaa", model=REPO, first=FIRST if small_first else None, langs=LANGS, cores=CORES, speed=round(SPEED, 3))
 
 
 @app.post("/caption")
@@ -140,14 +157,14 @@ async def caption(request: Request, langs: str = ",".join(LANGS)):
     if len(x) > LONGEST * SAMPLE_RATE:
         return JSONResponse(dict(error=f"longer than {LONGEST} seconds"), 413)
     t = time.perf_counter()
-    words = await run_in_threadpool(write, small, x, want, memory=WORDS)
+    words = await run_in_threadpool(write, small, x, want, memory=WORDS, others=small_first)
     return dict(text=" ".join(w.text for w in words), words=[[w.text, round(w.start, 2), round(w.end, 2), round(w.prob, 2)] for w in words],
                 seconds=round(len(x) / SAMPLE_RATE, 2), took=round(time.perf_counter() - t, 2))
 
 
 # ---- the page ----
 
-TONGUES = [("پښتو او دري", "ps,fa"), ("عربي", "ar"), ("انګلیسي", "en"), ("ټولې", "ps,fa,ar,en")]
+TONGUES = [("پخپله یې وپېژنه", "ps,fa,ar,en"), ("پښتو او دري", "ps,fa"), ("عربي", "ar"), ("انګلیسي", "en")]
 
 
 def stations() -> dict[str, tuple[str, str]]:
@@ -213,19 +230,19 @@ textarea {font-size: 1.15rem !important; line-height: 2 !important}
 """
 
 with gr.Blocks(title="سمّاع") as page:
-    gr.Markdown("# سمّاع\nپښتو غږ په لیکلي متن اړوي. دري، عربي او انګلیسي هم پېژني.", rtl=True)
+    gr.Markdown("# سمّاع\nپښتو، دري، عربي او انګلیسي غږ په لیکلي متن اړوي، او پخپله پېژني چې کومه ژبه ده.", rtl=True)
     with gr.Tab("خپل غږ"):
         sound = gr.Audio(sources=["upload", "microphone"], type="filepath", label="د غږ یا ویډیو فایل راواخلئ، یا غږ ثبت کړئ", elem_classes="ltr")
         if (sample := Path(__file__).with_name("sample.flac")).exists():
             gr.Examples([[str(sample)]], [sound], label="یا دا بېلګه", example_labels=["د یوې پښتو جملې غږ"])
-        tongue = gr.Radio(TONGUES, value="ps,fa", label="ژبه")
+        tongue = gr.Radio(TONGUES, value="ps,fa,ar,en", label="ژبه")
         go = gr.Button("ولیکه", variant="primary")
         out = [gr.Textbox(label="متن", rtl=True, lines=4, max_lines=20), gr.Markdown(rtl=True), gr.File(label="د کپشن فایل (SRT)", visible=False, elem_classes="ltr")]
         go.click(from_file, [sound, tongue], out, api_name="write")
     if STATIONS:
         with gr.Tab("ژوندۍ خپرونې"):
             station = gr.Dropdown([(name, k) for k, (name, _) in STATIONS.items()], value=next(iter(STATIONS)), label="راډیو یا تلویزیون", elem_classes="ltr")
-            tongue2 = gr.Radio(TONGUES, value="ps,fa", label="ژبه")
+            tongue2 = gr.Radio(TONGUES, value="ps,fa,ar,en", label="ژبه")
             listen = gr.Button("شل ثانیې یې واوره او ویې لیکه", variant="primary")
             heard = gr.Audio(label="هغه څه چې واورېدل شول", interactive=False, elem_classes="ltr")
             out2 = [gr.Textbox(label="متن", rtl=True, lines=4, max_lines=20), gr.Markdown(rtl=True), gr.File(label="د کپشن فایل (SRT)", visible=False, elem_classes="ltr")]

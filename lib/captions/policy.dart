@@ -228,13 +228,14 @@ List<String> liveLanguageCodes(List<String> langs) {
   };
 }
 
-/// The languages our own model may write on a channel. Pashto and Dari go
-/// together here too. Empty: a channel in none of its languages.
-List<String> sammaaLanguages(List<String> langs) => {
-      if (langs.isEmpty || langs.contains('ps') || langs.contains('fa')) ...['ps', 'fa'],
-      for (final l in langs)
-        if (l == 'en' || l == 'ar') l,
-    }.toList();
+/// The languages our own model may write on a channel: all it knows, because
+/// it tells them apart by itself, clip by clip. A Pashto station also has
+/// guests and reports in Dari, Arabic and English. Empty: a channel in none of
+/// its languages.
+List<String> sammaaLanguages(List<String> langs) =>
+    langs.isEmpty || langs.any(_sammaaKnows.contains) ? _sammaaKnows : const [];
+
+const _sammaaKnows = ['ps', 'fa', 'ar', 'en'];
 
 String languageName(String code) => switch (code) {
       'ps' => 'Pashto',

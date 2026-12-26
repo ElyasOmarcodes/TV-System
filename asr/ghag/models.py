@@ -66,9 +66,13 @@ class CtcModel:
         ids = logits.argmax(-1).cpu()
         texts = [self.decode(row[:n].tolist()) for row, n in zip(ids, frames)]
         if memory:
-            from .hear import remember
+            from .hear import language, letters_heard, remember
 
-            texts = [remember(self, row[:n], t, memory)[0] for row, n, t in zip(logits, frames, texts)]
+            for k, (row, n) in enumerate(zip(logits, frames)):
+                heard = letters_heard(self, row[:n])
+                lang = language(heard, memory, self.langs)
+                if lang in ("ps", "fa"):
+                    texts[k] = remember(heard, memory, lang)[0]
         return texts
 
     def decode(self, ids: list[int]) -> str:
