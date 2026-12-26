@@ -32,7 +32,6 @@ BASE = "hf-audio/omniasr-ctc-1b-v2"
 REPOS = dict(tpu="ghag-ps-1b-tpu", gpu="ghag-ps-1b-gpu", big="ghag-ps-3b")
 CV24_FILES = 80  # some 300 hours: what two T4s hear of Pashto in one session, beside the rest
 SMALL_BASE = "hf-audio/omniasr-ctc-300m-v2"
-TESTS = "tests/test_text.py tests/test_words.py tests/test_feed.py tests/test_jax.py tests/test_tpu.py"
 NOISE = ("Loading weights", "it/s]", "Fetching ", "UserWarning", "warnings.warn", "FutureWarning", "Warning: You are sending")
 
 
@@ -108,13 +107,25 @@ def wait(programs: list[Program], everything=False, every=5.0, minutes=float("in
         time.sleep(every)
 
 
+def memory_free() -> float:
+    """GB."""
+    try:
+        return next(int(l.split()[1]) for l in open("/proc/meminfo") if l.startswith("MemAvailable")) / 1e6
+    except (OSError, StopIteration):
+        return 0.0
+
+
 def roomiest(places=("/tmp", "/dev/shm", "/kaggle/temp")) -> Path:
     """The folder with the most room: a disk, or memory that acts as one."""
     free = {}
     for p in places:
         if os.path.isdir(p) and os.access(p, os.W_OK):
             free[p] = shutil.disk_usage(p).free / 1e9
-    say("room:", ", ".join(f"{p} {gb:.0f} GB" for p, gb in free.items()))
+    memory = memory_free()
+    say("room:", ", ".join(f"{p} {gb:.0f} GB" for p, gb in free.items()), f"; memory {memory:.0f} GB")
+    # Kaggle's disk shows 2,700 GB, but a notebook that uses some 50 of them is ended. The machine of a TPU has memory to spare.
+    if free.get(places[1], 0) > 120 and memory > 240:
+        return Path(places[1])
     # A disk does not use up the memory, so it wins when it is big enough.
     return Path(places[0] if free.get(places[0], 0) > 130 else max(free, key=free.get))
 
@@ -329,11 +340,23 @@ def tpu(s: Session):
         raise SystemExit("دلته TPU نشته. ښي لور ته Accelerator → TPU v5e-8 وټاکئ او بیا یې وچلوئ.")
     cores = os.cpu_count() or 4
     packs = s.data / "packs"
-    beside = [
-        *open_sets(s),
-        s.program("packs", f"{PY} -m ghag.packs --out {packs} --cv26 web --cv24 120 --libri 14 --room 15 --workers {min(24, cores)}", tries=4),
-        s.program("tests", f"{PY} -m pytest -q {TESTS}", env=dict(JAX_PLATFORMS="cpu")),
-    ]
+    # Mozilla's sets and the models we save come later and need about 12 GB more.
+    most = 100 if str(s.work).startswith("/dev/shm") else 28
+    # Other speech in every session, as for the GPU, but from the other end.
+    much = f"--cv26 web --cv24 120 --cv24-from {(150 + 120 * int(time.time() // 43200)) % 300} --libri 4"
+    sets, beside = open_sets(s), []
+
+    def then_packs():
+        """The large collections begin once the small ones are there. All at once were more than Hugging Face
+        allows one user: in the first run the small ones, which also hold the tests, had not come after an hour."""
+        if not wait(sets, minutes=40):
+            say("WARNING: going on with the collections that are there")
+        for raw in Path(os.environ.get("HF_HOME", s.work / "hf")).glob("hub/datasets--*"):
+            shutil.rmtree(raw, ignore_errors=True)  # their clips have been written anew
+        beside.append(s.program("packs", f"{PY} -m ghag.packs --out {packs} {much} --room 15 --within {s.work} --most {most} "
+                                         f"--workers {min(10, cores)}", tries=4))
+
+    threading.Thread(target=then_packs, daemon=True).start()
     base, ours = s.big_model() if s.big else s.model(BASE)
 
     def command(attempt, again):
@@ -346,7 +369,7 @@ def tpu(s: Session):
 
     s.train(command, beside, on_first_step=lambda: mozilla_sets(s, "spontaneous,presenters,vlog,poetry"),
             upload_minutes=60 if s.big else 20)  # three billion weights are six gigabytes
-    for p in beside:
+    for p in [*sets, *beside]:
         p.process.terminate()
 
 

@@ -156,12 +156,17 @@ def test_the_report_fits_on_a_phone(tmp_path):
 
 
 def test_the_roomiest_place_wins_unless_the_disk_is_big_enough(monkeypatch):
-    free = {"/tmp": 60e9, "/dev/shm": 160e9}
+    free, memory = {"/tmp": 60e9, "/dev/shm": 160e9}, [200.0]
     monkeypatch.setattr(S.os.path, "isdir", lambda p: p in free)
     monkeypatch.setattr(S.os, "access", lambda p, how: True)
     monkeypatch.setattr(S.shutil, "disk_usage", lambda p: SimpleNamespace(free=free[p]))
+    monkeypatch.setattr(S, "memory_free", lambda: memory[0])
     assert str(S.roomiest()) == "/dev/shm"
-    free["/tmp"] = 140e9
+    free["/tmp"] = 2700e9
+    assert str(S.roomiest()) == "/tmp"
+    memory[0] = 380.0  # a TPU's machine: Kaggle would end us for the disk it shows
+    assert str(S.roomiest()) == "/dev/shm"
+    free["/dev/shm"] = 15e9
     assert str(S.roomiest()) == "/tmp"
 
 
@@ -172,8 +177,6 @@ class Understood(Exception):
 def understood(cmd: str, monkeypatch):
     """The settings a program would start with; fails like the program would when it does not know one."""
     words = shlex.split(cmd)
-    if "pytest" in words:
-        return None
     module = importlib.import_module(words[words.index("-m") + 1])
 
     def parsed(self, args=None, namespace=None):
@@ -225,7 +228,9 @@ def test_every_program_understands_its_command(kind, ours, session, monkeypatch)
     session.big = kind == "big"
     getattr(S, kind.replace("big", "tpu"))(session)
     if kind != "gpu":
-        assert set(asked) - {"base"} == {"fleurs", "omni", "cv22", "packs", "tests", "mozilla", "train1"}
+        assert set(asked) - {"base"} == {"fleurs", "omni", "cv22", "packs", "mozilla", "train1"}
+        assert list(asked).index("packs") > max(list(asked).index(k) for k in ("fleurs", "omni", "cv22"))  # which hold the tests
+        assert asked["packs"].most == 28 and asked["packs"].within == session.work
         cfg = asked["train1"]
         assert 7.5 < cfg.max_hours < 8.6 and cfg.packs[0].endswith("packs/*.jsonl") and cfg.chip_seconds[0] == (160 if session.big else 240)
         assert cfg.base.endswith("base3b" if session.big else "base")

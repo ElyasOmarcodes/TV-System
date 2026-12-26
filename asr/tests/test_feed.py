@@ -82,6 +82,22 @@ def listing(path, lang, source, hours, text="ښه"):
                             for i in range(int(hours * 100))), encoding="utf-8")
 
 
+def test_packs_stop_before_the_share_of_the_disk_is_used_up(tmp_path, monkeypatch, capsys):
+    (tmp_path / "other").write_bytes(bytes(2_000_000))
+    assert packs.size(tmp_path) == pytest.approx(0.002)
+    held = [1.0]
+
+    def grown(folder):
+        assert folder == tmp_path
+        held[0] += 1.5
+        return held[0]
+
+    monkeypatch.setattr(packs, "size", grown)
+    jobs = [dict(kind="cv26", src="/nowhere", dst=str(tmp_path / f"p{i}"), held="") for i in range(9)]
+    failed = packs.once(jobs, 1, 0, most=(tmp_path, 8.0))
+    assert len(failed) == 4  # begun with 2.5, 4, 5.5 and 7 GB; 8.5 would have been too much
+
+
 def test_little_conversation_is_not_drowned_by_much_reading(tmp_path):
     for name, args in dict(a=("ps", "read", 100), b=("ps", "talk", 25), c=("ps", "tiny", 1), d=("en", "read", 4)).items():
         listing(tmp_path / f"{name}.jsonl", *args)

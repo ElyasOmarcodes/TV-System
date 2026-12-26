@@ -182,18 +182,34 @@ def make(job: dict) -> dict:
             mine.unlink(missing_ok=True)
 
 
-def run(jobs: list[dict], workers: int, room_gb: float = 5.0, rounds: int = 4, rest: float = 60.0) -> None:
+def size(folder) -> float:
+    """What a folder holds, in GB. Files may come and go meanwhile."""
+    whole = 0
+    for here, _, names in os.walk(folder):
+        for n in names:
+            try:
+                whole += os.lstat(os.path.join(here, n)).st_size
+            except OSError:
+                pass
+    return whole / 1e9
+
+
+def run(jobs: list[dict], workers: int, room_gb: float = 5.0, rounds: int = 4, rest: float = 60.0, most: tuple[Path, float] | None = None) -> None:
     """Works the jobs off. Files that failed get another round after a while: a server that has had enough of us calms down."""
     for k in range(rounds):
-        jobs = once(jobs, workers, room_gb)
+        jobs = once(jobs, workers, room_gb, most)
         if not jobs or k == rounds - 1:
             break
         print(f"WARNING: {len(jobs)} files failed, once more in {rest * 2**k:.0f} s", flush=True)
         time.sleep(rest * 2**k)
 
 
-def once(jobs: list[dict], workers: int, room_gb: float) -> list[dict]:
-    """Returns the jobs that failed. Stops early rather than fill the disk."""
+def once(jobs: list[dict], workers: int, room_gb: float, most: tuple[Path, float] | None = None) -> list[dict]:
+    """Returns the jobs that failed. Stops early rather than fill the disk.
+
+    ``most`` is a folder and how many GB it may hold: Kaggle ends a notebook that uses more
+    than its share of a disk, while the disk itself still shows two thousand free.
+    """
     t, hours, dropped, failed = time.time(), 0.0, collections.Counter(), []
     with ProcessPoolExecutor(workers) as pool:
         waiting, todo = {}, iter(jobs)
@@ -202,6 +218,8 @@ def once(jobs: list[dict], workers: int, room_gb: float) -> list[dict]:
 
         def more():
             if shutil.disk_usage(out).free < (room_gb + 0.9 * (len(waiting) + 1)) * 1e9:
+                return False
+            if most and size(most[0]) + 0.9 * (len(waiting) + 1) > most[1]:
                 return False
             job = next(todo, None)
             if job:
@@ -243,6 +261,8 @@ def main(argv=None):
     p.add_argument("--cv24-from", type=int, default=0, metavar="N", help="the first of them; after the last comes the first again")
     p.add_argument("--libri", type=int, default=0, metavar="N", help="how many of its 14 files, 7 h each")
     p.add_argument("--room", type=float, default=5.0, metavar="GB", help="stop when the disk has no more than this left")
+    p.add_argument("--most", type=float, metavar="GB", help="stop when the folder --within holds this much")
+    p.add_argument("--within", type=Path, help="the folder counted for --most; by default the one of the packs")
     p.add_argument("--held", action="append", default=[], help="manifests of dev and test sets, whose texts must stay out")
     p.add_argument("--workers", type=int, default=os.cpu_count() or 4)
     p.add_argument("--rounds", type=int, default=4, help="how often to try the files that failed")
@@ -266,7 +286,7 @@ def main(argv=None):
         jobs += [dict(kind="cv24", src=CV24 + x, dst=str(a.out / f"cv24-{i:03d}"), held=str(held), tokenizer=tok) for i, x in names]
     jobs += [dict(kind="libri", src=x, dst=str(a.out / f"libri-{i:03d}"), held=str(held)) for i, x in enumerate(LIBRI[: a.libri])]
     random.Random(0).shuffle(jobs)  # some of each from the start
-    run(jobs, a.workers, a.room, a.rounds)
+    run(jobs, a.workers, a.room, a.rounds, most=(a.within or a.out, a.most) if a.most else None)
 
 
 if __name__ == "__main__":
