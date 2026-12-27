@@ -130,12 +130,12 @@ def roomiest(places=("/tmp", "/dev/shm", "/kaggle/temp")) -> Path:
     return Path(places[0] if free.get(places[0], 0) > 130 else max(free, key=free.get))
 
 
-def own_repo(api, name: str) -> str:
+def own_repo(api, name: str, kind: str = "model") -> str:
     """Our private repository, made if it is new. A wrong key is told at once; a busy server is asked again."""
     for k in range(6):
         try:
             repo = f"{api.whoami()['name']}/{name}"
-            api.create_repo(repo, private=True, exist_ok=True)
+            api.create_repo(repo, private=True, exist_ok=True, **({"repo_type": kind} if kind != "model" else {}))
             return repo
         except Exception as e:
             code = getattr(getattr(e, "response", None), "status_code", None)

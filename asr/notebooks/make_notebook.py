@@ -1,4 +1,4 @@
-"""Writes the three notebooks for Kaggle. Edit here, then run: python notebooks/make_notebook.py"""
+"""Writes the notebooks for Kaggle. Edit here, then run: python notebooks/make_notebook.py"""
 
 import json
 from pathlib import Path
@@ -77,6 +77,23 @@ SPACE = [
 sh(f'{sys.executable} -m ghag.space --to sammaa')"""),
 ]
 
+RADIO = [
+    ("md", """# سمّاع — د افغان راډیو ثبت
+
+د پښتو راډیو او تلویزیون **اصلي خبرې** ثبتوي، چې سمّاع ورځنۍ خبرې هم زده کړي. ثبتونه یوازې ستاسو په **شخصي** Hugging Face کې ساتل کېږي (`ghag-radio`).
+
+**مخکې له پیله:**
+
+1. `Session options` → `Accelerator` → **None** (GPU ته اړتیا نشته، ساعتونه یې نه لګېږي)، او `Internet` → **On**.
+2. `Add-ons` → `Secrets` → د `HF_TOKEN` مخې ته نښه ولګوئ.
+3. `Save Version` → **Save & Run All (Commit)** → `Save`.
+
+شاوخوا ۱۱ ساعته چلېږي او پخپله ودرېږي. تلیفون بندولی شئ."""),
+    ("code", START + """sh('ffmpeg -version | head -1')
+sh(f'{sys.executable} -m pip install -q "huggingface_hub>=2.8,<3"')"""),
+    ("code", """sh(f'{sys.executable} -u -m ghag.record --hours 11')"""),
+]
+
 
 def notebook(name: str, parts: list, accelerator: str | None = None):
     cells = []
@@ -95,3 +112,4 @@ if __name__ == "__main__":
     notebook("kaggle_tpu.ipynb", TPU, "TPU")
     notebook("kaggle_train.ipynb", TRAIN, "GPU")
     notebook("kaggle_space.ipynb", SPACE)
+    notebook("kaggle_radio.ipynb", RADIO)
