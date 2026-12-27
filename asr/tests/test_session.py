@@ -252,17 +252,34 @@ def test_without_the_big_model_it_goes_on_with_the_smaller(session, monkeypatch)
     session.api.file_exists = lambda repo, name: repo.endswith("1b-gpu")
     session.big = True
     base, ours = session.big_model()
-    assert ours and base.endswith("ours/best") and session.repo.endswith("ghag-ps-1b-tpu")
+    assert ours and base.endswith("ours/best") and session.repo.endswith("ghag-ps-1b-gpu")
 
 
-def test_both_machines_go_on_with_the_newest_model(session, monkeypatch):
+def test_both_machines_train_one_model_and_never_at_once(session, monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=lambda repo, **k: f"/x/{repo}"))
     assert session.model("open") == ("/x/open", False)
-    session.api.file_exists = lambda repo, name: True
-    session.api.dates = {"user/ghag-ps-1b-gpu": 2, "user/ghag-ps-1b-tpu": 1}
-    assert session.model("open") == ("/x/user/ghag-ps-1b-gpu/best", True)
-    session.api.dates["user/ghag-ps-1b-tpu"] = 3
-    assert session.model("open") == ("/x/user/ghag-ps-1b-tpu/best", True)
+    hub = session.api
+    other = S.Session("gpu", 11, hub, tmp_path / "gpu")
+    assert other.repo == session.repo
+
+    def download(repo, name, local_dir, **k):
+        local_dir.mkdir(parents=True, exist_ok=True)
+        (local_dir / "m").write_bytes(hub.files[name])
+        return local_dir / "m"
+
+    hub.hf_hub_download = download
+    session.over.set()  # no thread beside the test
+    session.claim()
+    session.claim()  # the same machine may begin again
+    with pytest.raises(SystemExit, match="TPU"):
+        other.claim()
+    session.mark(time.time() - S.STALE - 1)  # it was ended without a word
+    other.over.set()
+    other.claim()
+    other.release()
+    session.claim()
+    hub.files["best/model.safetensors"] = b"1"
+    assert session.model("open") == other.model("open") == (f"/x/{session.repo}/best", True)
 
 
 def test_joining_keeps_a_text_with_odd_line_marks(tmp_path):

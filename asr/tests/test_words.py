@@ -123,6 +123,12 @@ def test_the_four_languages_are_told_apart_and_dari_gets_its_own_letters():
     assert W.language(arabic, letters, 0, known, every) == "ar" and W.language(arabic, letters, 0, known) is None
     assert all(W.language(x, letters, 0, known, ("ar",)) is None for x in (dari, pashto))
     assert W.language(heard("the security council met in kabul today"), letters, 0, known, every) == "en"
+    # A report in Dari follows the presenter without a pause.
+    both = np.concatenate([pashto, dari])
+    first, then = W.turns(both, letters, 0, known, every)
+    assert (first[2], then[2]) == ("ps", "fa") and abs(first[1] - len(pashto)) <= 10 and (first[0], then[0], then[1]) == (0, first[1], len(both))
+    assert [x[2] for x in W.turns(np.concatenate([dari, pashto]), letters, 0, known, every)] == ["fa", "ps"]
+    assert W.turns(pashto, letters, 0, known, every) == [(0, len(pashto), "ps")] and len(W.turns(dari, letters, 0, known)) == 1
     assert W.language(heard("سلام"), letters, 0, known, ("ar", "en")) is None and W.language(heard(" "), letters, 0, known, every) is None
 
 

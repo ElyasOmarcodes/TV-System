@@ -32,7 +32,7 @@ import numpy as np
 
 from . import SAMPLE_RATE
 from .audio import lift, read_audio
-from .augment import AugmentConfig, Augmenter
+from .augment import AugmentConfig, Augmenter, one_after_the_other
 from .evaluate import read_manifest
 from .metrics import error_rates
 
@@ -61,6 +61,7 @@ class TrainConfig:
     freeze_conv: bool = True
     freeze_layers: int = 0  # the lowest so many layers stay as they are
     augment: bool = True
+    join: float = 0.0  # share of clips that go on with a speaker of another language
     music_dir: str | None = None
     noise_dir: str | None = None
     workers: int = 2
@@ -96,6 +97,28 @@ def balance(rows: list[dict], share: dict, rng: random.Random) -> list[dict]:
                     break
                 out.append(r)
                 need -= r["duration"]
+    return out
+
+
+def join_languages(rows: list[dict], share: float, longest: float, rng: random.Random) -> list[dict]:
+    """Some clips are followed by one in another language, so that the model learns to change with the speaker."""
+    if not share:
+        return rows
+    by = {}
+    for r in rows:
+        by.setdefault(r["lang"], []).append(r)
+    out = []
+    for r in rows:
+        others = [l for l in by if l != r["lang"]]
+        if others and rng.random() < share:
+            # Pashto and Dari follow each other most of the time.
+            near = [l for l in others if l in ("ps", "fa")] or others
+            mate = rng.choice(by[rng.choice(near if rng.random() < 0.8 else others)])
+            if r["duration"] + mate["duration"] + 0.4 <= longest:
+                first, then = (r, mate) if rng.random() < 0.5 else (mate, r)
+                r = {**r, "audio": first["audio"], "then": then["audio"], "text": f"{first['text']} {then['text']}",
+                     "duration": r["duration"] + mate["duration"] + 0.4}
+        out.append(r)
     return out
 
 
@@ -178,8 +201,10 @@ class BatchDataset:
         clips, texts = [], []
         for j, r in enumerate(self.batches[i]):
             x = lift(read_audio(r["audio"]))
+            rng = np.random.default_rng([self.cfg.seed, self.epoch, i, j])
+            if "then" in r:
+                x = one_after_the_other(x, read_audio(r["then"]), rng)
             if self.aug:
-                rng = np.random.default_rng([self.cfg.seed, self.epoch, i, j])
                 x = drop_spans(self.aug(x, rng), rng)
             clips.append(x)
             texts.append(r["text"])
@@ -424,7 +449,7 @@ def train(cfg: TrainConfig) -> dict:
     losses, stop, t0, used = [], state["step"] >= cfg.max_steps, time.time(), 0.0
     while not stop:
         rng = random.Random(cfg.seed + state["epoch"])
-        batches = make_batches(balance(rows, cfg.lang_share, rng), cfg.batch_seconds, rng)
+        batches = make_batches(join_languages(balance(rows, cfg.lang_share, rng), cfg.join, cfg.max_seconds, rng), cfg.batch_seconds, rng)
         batches = batches[: len(batches) // acc.num_processes * acc.num_processes][acc.process_index :: acc.num_processes]
         if not batches:
             raise ValueError("fewer batches than GPUs; lower batch_seconds")

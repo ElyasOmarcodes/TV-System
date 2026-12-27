@@ -375,6 +375,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('د سمّاع سرور', skipOffstage: false), findsOneWidget);
       expect(find.text('gemini-transcribe-live-1', skipOffstage: false), findsNothing);
+      // Gemini reads its text, until that is switched off.
+      expect(find.text('د متن سمون', skipOffstage: false), findsOneWidget);
+      s.settings.textModel.value = TextModel.none;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('د متن سمون', skipOffstage: false), findsNothing);
       await s.player.stop();
       await tester.pump(const Duration(seconds: 5));
     });

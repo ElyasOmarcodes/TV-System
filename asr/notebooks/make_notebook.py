@@ -37,7 +37,7 @@ TPU = [
 2. `Add-ons` → `Secrets` → د `HF_TOKEN` او `MDC_API_KEY` **دواړو** مخې ته نښه ولګوئ.
 3. `Save Version` → **Save & Run All (Commit)** → `Save`.
 
-شاوخوا ۸ نیم ساعته چلېږي او پخپله ودرېږي. تلیفون بندولی شئ. ښه شوی موډل هر ۲۰ دقیقې وروسته ستاسو Hugging Face ته ځي (`ghag-ps-1b-tpu`). بله ورځ یې بیا وچلوئ: له همدې ځایه دوام کوي."""),
+شاوخوا ۸ نیم ساعته چلېږي او پخپله ودرېږي. تلیفون بندولی شئ. ښه شوی موډل هر ۲۰ دقیقې وروسته ستاسو Hugging Face ته ځي (`ghag-ps-1b-gpu`، هماغه موډل چې GPU یې هم روزي). بله ورځ یې بیا وچلوئ: له همدې ځایه دوام کوي."""),
     ("code", START + """# jax دلته له مخکې شته او باید بدل نه شي
 sh(f'{sys.executable} -m pip install -q soundfile soxr pyarrow safetensors huggingface_hub pytest "datacollective>=0.8.1,<0.9"')"""),
     ("code", """sh(f'{sys.executable} -u -m ghag.session tpu')"""),

@@ -8,9 +8,9 @@ fetches this code and starts it, so a repair here needs no new notebook.
 
 Preparing runs beside the training wherever it can. What fails is tried again or
 left out with a WARNING; only a machine without its accelerator ends the session.
-Both machines train the one model of a billion weights: a session begins with the
-newest that either has made. It goes to the private repository ``ghag-ps-1b-gpu``
-or ``ghag-ps-1b-tpu`` on Hugging Face when it has become better. With ``--big`` the
+Both machines train the one model of a billion weights, one after the other, never
+at once: a session begins with what the last one left in the private repository
+``ghag-ps-1b-gpu`` on Hugging Face, and replaces it when it has become better. With ``--big`` the
 TPU trains the open model of three billion weights instead (``ghag-ps-3b``).
 """
 
@@ -29,7 +29,10 @@ from pathlib import Path
 
 PY = sys.executable
 BASE = "hf-audio/omniasr-ctc-1b-v2"
-REPOS = dict(tpu="ghag-ps-1b-tpu", gpu="ghag-ps-1b-gpu", big="ghag-ps-3b")
+# One model for both machines: each goes on from what the other has made, and puts its better one in the same place.
+REPOS = dict(tpu="ghag-ps-1b-gpu", gpu="ghag-ps-1b-gpu", big="ghag-ps-3b")
+MARK = "logs/training.json"  # who trains the model now
+STALE = 45 * 60  # a machine that has not said so for this long was ended
 CV24_FILES = 80  # some 300 hours: what two T4s hear of Pashto in one session, beside the rest
 SMALL_BASE = "hf-audio/omniasr-ctc-300m-v2"
 NOISE = ("Loading weights", "it/s]", "Fetching ", "UserWarning", "warnings.warn", "FutureWarning", "Warning: You are sending")
@@ -156,6 +159,44 @@ class Session:
         self.logs, self.data, self.out = work / "logs", work / "data", work / "out/1"
         self.repo = own_repo(api, REPOS["big" if big else kind])
         self.sent, self.sender, self.lock = 0.0, None, threading.Lock()
+        self.over = threading.Event()
+
+    # ------------------------------------------------------------ one at a time
+    def claim(self):
+        """Ends this session when the other machine trains the same model: two would drift apart, and one's hours be lost."""
+        mark = self.marked()
+        if mark and mark["machine"] != self.kind and time.time() - mark["at"] < STALE:
+            other = mark["machine"].upper()
+            raise SystemExit(f"اوس {other} همدا موډل روزي. دوه ماشینونه باید یو ځای یې ونه روزي، نو دا ناسته بندېږي او ساعتونه نه لګوي. "
+                             f"چې د {other} ناسته پای ته ورسېده، دا بیا وچلوئ. (که هغه تاسو درولې وي، ۴۵ دقیقې وروسته یې وچلوئ.)")
+        self.mark(time.time())
+
+        def go_on():
+            while not self.over.wait(15 * 60):
+                self.mark(time.time())
+
+        threading.Thread(target=go_on, daemon=True).start()
+
+    def marked(self) -> dict | None:
+        try:
+            if self.api.file_exists(self.repo, MARK):
+                return json.loads(Path(self.api.hf_hub_download(self.repo, MARK, local_dir=self.work / "mark", force_download=True)).read_text())
+        except Exception as e:
+            say(f"WARNING: who else trains is not known: {type(e).__name__}: {str(e)[:200]}")
+        return None
+
+    def mark(self, at: float):
+        """``at`` 0: the model is free again."""
+        try:
+            with self.lock:
+                self.api.upload_file(path_or_fileobj=json.dumps(dict(machine=self.kind, at=at)).encode(), path_in_repo=MARK, repo_id=self.repo,
+                                     commit_message="who trains")
+        except Exception as e:
+            say(f"WARNING: {type(e).__name__}: {str(e)[:200]}")
+
+    def release(self):
+        self.over.set()
+        self.mark(0)
 
     def left(self) -> float:
         """Hours until this session should be over."""
@@ -166,20 +207,14 @@ class Session:
 
     # ------------------------------------------------------------ the model
     def model(self, base: str) -> tuple[str, bool]:
-        """(folder, whether it is ours): the newest of our models, whichever machine made it, or the open one to begin with."""
+        """(folder, whether it is ours): our model as the last session left it, whichever machine that was, or the open one to begin with."""
         from huggingface_hub import snapshot_download
 
-        if repo := self.newest():
-            say(f"going on from {repo}")
-            return str(Path(snapshot_download(repo, allow_patterns=["best/*"], local_dir=self.work / "ours")) / "best"), True
+        if self.api.file_exists(self.repo, "best/model.safetensors"):
+            say(f"going on from {self.repo}")
+            return str(Path(snapshot_download(self.repo, allow_patterns=["best/*"], local_dir=self.work / "ours")) / "best"), True
         say(f"beginning with {base}")
         return snapshot_download(base, local_dir=self.work / "base"), False
-
-    def newest(self) -> str | None:
-        mine, owner = "best/model.safetensors", self.repo.split("/")[0]
-        repos = [self.repo] if self.big else [f"{owner}/{REPOS[k]}" for k in ("gpu", "tpu")]
-        made = {r: self.api.get_paths_info(r, [mine], expand=True)[0].last_commit.date for r in repos if self.api.file_exists(r, mine)}
-        return max(made, key=made.get, default=None)
 
     def big_model(self) -> tuple[str, bool]:
         """The same for the three billion weights, which come from Meta's own server.
@@ -454,10 +489,12 @@ def main(argv=None):
     from huggingface_hub import HfApi
 
     s = Session(a.kind, a.hours or (8.6 if a.kind == "tpu" else 11.3), HfApi(), work, a.big and a.kind == "tpu")
+    s.claim()
     try:
         (tpu if a.kind == "tpu" else gpu)(s)
     finally:
         s.finish()
+        s.release()
 
 
 if __name__ == "__main__":

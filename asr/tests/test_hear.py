@@ -83,3 +83,37 @@ def test_soft_recordings_are_lifted_and_others_left_alone():
     assert np.isclose(np.sqrt(np.mean(soft**2)), 0.0015, rtol=1e-3) and np.isclose(np.corrcoef(soft, x)[0, 1], 1)
     assert np.sqrt(np.mean(lift(x * 1e-5) ** 2)) < 1.1e-4  # near silence stays near silence
     assert not lift(np.zeros(100, np.float32)).any() and len(lift(np.zeros(0, np.float32))) == 0
+
+
+def test_a_clip_with_two_languages_is_written_part_by_part(monkeypatch):
+    from ghag import hear as H
+
+    first_part = say("سلام نن ")
+    x = np.concatenate([first_part, say("ښه ځوان")])
+    monkeypatch.setattr(H, "turns", lambda heard, *a: [(0, len(first_part) // 320, None), (len(first_part) // 320, len(heard.logp), "en")])
+    first = FakeCtc()
+    asked = []
+    first.logits = lambda clips, langs=None, real=first.logits: asked.append(len(clips[0])) or real(clips)
+    got = hear(FakeCtc(), [x], [10.0], memory={"ps": None}, others=first)[0]
+    assert " ".join(w.text for w in got) == "سلام نن ښه ځوان"
+    assert len(asked) == 1 and asked[0] < 0.7 * len(x)
+    assert all(a.end <= b.start + 0.11 for a, b in zip(got, got[1:])) and got[0].start >= 10
+
+
+def test_a_speaker_the_model_left_out_is_heard_again():
+    from ghag.hear import holes
+
+    class Follows(FakeCtc):
+        """Writes only the first two seconds of a long clip."""
+
+        def logits(self, clips, langs=None):
+            asked.append([len(c) for c in clips])
+            return super().logits([np.where(np.arange(len(c)) < 32000, c, 0) if len(c) > 50000 else c for c in clips])
+
+    asked = []
+    one, two = say("سلام نن", 0.2), say("ښه ځوان" * 3)
+    x = np.concatenate([one, two])
+    got = hear(Follows(), [x], [5.0])[0]
+    assert "".join(w.text for w in got).endswith("ځوان") and len(asked) == 2 and got[-1].end > 5 + 0.9 * len(x) / 16000
+    assert [w.start for w in got] == sorted(w.start for w in got)
+    assert holes(np.concatenate([one, np.zeros(48000, np.float32)]), hear(FakeCtc(), [one], [0.0])[0]) == []  # a pause is no hole

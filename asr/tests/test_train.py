@@ -126,3 +126,17 @@ def test_cutting_and_measuring_run_on_the_same_files(small, tmp_path):
         small("-m", "ghag.evaluate", "--model", "base", "--manifest", "dev.jsonl", "--per-source", "5", "--scenes", "clean,phone", *more, "--out", "e.json")
         table = json.loads((tmp_path / "e.json").read_text())["table"]
         assert {(r["scene"], r["source"]) for r in table} == {("clean", "read"), ("phone", "read")} and all(r["wer"] > 0 for r in table)
+
+
+def test_some_clips_go_on_in_another_language():
+    import random
+
+    from ghag.train import join_languages
+
+    rows = [dict(audio=f"{l}{i}", text=l, lang=l, duration=5.0) for l in ("ps", "fa", "en") for i in range(200)]
+    assert join_languages(rows, 0, 20, random.Random(0)) is rows
+    out = join_languages(rows, 0.2, 20, random.Random(0))
+    two = [r for r in out if "then" in r]
+    assert len(out) == 600 and 80 < len(two) < 160
+    assert all(len(set(r["text"].split())) == 2 and r["duration"] == 10.4 and r["audio"][:2] == r["text"][:2] for r in two)
+    assert join_languages(rows, 0.5, 8, random.Random(0)) == rows  # two would be too long

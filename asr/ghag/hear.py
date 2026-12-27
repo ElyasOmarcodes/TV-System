@@ -18,7 +18,91 @@ def level(x: np.ndarray) -> float:
     return 20 * float(np.log10(np.sqrt(np.mean(np.square(x))) + 1e-9)) if len(x) else -180.0
 
 
+HOLE = 1.2  # seconds of sound without a word that are heard again
+
+
+def holes(x: np.ndarray, words: list[Word], shortest=HOLE) -> list[tuple[float, float]]:
+    """Where a clip goes on as loud as before but nothing was written, in seconds.
+
+    When a second speaker goes on in another language, the model often follows one of the two and leaves the other out.
+    """
+    long = len(x) / SAMPLE_RATE
+    marks = [(0.0, 0.0), *((w.start, w.end) for w in words), (long, long)]
+    out = []
+    for (_, a), (b, _) in zip(marks, marks[1:]):
+        # A letter is written a little after it began to sound.
+        a, b = a + (0.15 if a else 0.0), b - (0.1 if b < long else 0.0)
+        if b - a >= shortest and level(x[int(a * SAMPLE_RATE) : int(b * SAMPLE_RATE)]) > level(x) - 12:
+            out.append((a, b))
+    return out
+
+
+def speakers(model, clips: list[np.ndarray], memory, langs, longest=5.0, shortest=1.6) -> list[list[tuple[int, int]]]:
+    """Cuts each clip where the language changes: [(from, to)] in samples.
+
+    A model that hears two languages in one clip often follows one of the speakers only. So short pieces are heard
+    first, each on its own, to learn which language they are in; a clip in one language stays whole.
+    """
+    cuts = [pieces(x, longest, shortest) for x in clips]
+    todo = [(i, a, b) for i, c in enumerate(cuts) if len(c) > 1 for a, b in c]
+    told: dict[int, list] = {i: [] for i, *_ in todo}
+    for k in range(0, len(todo), 4):
+        part = todo[k : k + 4]
+        logits, frames = model.logits([clips[i][a:b] for i, a, b in part], langs)
+        for row, n, (i, a, b) in zip(logits, frames, part):
+            heard = letters_heard(model, row[:n])
+            told[i].append((a, b, turns(heard, memory, langs), n))
+    out = [[(0, len(x))] for x in clips]
+    for i, rows in told.items():
+        runs = []  # [language, from, to]
+        for a, b, parts, n in rows:
+            for lo, hi, lang in parts:
+                lo, hi = a + lo * (b - a) // n, a + hi * (b - a) // n
+                if lang is None and runs or runs and runs[-1][0] in (lang, None):
+                    runs[-1] = [runs[-1][0] or lang, runs[-1][1], hi]
+                else:
+                    runs.append([lang, lo, hi])
+        if len(runs) > 1 and all(hi - lo >= SAMPLE_RATE for _, lo, hi in runs):
+            out[i] = [(lo, hi) for _, lo, hi in runs]
+    return out
+
+
 def hear(model, clips: list[np.ndarray], offsets: list[float], langs=None, min_prob=MIN_PROB, silence_db=SILENCE_DB,
+         memory=None, others=None) -> list[list[Word]]:
+    """The words of each clip, see ``hear_once``. Two languages in one clip are heard one by one, and so is what was left out."""
+    langs = tuple(langs or model.langs)
+    if memory and {"ps", "fa"} <= set(langs):
+        loud = [level(x) >= silence_db for x in clips]
+        found = iter(speakers(model, [x for x, ok in zip(clips, loud) if ok], memory, langs))
+        spans = [next(found) if ok else [(0, len(x))] for x, ok in zip(clips, loud)]
+        if any(len(s) > 1 for s in spans):
+            flat = [(i, a, b) for i, s in enumerate(spans) for a, b in s]
+            words = fill(model, [clips[i][a:b] for i, a, b in flat], [offsets[i] + a / SAMPLE_RATE for i, a, _ in flat],
+                         langs, min_prob, silence_db, memory, others)
+            out: list[list[Word]] = [[] for _ in clips]
+            for (i, *_), w in zip(flat, words):
+                out[i] += w
+            return out
+    return fill(model, clips, offsets, langs, min_prob, silence_db, memory, others)
+
+
+def fill(model, clips, offsets, langs, min_prob, silence_db, memory, others) -> list[list[Word]]:
+    """The words of each clip; what was left out between them is heard again on its own."""
+    out = hear_once(model, clips, offsets, langs, min_prob, silence_db, memory, others)
+    again = []
+    for i, (x, at, words) in enumerate(zip(clips, offsets, out)):
+        if words:
+            again += [(i, a, x[int(a * SAMPLE_RATE) : int(b * SAMPLE_RATE)])
+                      for a, b in holes(x, [Word(w.text, w.start - at, w.end - at, w.prob) for w in words])]
+    if again:
+        # A little stricter: most of what is left out is music.
+        found = hear_once(model, [x for *_, x in again], [offsets[i] + a for i, a, _ in again], langs, max(min_prob, 0.6), silence_db, memory, others)
+        for (i, *_), words in zip(again, found):
+            out[i] = sorted(out[i] + words, key=lambda w: w.start)
+    return out
+
+
+def hear_once(model, clips: list[np.ndarray], offsets: list[float], langs=None, min_prob=MIN_PROB, silence_db=SILENCE_DB,
          memory=None, others=None) -> list[list[Word]]:
     """The words of each clip; none where there is only silence, noise or music.
 
@@ -34,7 +118,7 @@ def hear(model, clips: list[np.ndarray], offsets: list[float], langs=None, min_p
         model = others
     logits, frames = model.logits([clips[i] for i in ask], langs)
     top = logits.softmax(-1).max(-1)
-    foreign = {}
+    foreign, said = {}, {}
     for row, (i, n) in enumerate(zip(ask, frames)):
         frame = len(clips[i]) / SAMPLE_RATE / n
         words = words_from_ids(top.indices[row, :n].tolist(), top.values[row, :n].tolist(), frame,
@@ -44,15 +128,25 @@ def hear(model, clips: list[np.ndarray], offsets: list[float], langs=None, min_p
         out[i] = words
         if memory and model is not others:
             heard = letters_heard(model, logits[row, :n])
-            lang = language(heard, memory, langs)
-            if lang in ("ps", "fa"):
-                out[i] = recall(model, heard, words, frame, offsets[i], memory, lang)
-            elif lang and others:
-                foreign.setdefault(lang, []).append(i)
+            parts = turns(heard, memory, langs)
+            found = said[i] = []  # what was said in each language, one after the other
+            for k, (a, b, lang) in enumerate(parts):
+                at, end = offsets[i] + a * frame, offsets[i] + b * frame
+                own = words if len(parts) == 1 else [w for w in words if at - 1e-6 <= w.start < end - 1e-6]
+                if lang in ("ps", "fa"):
+                    own = recall(model, heard.part(a, b), own, frame, at, memory, lang)
+                elif lang and others:
+                    foreign.setdefault(lang, []).append((i, k, a, b, frame))
+                found.append(own)
     for lang, many in foreign.items():
-        again = hear(others, [clips[i] for i in many], [offsets[i] for i in many], (lang,), min_prob, silence_db)
-        for i, words in zip(many, again):
-            out[i] = words or out[i]
+        # A letter is written a little after it began to sound.
+        spans = [(max(0.0, a * frame - 0.1) if a else 0.0, b * frame) for _, _, a, b, frame in many]
+        again = hear_once(others, [clips[i][int(lo * SAMPLE_RATE) : round(hi * SAMPLE_RATE)] for (i, *_), (lo, hi) in zip(many, spans)],
+                     [offsets[i] + lo for (i, *_), (lo, _) in zip(many, spans)], (lang,), min_prob, silence_db)
+        for (i, k, *_), words in zip(many, again):
+            said[i][k] = words or said[i][k]
+    for i, found in said.items():
+        out[i] = [w for words in found for w in words]
     return out
 
 
@@ -65,6 +159,9 @@ class Heard:
     letters: list[str]
     blank: int  # which of them is the blank
 
+    def part(self, a: int, b: int) -> "Heard":
+        return Heard(self.logp[a:b], self.near, self.letters, self.blank)
+
 
 def letters_heard(model, logits) -> Heard:
     tok, blank = model.processor.tokenizer, model.model.config.blank_token_id
@@ -75,10 +172,11 @@ def letters_heard(model, logits) -> Heard:
     return Heard(logp[:, near], near, letters, int(np.flatnonzero(near == blank)[0]))
 
 
-def language(heard: Heard, memory: dict, langs) -> str | None:
-    from .words import language
+def turns(heard: Heard, memory: dict, langs) -> list[tuple[int, int, str | None]]:
+    """[(from frame, to frame, language)]: another speaker may go on in another language."""
+    from .words import turns
 
-    return language(heard.logp, heard.letters, heard.blank, memory, langs)
+    return turns(heard.logp, heard.letters, heard.blank, memory, langs)
 
 
 def remember(heard: Heard, memory: dict, lang: str) -> tuple[str, np.ndarray]:

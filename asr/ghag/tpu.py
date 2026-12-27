@@ -52,6 +52,7 @@ class TpuConfig:
     test: list = field(default_factory=lambda: ["data/test.jsonl", "data/*/test.jsonl"])
     share: dict = field(default_factory=lambda: {"ps": 0.80, "fa": 0.08, "ar": 0.06, "en": 0.06})
     even: float = 0.5  # feed.Shelf
+    join: float = 0.0  # share of clips that go on with a speaker of another language
     max_hours: float = 8.0
     max_steps: int = 60000
     lr: float = 4e-5
@@ -261,7 +262,7 @@ class Feeders:
         self.stop, self.inbox = ctx.Event(), ctx.Queue(maxsize=max(16, 2 * machine.n))
         self.batches = queues.Queue(maxsize=3)
         plain = dict(seed=cfg.seed + int(time.time()) % 100000, augment=cfg.augment, music_dir=cfg.music_dir, noise_dir=cfg.noise_dir,
-                     packs=cfg.packs, held=[*cfg.dev, *cfg.test], share=cfg.share, even=cfg.even, max_seconds=cfg.max_seconds,
+                     packs=cfg.packs, held=[*cfg.dev, *cfg.test], share=cfg.share, even=cfg.even, join=cfg.join, max_seconds=cfg.max_seconds,
                      base=cfg.base, chip_seconds=seconds, buckets=buckets)
         self.all = [ctx.Process(target=feed, args=(i, plain, self.inbox, self.stop), daemon=True) for i in range(cfg.workers)]
         for p in self.all:

@@ -118,7 +118,7 @@ def feed(number: int, cfg: dict, queue, stop) -> None:
     """One process: puts (bucket, sound, samples, letters, how many) into ``queue`` until ``stop`` is set."""
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     from .audio import lift, read_audio
-    from .augment import AugmentConfig, Augmenter
+    from .augment import AugmentConfig, Augmenter, one_after_the_other
     from .train import drop_spans
 
     rng = np.random.default_rng([cfg["seed"], number])
@@ -126,7 +126,7 @@ def feed(number: int, cfg: dict, queue, stop) -> None:
     shelf = Shelf(cfg["packs"], cfg["share"], cfg["even"], cfg["max_seconds"], cfg["held"])
     ids = letter_ids(cfg["base"])
     waiting = {b: [] for b in cfg.get("buckets", BUCKETS)}
-    complained, trainer = 0, os.getppid()
+    complained, trainer, latest = 0, os.getppid(), {}
 
     def wanted():
         return not stop.is_set() and os.getppid() == trainer  # a trainer that was killed cannot stop us
@@ -136,7 +136,7 @@ def feed(number: int, cfg: dict, queue, stop) -> None:
             time.sleep(5)
             shelf.refresh()
             continue
-        for audio, text, *_ in shelf.draw(rng, 16):
+        for audio, text, lang, *_ in shelf.draw(rng, 16):
             try:
                 x = lift(read_audio(audio))
                 y = [ids[c] for c in text]
@@ -145,6 +145,11 @@ def feed(number: int, cfg: dict, queue, stop) -> None:
                 if complained <= 3:
                     print(f"feeder {number}: left out {audio}: {type(e).__name__}: {e}", flush=True)
                 continue
+            heard, latest[lang] = [v for l, v in latest.items() if l != lang], (x, y)
+            if heard and " " in ids and rng.random() < cfg.get("join", 0):
+                u, v = heard[rng.integers(len(heard))]  # a speaker of another language came before
+                if (len(u) + len(x)) / SAMPLE_RATE + 0.4 < max(waiting):
+                    x, y = one_after_the_other(u, x, rng), [*v, ids[" "], *y]
             if aug:
                 x = drop_spans(aug(x, rng), rng)
             b = next((b for b in waiting if len(x) <= b * SAMPLE_RATE and len(y) <= b * LETTERS_PER_SECOND), None)

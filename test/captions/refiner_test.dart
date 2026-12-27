@@ -41,7 +41,8 @@ void main() {
         queuedAt: now,
       );
 
-  Refiner refiner(http.Client client, {List<ModelInfo>? list}) => Refiner(
+  Refiner refiner(http.Client client, {List<ModelInfo>? list, bool textOnly = false}) => Refiner(
+        textOnly: textOnly,
         router: ModelRouter(
           apiKey: 'KEY',
           clock: () => now,
@@ -67,6 +68,30 @@ void main() {
       async.elapse(const Duration(milliseconds: 100));
     }
   }
+
+  test('the text of our own model is corrected without its sound', () {
+    fakeAsync((async) {
+      final bodies = <String>[];
+      final r = refiner(MockClient((req) async {
+        bodies.add(utf8.decode(req.bodyBytes));
+        return ok(jsonEncode(['نن په کابل کې غونډه وشوه او ډېر خلک راغلل', 'دا یو بل متن دی چې هېچا نه دی ویلی دلته']));
+      }), textOnly: true);
+      r.add(job(1, 'نن په کابل کی غونډه وشوه او ډیر خلک راغلل', seconds: 0));
+      r.add(job(2, 'وزیر وویل چې کار به ژر پیل شي په ټولو ولایتونو کې', seconds: 0));
+      elapse(async, const Duration(seconds: 3));
+      expect(bodies.first, isNot(contains('inlineData')));
+      expect(bodies.first, contains('غونډه'));
+      expect(results[1], 'نن په کابل کې غونډه وشوه او ډېر خلک راغلل');
+      expect(results[2], isNull, reason: 'another text is not a correction');
+      // One line alone is answered as a list too.
+      final one = refiner(MockClient((req) async => ok(jsonEncode(['سلام درنو اورېدونکو']))), textOnly: true);
+      one.add(job(3, 'سلام درنو اوریدونکو', seconds: 0));
+      elapse(async, const Duration(seconds: 3));
+      expect(results[3], 'سلام درنو اورېدونکو');
+      r.stop();
+      one.stop();
+    });
+  });
 
   test('lines go together in one request, with the streaming text as each draft', () {
     fakeAsync((async) {

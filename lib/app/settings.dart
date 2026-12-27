@@ -25,6 +25,8 @@ class Settings {
   final server = ValueNotifier<String>('');
   final serverToken = ValueNotifier<String>('');
   final engineMode = ValueNotifier<EngineMode>(EngineMode.auto);
+  /// Who corrects the text of our own model.
+  final textModel = ValueNotifier<TextModel>(TextModel.gemini);
   final checkScope = ValueNotifier<CheckScope>(CheckScope.all);
   final skipSongs = ValueNotifier<bool>(false);
 
@@ -79,6 +81,7 @@ class Settings {
   void _read() {
     apiKey.value = _p.getString('gemini.key') ?? '';
     writer.value = CaptionWriter.values.asNameMap()[_p.getString('engine.writer')] ?? CaptionWriter.gemini;
+    textModel.value = TextModel.values.asNameMap()[_p.getString('engine.text')] ?? TextModel.gemini;
     server.value = _p.getString('sammaa.server') ?? '';
     serverToken.value = _p.getString('sammaa.token') ?? '';
     engineMode.value = EngineMode.values.asNameMap()[_p.getString('engine.mode')] ?? EngineMode.auto;
@@ -126,6 +129,7 @@ class Settings {
     rules.addListener(() => _p.setString('rules', jsonEncode([for (final r in rules.value) r.toJson()])));
     apiKey.addListener(() => _p.setString('gemini.key', apiKey.value.trim()));
     writer.addListener(() => _p.setString('engine.writer', writer.value.name));
+    textModel.addListener(() => _p.setString('engine.text', textModel.value.name));
     server.addListener(() => _p.setString('sammaa.server', server.value.trim()));
     serverToken.addListener(() => _p.setString('sammaa.token', serverToken.value.trim()));
     engineMode.addListener(() => _p.setString('engine.mode', engineMode.value.name));
@@ -143,6 +147,7 @@ class Settings {
   EngineSettings get engine => EngineSettings(
         apiKey: apiKey.value.trim(),
         writer: writer.value,
+        textModel: textModel.value,
         server: server.value.trim(),
         serverToken: serverToken.value.trim(),
         mode: engineMode.value,

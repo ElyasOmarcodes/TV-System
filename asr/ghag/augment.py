@@ -37,6 +37,15 @@ class AugmentConfig:
     noise_dir: str | None = None
 
 
+def one_after_the_other(x: np.ndarray, y: np.ndarray, rng) -> np.ndarray:
+    """Two speakers in one clip: a presenter, then a report in another language."""
+    def even(v):
+        return v / (np.sqrt(np.mean(np.square(v, dtype=np.float64))) + 1e-9) * 0.05
+
+    pause = np.zeros(int(rng.uniform(0, 0.4) * SR), np.float32)
+    return np.concatenate([even(x), pause, even(y) * 10 ** (rng.uniform(-6, 6) / 20)]).astype(np.float32)
+
+
 # ---------------------------------------------------------------- helpers
 def _rms(x):
     return float(np.sqrt(np.mean(np.square(x, dtype=np.float64)) + 1e-12))

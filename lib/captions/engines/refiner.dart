@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -60,6 +61,7 @@ class Refiner {
     this.afghan = true,
     this.latinOk = true,
     this.watched = true,
+    this.textOnly = false,
     http.Client? client,
     DateTime Function()? clock,
     this.gather = const Duration(milliseconds: 2500),
@@ -76,6 +78,10 @@ class Refiner {
 
   /// Latin words are normal speech (the channel has English).
   final bool latinOk;
+
+  /// Only the text of a line is sent and corrected, not its sound (the
+  /// captions of our own model: cheap, and it hears nothing anew).
+  final bool textOnly;
 
   /// The channel someone is watching: it may use every request left;
   /// the others leave two a minute per model for it.
@@ -103,7 +109,7 @@ class Refiner {
   /// Lines waiting or being checked.
   int get pending => _queue.length + _inFlight;
 
-  static const _maxBatch = 4;
+  int get _maxBatch => textOnly ? 8 : 4;
   static const _maxBatchAudio = Duration(seconds: 24);
 
   void add(RefineJob job) {
@@ -149,7 +155,7 @@ class Refiner {
       }
       final batch = <RefineJob>[];
       var total = Duration.zero;
-      while (_queue.isNotEmpty && batch.length < (model.batch ? _maxBatch : 1)) {
+      while (_queue.isNotEmpty && batch.length < (model.batch || textOnly ? _maxBatch : 1)) {
         final j = _queue.first;
         if (j.tried.contains(model.name)) break;
         if (batch.isNotEmpty && total + j.length > _maxBatchAudio) break;
@@ -179,7 +185,9 @@ class Refiner {
       before: batch.first.before,
       phone: batch.any((j) => j.phone),
     );
-    final body = await packTranscribe(model, [for (final j in batch) j.pcm], hints, [for (final j in batch) j.liveText]);
+    final body = textOnly
+        ? jsonEncode(proofRequest(model, [for (final j in batch) j.liveText], hints))
+        : await packTranscribe(model, [for (final j in batch) j.pcm], hints, [for (final j in batch) j.liveText]);
     final audio = batch.fold<Duration>(Duration.zero, (s, j) => s + j.length);
     final timeout = const Duration(seconds: 10) + audio * 0.5;
     var retry = <RefineJob>[];
@@ -193,7 +201,7 @@ class Refiner {
           .timeout(timeout);
       if (_stopped) return;
       if (res.statusCode == 200) {
-        final texts = transcriptsOf(res.body, batch.length);
+        final texts = transcriptsOf(res.body, batch.length, asList: textOnly);
         if (texts == null) {
           router.failed(model.name, const ModelFailure(RestReason.failing));
           for (final j in batch) {
@@ -268,6 +276,11 @@ class Refiner {
     final live = wordsOf(j.liveText).length;
     final got = wordsOf(t).length;
     if (got == 0) return live <= 2 ? '' : null;
+    if (textOnly) {
+      // Nothing was heard again, so the line's length and most words must stay.
+      if ((got - live).abs() > 2 + live * 0.35) return null;
+      return live >= 5 && similarity(j.liveText, t) < 0.35 ? null : t;
+    }
     final seconds = j.pcm.length / kSampleRate;
     // Nobody says more than ~4 words a second.
     if (got > seconds * 4.5 + 3) return null;

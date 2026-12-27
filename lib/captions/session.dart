@@ -372,9 +372,11 @@ class CaptionSession with Observable {
         _show();
       case FinalText(:final text, :final lang, :final latency, :final phone, :final audio, :final from, :final to, :final times):
         int? piece;
-        if (audio != null && (_refiner != null || _passage != null)) {
+        // The text model needs no sound: an empty piece marks its lines.
+        final sound = audio ?? (_refiner?.textOnly ?? false ? Int16List(0) : null);
+        if (sound != null && (_refiner != null || _passage != null)) {
           piece = _pieceId++;
-          if (_refiner != null) _pieces[piece] = audio;
+          if (_refiner != null) _pieces[piece] = sound;
           // Pieces that never made it into a line (dropped as repeats).
           if (_pieces.length > 40) _pieces.remove(_pieces.keys.first);
         }

@@ -181,6 +181,80 @@ def language(logp: np.ndarray, letters: list[str], blank: int, known: dict[str, 
     return lang
 
 
+def spoken(logp: np.ndarray, letters: list[str], blank: int) -> list[tuple[str, int]]:
+    """The words of ``plain`` and the frame each one begins in."""
+    ids, out, cur = logp.argmax(-1), [], None
+    before = blank
+    for k, i in enumerate(ids):
+        if i != before and i != blank:
+            if letters[i].strip() == "":
+                cur = None
+            elif cur is None:
+                cur = [letters[i], k]
+                out.append(cur)
+            else:
+                cur[0] += letters[i]
+        before = i
+    return [(w, k) for w, k in out]
+
+
+TURN = 8.0  # what a change of language costs: a few words must speak for it
+
+
+def turns(logp: np.ndarray, letters: list[str], blank: int, known: dict[str, Words], langs=("ps", "fa"), change=TURN, fewest=3) -> list[tuple[int, int, str | None]]:
+    """Which language is spoken from frame to frame: [(from, to, language)].
+
+    A report in Dari may follow a Pashto speaker without a pause. Every word is weighed as Pashto, Dari, Arabic and
+    English at the place where it was heard, and the cheapest way through the clip is taken, where each change costs ``change``.
+    A part counts only when ``language`` agrees about it; otherwise the clip stays in one piece.
+    """
+    whole = [(0, len(logp), language(logp, letters, blank, known, langs))]
+    heard = spoken(logp, letters, blank)
+    cuts = [k for _, k in heard[1:]]
+    if len(heard) < 2 * fewest or not {"ps", "fa"} <= set(langs) or not {"ps", "fa"} <= set(known):
+        return whole
+
+    def cost(lang):
+        """(frame, cost) of every word when the sound is written in this language."""
+        if lang == "en":
+            return [(k, 6.0 if sum("a" <= c <= "z" for c in w) * 2 > len(w) else 16.0) for w, k in heard]
+        said = spoken(only(logp, letters, blank, lang), letters, blank)
+        if lang == "ar":
+            return [(k, arabic().get(w, 16.0) + 1.0) for w, k in said]
+        words = known[lang]
+        return [(k, (min(16.0, float(words.one[words.numbers[w]])) if w in words.numbers else 16.0)
+                 - 3 * (lang == "ps" and w in words.numbers and any(c in PASHTO_ONLY for c in w))) for w, k in said]
+
+    names = [l for l in ("ps", "fa", "ar", "en") if l in langs]
+    edges = [0, *cuts, len(logp)]
+    # What each piece between two cuts costs in each language. A word that another spelling cut or joined falls in one of them.
+    table = np.zeros((len(edges) - 1, len(names)))
+    for j, l in enumerate(names):
+        for k, c in cost(l):
+            table[min(np.searchsorted(edges, k + 2, "right") - 1, len(table) - 1), j] += c
+    best, back = table[0].copy(), []
+    for row in table[1:]:
+        stay, jump = best, best.min() + change
+        back.append(np.where(stay <= jump, np.arange(len(names)), best.argmin()))
+        best = np.minimum(stay, jump) + row
+    j = int(best.argmin())
+    path = [j]
+    for b in reversed(back):
+        path.append(j := int(b[j]))
+    path.reverse()
+    parts, a = [], 0
+    for k in range(1, len(path) + 1):
+        if k == len(path) or path[k] != path[a]:
+            parts.append((edges[a], edges[k], names[path[a]], k - a))
+            a = k
+    if len(parts) == 1:
+        return whole
+    for a, b, l, many in parts:
+        if many < fewest or language(logp[a:b], letters, blank, known, langs) != l:
+            return whole
+    return [(a, b, l) for a, b, l, _ in parts]
+
+
 def recall(logp: np.ndarray, letters: list[str], blank: int, known: dict[str, Words], lang: str) -> tuple[str, np.ndarray]:
     """The text of a Pashto or Dari clip, and the chances it was read from."""
     logp = only(logp, letters, blank, "fa") if lang == "fa" else logp

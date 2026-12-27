@@ -31,7 +31,7 @@ class _Topic {
 }
 
 final _topics = <_Topic>[
-  _Topic('کیلي او ماډلونه', 'متن څوک لیکي: سمّاع یا Gemini', Icons.key_rounded, (s) => [_WriterCard(s), _WriterSettings(s)]),
+  _Topic('کیلي او ماډلونه', 'د کپشن موډل، او د متن موډل چې املا سموي', Icons.key_rounded, (s) => [_WriterCard(s), _WriterSettings(s)]),
   _Topic('ژوندی متن', 'دقت، د متن اندازه، سندرې', Icons.subtitles_rounded, (s) => [_TextCard(s), _AccuracyCard(s)]),
   _Topic('غږ او ویډیو', 'کیفیت او د انټرنېټ کارول', Icons.high_quality_rounded, (s) => [_VideoCard(s)]),
   _Topic('خبرداري', 'غږ، د ثبت ځای', Icons.notifications_rounded, (s) => [_AlertsCard(s)]),
@@ -328,7 +328,7 @@ class _WriterCard extends StatelessWidget {
   final Settings s;
 
   @override
-  Widget build(BuildContext context) => _Section(title: 'متن څوک لیکي؟', icon: Icons.edit_note_rounded, children: [
+  Widget build(BuildContext context) => _Section(title: 'د کپشن موډل: غږ څوک لیکي؟', icon: Icons.edit_note_rounded, children: [
         ValueListenableBuilder<CaptionWriter>(
           valueListenable: s.writer,
           builder: (context, w, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -363,9 +363,44 @@ class _WriterSettings extends StatelessWidget {
   Widget build(BuildContext context) => ValueListenableBuilder<CaptionWriter>(
         valueListenable: s.writer,
         builder: (context, w, _) => switch (w) {
-          CaptionWriter.sammaa => const _ServerCard(),
+          CaptionWriter.sammaa => Column(children: [const _ServerCard(), const SizedBox(height: 12), _TextModelCard(s)]),
           CaptionWriter.gemini => const Column(children: [_KeyCard(), SizedBox(height: 12), _ModelsCard()]),
         },
+      );
+}
+
+/// Who corrects what our own model wrote.
+class _TextModelCard extends StatelessWidget {
+  const _TextModelCard(this.s);
+  final Settings s;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<TextModel>(
+        valueListenable: s.textModel,
+        builder: (context, m, _) => Column(children: [
+          _Section(title: 'د متن موډل: املا څوک سموي؟', icon: Icons.spellcheck_rounded, children: [
+            GlassSegments<TextModel>(
+              segments: const [
+                ButtonSegment(value: TextModel.gemini, label: Text('Google Gemini'), icon: Icon(Icons.auto_awesome_rounded)),
+                ButtonSegment(value: TextModel.none, label: Text('هېڅوک'), icon: Icon(Icons.block_rounded)),
+              ],
+              selected: {m},
+              onSelectionChanged: (v) => s.textModel.value = v.first,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              switch (m) {
+                TextModel.gemini =>
+                  'سمّاع غږ اوري او لیکي؛ Gemini یوازې د هغه لیکلی متن لولي او املایي تېروتنې یې سموي. غږ Google ته نه ځي، نو لږ مصرف لري. '
+                      'که کیلي نه وي یا حد یې پوره شي، د سمّاع متن پر خپل حال پاتې کېږي.',
+                TextModel.none => 'د سمّاع متن لکه څنګه چې لیکل شوی، هماغسې پاتې کېږي.',
+              },
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.7),
+            ),
+            Text('بدلون په راتلونکي ځل چې ژوندی متن پیلېږي، کار کوي.', style: Theme.of(context).textTheme.labelSmall),
+          ]),
+          if (m == TextModel.gemini) ...const [SizedBox(height: 12), _KeyCard(), SizedBox(height: 12), _ModelsCard(textOnly: true)],
+        ]),
       );
 }
 
@@ -658,7 +693,7 @@ class _AccuracyCard extends StatelessWidget {
           CaptionWriter.sammaa =>
             'بند (دقیق): غږ شاوخوا ۳۰ ثانیې وروسته اورېدل کېږي، نو موډل اوږدې جملې یو ځای اوري او متن له غږ مخکې چمتو وي. چالان: شاوخوا ۱۴ ثانیې؛ تېروتنې لږ زیاتېږي.',
         }),
-        if (w == CaptionWriter.gemini) _scope(),
+        _scope(),
         ValueListenableBuilder<bool>(
           valueListenable: s.skipSongs,
           builder: (context, v, _) => SwitchListTile(
@@ -725,7 +760,10 @@ class _AccuracyCard extends StatelessWidget {
 /// The ranked model cascade of the key: which model is used now, which
 /// rest and until when.
 class _ModelsCard extends StatelessWidget {
-  const _ModelsCard();
+  const _ModelsCard({this.textOnly = false});
+
+  /// Only those that correct a text: our own model does the hearing.
+  final bool textOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -765,6 +803,7 @@ class _ModelsCard extends StatelessWidget {
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.7),
               ),
               const SizedBox(height: 12),
+              if (textOnly) _ModelGroup('د متن سمون', router.status(ModelUse.clip), asrIdle: true) else ...[
               _ModelGroup('ژوندی لیکل', router.status(ModelUse.live)),
               const SizedBox(height: 10),
               _ModelGroup('دویم اورېدل (کلمې، ویناوال، ټلیفون)', router.status(ModelUse.ear)),
@@ -780,6 +819,7 @@ class _ModelsCard extends StatelessWidget {
                   asrIdle: mode != EngineMode.clips,
                 ),
               ),
+              ],
             ],
           ),
         );

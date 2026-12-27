@@ -10,6 +10,7 @@
   "max_steps": 100000,
   "max_hours": 10.5,
   "lang_share": {"ps": 0.72, "fa": 0.18, "ar": 0.05, "en": 0.05},
+  "join": 0.12,
   "eval_every": 350,
   "save_every": 0,
   "dev_clips": 240

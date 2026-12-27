@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fake_async/fake_async.dart';
@@ -9,6 +10,7 @@ import 'package:tv_system/captions/capture/capture_api.dart';
 import 'package:tv_system/captions/engines/engine.dart';
 import 'package:tv_system/captions/engines/gemini_live.dart';
 import 'package:tv_system/captions/engines/model_router.dart';
+import 'package:tv_system/captions/engines/refiner.dart';
 import 'package:tv_system/captions/engines/second_ear.dart';
 import 'package:tv_system/captions/policy.dart';
 import 'package:tv_system/captions/session.dart';
@@ -93,6 +95,47 @@ void main() {
       expect(line.times, hasLength(line.text.split(' ').length));
       expect(line.times!.first, t);
       expect(line.times!.last, 5 * t);
+      s.stop();
+      async.flushMicrotasks();
+    });
+  });
+
+  test('a line of our own model, which comes without sound, goes to the text model', () {
+    fakeAsync((async) {
+      final asked = <String>[];
+      final s = CaptionSession(
+        target: const CaptionTarget(id: 'r1', name: 'Radio', urls: ['http://a/1']),
+        engine: () => engine,
+        audible: true,
+        refiner: (onResult) => Refiner(
+          router: ModelRouter(apiKey: 'k', clock: () => now, models: const [ModelInfo('m', ModelUse.clip, 1)]),
+          textOnly: true,
+          onResult: onResult,
+          clock: () => now,
+          client: MockClient((r) async {
+            asked.add(r.body);
+            final said = jsonEncode(['نن په کابل کې لویه غونډه وشوه.']);
+            return http.Response.bytes(utf8.encode(jsonEncode({'candidates': [{'content': {'parts': [{'text': said}]}}]})), 200,
+                headers: {'content-type': 'application/json; charset=utf-8'});
+          }),
+        ),
+        capture: (url, {userAgent}) {
+          final c = StreamController<CaptureEvent>();
+          captures.add(c);
+          return c.stream;
+        },
+        clock: () => now,
+      );
+      s.start();
+      async.flushMicrotasks();
+      push(100);
+      elapse(async, const Duration(seconds: 1));
+      const t = kSampleRate;
+      engine.emit(const FinalText('نن په کابل کی لویه غونډا وشوه.', from: t, to: 6 * t, times: [t, 2 * t, 3 * t, 4 * t, 5 * t, 5 * t]));
+      elapse(async, const Duration(seconds: 12));
+      expect(asked, hasLength(1));
+      expect(s.captions.lines.first.text, 'نن په کابل کې لویه غونډه وشوه.');
+      expect(s.checked, 1);
       s.stop();
       async.flushMicrotasks();
     });
@@ -269,6 +312,11 @@ void main() {
     expect(buildRefiner(t, const EngineSettings(apiKey: 'k'), ignore), isNotNull);
     expect(buildRefiner(t, const EngineSettings(apiKey: 'k', mode: EngineMode.live), ignore), isNull);
     expect(buildRefiner(t, const EngineSettings(apiKey: 'k', mode: EngineMode.clips), ignore), isNull);
+    // Our own model's text is corrected without its sound, when there is a key.
+    const own = EngineSettings(apiKey: '', writer: CaptionWriter.sammaa, server: 's', textModel: TextModel.gemini);
+    expect(own.proofreads, isFalse);
+    expect(buildRefiner(t, own, ignore), isNull);
+    expect(buildRefiner(t, const EngineSettings(apiKey: 'k', writer: CaptionWriter.sammaa, server: 's'), ignore), isNull);
   });
 
   group('with the second ear', () {

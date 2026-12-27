@@ -21,6 +21,16 @@ enum CaptionWriter {
   sammaa,
 }
 
+/// Who corrects the text of our own model.
+enum TextModel {
+  /// Lines stay as they were heard.
+  none,
+
+  /// Gemini reads the text (not the sound) and mends spelling and misheard
+  /// words, with the user's API key.
+  gemini,
+}
+
 /// How Gemini captions a channel.
 enum EngineMode {
   /// Accurate (default): words appear as they are spoken (Gemini Live),
@@ -83,12 +93,16 @@ class EngineSettings {
     this.writer = CaptionWriter.gemini,
     this.server = '',
     this.serverToken = '',
+    this.textModel = TextModel.none,
     this.mode = EngineMode.auto,
     this.check = CheckScope.all,
     this.skipSongs = false,
   });
 
   final CaptionWriter writer;
+
+  /// Corrects what [CaptionWriter.sammaa] wrote.
+  final TextModel textModel;
 
   /// Of Gemini.
   final String apiKey;
@@ -107,6 +121,9 @@ class EngineSettings {
 
   /// Everything is heard a second time.
   bool get checks => writer == CaptionWriter.gemini && mode == EngineMode.auto && apiKey.isNotEmpty;
+
+  /// The text of our own model is corrected.
+  bool get proofreads => writer == CaptionWriter.sammaa && textModel == TextModel.gemini && apiKey.isNotEmpty;
 
   /// How far behind the newest sound a player should be, in seconds, so that
   /// the best text is ready before it is heard; null: nothing is gained.
@@ -163,9 +180,11 @@ CaptionEngine buildEngine(CaptionTarget t, EngineSettings s) {
 
 /// The correction pass for [t], or null when lines are not checked.
 Refiner? buildRefiner(CaptionTarget t, EngineSettings s, RefineResult onResult, {bool heard = false}) {
-  if (!s.checks) return null;
+  if (!s.checks && !s.proofreads) return null;
+  if (s.proofreads) unawaited(routerFor(s).discover());
   return Refiner(
     router: routerFor(s),
+    textOnly: s.proofreads,
     onResult: onResult,
     channel: t.name,
     languages: t.langs.map(languageName).toList(),
