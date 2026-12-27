@@ -47,6 +47,10 @@ def distort(x, scene, key):
     return (0.5 * y / (np.abs(y).max() + 1e-9)).astype(np.float32)
 
 
+def rms(x) -> float:
+    return float(np.sqrt(np.mean(np.square(x)))) if len(x) else 0.0
+
+
 def run(model, rows, scenes, batch_seconds=60.0, memory=None):
     out = []
     for scene in scenes:
@@ -60,7 +64,7 @@ def run(model, rows, scenes, batch_seconds=60.0, memory=None):
             hyps = model.transcribe(clips, [r["lang"] for r in batch], **(dict(memory=memory) if memory else {}))
             each = (time.perf_counter() - t) / len(batch)
             out += [dict(scene=scene, source=r["source"], lang=r["lang"], ref=r["text"], hyp=h,
-                         seconds=r["duration"], took=each) for r, h in zip(batch, hyps)]
+                         seconds=r["duration"], took=each, clip=Path(r["audio"]).name, rms=round(rms(x), 6)) for r, h, x in zip(batch, hyps, clips)]
         print(f"{scene}: {len(rows)} clips done", flush=True)
     return out
 

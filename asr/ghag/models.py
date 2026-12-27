@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from . import LANGS, SAMPLE_RATE
+from .audio import lift
 from .text import letters
 
 WHISPER_LANG = {"ps": "pashto", "fa": "persian", "ar": "arabic", "en": "english"}
@@ -52,7 +53,7 @@ class CtcModel:
 
     def logits(self, clips: list[np.ndarray], langs=None):
         """(batch, frames, vocab) scores and the number of real frames per clip."""
-        x = self.processor(clips, sampling_rate=SAMPLE_RATE, return_tensors="pt", padding=True)
+        x = self.processor([lift(c) for c in clips], sampling_rate=SAMPLE_RATE, return_tensors="pt", padding=True)
         x = {k: v.to(self.device, self.model.dtype) if v.is_floating_point() else v.to(self.device) for k, v in x.items()}
         with self.torch.inference_mode():
             out = self.model(**x).logits

@@ -72,3 +72,14 @@ def test_arabic_and_english_are_written_by_the_model_we_began_with(monkeypatch):
     assert got[2][0].start >= 9.0 and got[3][0].start >= 12.0
     hear(ours, clips[:1], [0.0], ("ar",), memory={"ps": None}, others=first)  # only Arabic is asked for: ours is not needed
     assert len(ours.asked) == 1 and first.asked[-1] == (1, ("ar",))
+
+
+def test_soft_recordings_are_lifted_and_others_left_alone():
+    from ghag.audio import lift
+
+    x = np.random.default_rng(0).normal(0, 0.1, 16000).astype(np.float32)
+    assert lift(x) is x and (lift(x * 0.02) == x * np.float32(0.02)).all()
+    soft = lift(x * 0.001)
+    assert np.isclose(np.sqrt(np.mean(soft**2)), 0.0015, rtol=1e-3) and np.isclose(np.corrcoef(soft, x)[0, 1], 1)
+    assert np.sqrt(np.mean(lift(x * 1e-5) ** 2)) < 1.1e-4  # near silence stays near silence
+    assert not lift(np.zeros(100, np.float32)).any() and len(lift(np.zeros(0, np.float32))) == 0

@@ -29,6 +29,20 @@ def to_16k_mono(x: np.ndarray, sr: int) -> np.ndarray:
     return x.astype(np.float32)
 
 
+def lift(x: np.ndarray, rms: float = 0.0015, most: float = 100.0) -> np.ndarray:
+    """Only the very softest recordings made louder, by 40 dB at most.
+
+    The model levels its input itself, but adds 1e-5 to the power first, so a
+    clip below about -65 dB stays too soft for it: at -80 dB half of the words
+    were wrong instead of three in ten. Real clips at -57 dB gained nothing
+    from being lifted, and are left as they are.
+    """
+    now = float(np.sqrt(np.mean(np.square(x, dtype=np.float64)))) if len(x) else 0.0
+    if not 0 < now < rms:
+        return x
+    return (x * min(rms / now, most)).astype(np.float32)
+
+
 def slice_of(src) -> bytes | None:
     """The bytes behind an address ``file#offset+size``: one clip of many in a file."""
     path, _, where = str(src).rpartition("#")

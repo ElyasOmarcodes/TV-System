@@ -117,7 +117,7 @@ class Shelf:
 def feed(number: int, cfg: dict, queue, stop) -> None:
     """One process: puts (bucket, sound, samples, letters, how many) into ``queue`` until ``stop`` is set."""
     os.environ.setdefault("OMP_NUM_THREADS", "1")
-    from .audio import read_audio
+    from .audio import lift, read_audio
     from .augment import AugmentConfig, Augmenter
     from .train import drop_spans
 
@@ -138,7 +138,7 @@ def feed(number: int, cfg: dict, queue, stop) -> None:
             continue
         for audio, text, *_ in shelf.draw(rng, 16):
             try:
-                x = read_audio(audio)
+                x = lift(read_audio(audio))
                 y = [ids[c] for c in text]
             except Exception as e:  # one bad clip must not end hours of training
                 complained += 1

@@ -309,10 +309,10 @@ class Feeders:
 # ---------------------------------------------------------------- measuring
 def sound_of(job) -> np.ndarray:
     """A clip as it is, or in another scene (``evaluate.distort``)."""
-    from .audio import read_audio
+    from .audio import lift, read_audio
 
     path, scene = job
-    x = read_audio(path)
+    x = lift(read_audio(path))
     if scene != "clean":
         x = distort(x, scene, Path(path).name)
     return (np.clip(x, -1, 1) * 32767).astype(np.int16)

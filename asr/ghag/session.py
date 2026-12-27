@@ -204,7 +204,7 @@ class Session:
         best = self.out / "best/model.safetensors"
         changed = best.stat().st_mtime if best.exists() else 0.0
         with self.lock:
-            for p in (self.out / "log.jsonl", self.out / "report.json", *self.logs.glob("*.log")):
+            for p in (self.out / "log.jsonl", self.out / "report.json", self.out / "letters.json", self.out / "words.json", *self.logs.glob("*.log")):
                 if p.exists():
                     self.api.upload_file(path_or_fileobj=p.read_bytes(), path_in_repo=f"logs/{p.name}", repo_id=self.repo, commit_message=message)
             if changed > self.sent:

@@ -31,7 +31,7 @@ from pathlib import Path
 import numpy as np
 
 from . import SAMPLE_RATE
-from .audio import read_audio
+from .audio import lift, read_audio
 from .augment import AugmentConfig, Augmenter
 from .evaluate import read_manifest
 from .metrics import error_rates
@@ -177,7 +177,7 @@ class BatchDataset:
     def __getitem__(self, i):
         clips, texts = [], []
         for j, r in enumerate(self.batches[i]):
-            x = read_audio(r["audio"])
+            x = lift(read_audio(r["audio"]))
             if self.aug:
                 rng = np.random.default_rng([self.cfg.seed, self.epoch, i, j])
                 x = drop_spans(self.aug(x, rng), rng)
@@ -303,7 +303,7 @@ def evaluate(model, processor, rows, device, batch_seconds):
     model.eval()
     hyps, order = [], []
     for batch in make_batches(rows, batch_seconds, random.Random(0)):
-        x = processor([read_audio(r["audio"]) for r in batch], sampling_rate=SAMPLE_RATE, return_tensors="pt", padding=True)
+        x = processor([lift(read_audio(r["audio"])) for r in batch], sampling_rate=SAMPLE_RATE, return_tensors="pt", padding=True)
         x = {k: v.to(device) for k, v in x.items()}
         with torch.inference_mode():
             ids = model(**x).logits.argmax(-1).cpu()
