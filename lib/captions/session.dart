@@ -89,6 +89,9 @@ class CaptionSession with Observable {
 
   /// The audio of engine pieces not yet in a closed line, by piece id.
   final _pieces = <int, Int16List>{};
+
+  /// The uncertain words of each piece.
+  final _unsure = <int, Set<String>>{};
   int _pieceId = 0;
   final CaptureFactory _capture;
   final DateTime Function() _now;
@@ -370,13 +373,15 @@ class CaptionSession with Observable {
       case InterimText(:final text, :final from, :final to):
         captions.setInterim(_spell(text, sure: false), from: from, to: to);
         _show();
-      case FinalText(:final text, :final lang, :final latency, :final phone, :final audio, :final from, :final to, :final times):
+      case FinalText(:final text, :final lang, :final latency, :final phone, :final audio, :final from, :final to, :final times, :final unsure):
         int? piece;
         // The text model needs no sound: an empty piece marks its lines.
         final sound = audio ?? (_refiner?.textOnly ?? false ? Int16List(0) : null);
         if (sound != null && (_refiner != null || _passage != null)) {
           piece = _pieceId++;
           if (_refiner != null) _pieces[piece] = sound;
+          if (unsure.isNotEmpty) _unsure[piece] = unsure;
+          if (_unsure.length > 40) _unsure.remove(_unsure.keys.first);
           // Pieces that never made it into a line (dropped as repeats).
           if (_pieces.length > 40) _pieces.remove(_pieces.keys.first);
         }
@@ -479,6 +484,7 @@ class CaptionSession with Observable {
       }
     }
     final parts = [for (final id in line.segments) _pieces.remove(id)];
+    final unsure = {for (final id in line.segments) ...?_unsure.remove(id)};
     if (refiner == null || parts.any((p) => p == null) || (!_audible && !checkWhenNotHeard)) {
       if (!byPassage) captions.keep(line.id);
       return;
@@ -492,7 +498,7 @@ class CaptionSession with Observable {
     }
     final i = captions.lines.indexWhere((l) => l.id == line.id);
     final before = i > 0 && captions.lines[i - 1].kind == LineKind.speech ? captions.lines[i - 1].text : '';
-    refiner.add(RefineJob(lineId: line.id, pcm: pcm, liveText: line.text, before: before, phone: line.phone, queuedAt: _now()));
+    refiner.add(RefineJob(lineId: line.id, pcm: pcm, liveText: line.text, before: before, phone: line.phone, unsure: unsure, queuedAt: _now()));
   }
 
   void _onChecked(int lineId, String? text, String? model) {
@@ -686,6 +692,7 @@ class CaptionSession with Observable {
     captions.keepAll();
     _view = CaptionView(lines: captions.lines.length);
     _pieces.clear();
+    _unsure.clear();
     await _writer.close();
     _queue.clear();
     _due = null;

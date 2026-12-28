@@ -53,7 +53,7 @@ class InterimText extends EngineEvent {
 
 /// A finished piece of caption text.
 class FinalText extends EngineEvent {
-  const FinalText(this.text, {this.lang, this.latency, this.phone = false, this.audio, this.from, this.to, this.times, this.model});
+  const FinalText(this.text, {this.lang, this.latency, this.phone = false, this.audio, this.from, this.to, this.times, this.model, this.unsure = const {}});
   final String text;
   final String? lang;
   final Duration? latency;
@@ -72,6 +72,9 @@ class FinalText extends EngineEvent {
 
   /// The model that wrote the text.
   final String? model;
+
+  /// Words the model was not certain of, as [foldWord] writes them.
+  final Set<String> unsure;
 }
 
 /// Connection state, for the UI and for error messages.

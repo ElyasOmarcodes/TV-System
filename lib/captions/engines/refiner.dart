@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import '../careful.dart';
 import '../text_fix.dart';
 import '../types.dart';
 import 'gemini_request.dart';
@@ -17,6 +18,7 @@ class RefineJob {
     required this.liveText,
     this.before = '',
     this.phone = false,
+    this.unsure = const {},
     DateTime? queuedAt,
   }) : queuedAt = queuedAt ?? DateTime.now();
 
@@ -31,6 +33,9 @@ class RefineJob {
   /// The line before, for names and spelling.
   final String before;
   final bool phone;
+
+  /// Words of [liveText] the speech model was not certain of ([foldWord]).
+  final Set<String> unsure;
   final DateTime queuedAt;
 
   /// Models that already answered this line badly.
@@ -186,7 +191,7 @@ class Refiner {
       phone: batch.any((j) => j.phone),
     );
     final body = textOnly
-        ? jsonEncode(proofRequest(model, [for (final j in batch) j.liveText], hints))
+        ? jsonEncode(proofRequest(model, [for (final j in batch) j.liveText], hints, unsure: [for (final j in batch) j.unsure]))
         : await packTranscribe(model, [for (final j in batch) j.pcm], hints, [for (final j in batch) j.liveText]);
     final audio = batch.fold<Duration>(Duration.zero, (s, j) => s + j.length);
     final timeout = const Duration(seconds: 10) + audio * 0.5;
@@ -279,7 +284,10 @@ class Refiner {
     if (textOnly) {
       // Nothing was heard again, so the line's length and most words must stay.
       if ((got - live).abs() > 2 + live * 0.35) return null;
-      return live >= 5 && similarity(j.liveText, t) < 0.35 ? null : t;
+      if (live >= 5 && similarity(j.liveText, t) < 0.35) return null;
+      // Word by word: only what sounds like the caption is taken.
+      final fix = carefully(j.liveText, t, unsure: j.unsure);
+      return fix.strayed ? null : fix.text;
     }
     final seconds = j.pcm.length / kSampleRate;
     // Nobody says more than ~4 words a second.

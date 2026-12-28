@@ -175,9 +175,14 @@ class SammaaEngine implements CaptionEngine {
           from: place(p.first.start),
           to: place(p.last.end),
           times: [for (final w in p) place(w.start)],
+          unsure: {for (final w in p) if (w.sure < unsureBelow) foldWord(w.text)},
         ),
     ];
   }
+
+  /// Below this a word may be another one that sounds alike: about half of
+  /// them were wrong, against one in six of the others.
+  static const unsureBelow = 0.9;
 
   static List<List<SammaaWord>> pieces(List<SammaaWord> words, {int longest = 90}) {
     if (words.isEmpty) return const [];
