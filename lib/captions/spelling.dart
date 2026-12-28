@@ -223,6 +223,8 @@ class PashtoSpeller {
       void look(String sound, double price) {
         for (final x in _sound[sound] ?? const <int>[]) {
           if (x == own) continue;
+          // «…و» is the ending of many («لمنځو»), not a misheard «…ه».
+          if (w.endsWith('و') && _words[x].length == w.length && _words[x].startsWith(w.substring(0, w.length - 1))) continue;
           // It has been seen beside one of its neighbours.
           if (!((l != null && _pairs(l, x) >= 5) || (r != null && _pairs(x, r) >= 5))) continue;
           final g = score(x) - base - price;
