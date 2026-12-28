@@ -131,7 +131,7 @@ bool _mayBecome(List<String> was, List<String> now, Set<String> unsure) {
   // Only marks (a lone «-»).
   if (a.isEmpty || b.isEmpty) return a == b;
   if (_numbers(was) != _numbers(now)) return false;
-  if (_denies(was, now)) return false;
+  if (_denies(was, now) || _opposite(was, now)) return false;
   final (hard, soft) = _changes(a, b);
   final long = math.max(a.length, b.length);
   // It sounds the same.
@@ -192,6 +192,23 @@ bool _denies(List<String> a, List<String> b) {
   // «ندي» and «نه دي», «نشي» and «نه شي» both say it.
   final (one, two) = nx ? (y, x) : (x, y);
   return !(one.startsWith('ن') && two.startsWith('ن') || one.startsWith('ون') && two.startsWith('ون'));
+}
+
+/// Words that sound alike and say the opposite: only the sound can tell them
+/// apart, and the text model has not heard it.
+const _opposites = [
+  ('بدتر', 'بهتر'),
+  ('بدترین', 'بهترین'),
+  ('حلال', 'حرام'),
+  ('حق', 'ناحق'),
+  ('لوړ', 'لږ'),
+  ('زیات', 'کم'),
+  ('ډیر', 'لږ'),
+];
+
+bool _opposite(List<String> a, List<String> b) {
+  final x = {for (final w in a) foldWord(w)}, y = {for (final w in b) foldWord(w)};
+  return _opposites.any((p) => x.contains(p.$1) && y.contains(p.$2) || x.contains(p.$2) && y.contains(p.$1));
 }
 
 // ------------------------------------------------------------------- sounds

@@ -47,6 +47,16 @@ void main() {
     }
   });
 
+  test('a word never becomes its opposite, however unsure', () {
+    const heard = 'هغه بدترین عمل دا دی';
+    expect(fix(heard, 'هغه بهترین عمل دا دی', heard.split(' ')), heard);
+    expect(fix('حلال مال', 'حرام مال', ['حلال']), 'حلال مال');
+  });
+
+  test('full stops and commas are added', () {
+    expect(fix('هغه حج کړی دی زکات یې هم ورکړی دی', 'هغه حج کړی دی، زکات یې هم ورکړی دی.'), 'هغه حج کړی دی، زکات یې هم ورکړی دی.');
+  });
+
   test('digits may be written with other digits', () {
     expect(fix('په 15 کورونو کی', 'په ۱۵ کورونو کې'), 'په ۱۵ کورونو کې');
   });

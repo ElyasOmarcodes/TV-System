@@ -21,6 +21,11 @@ void main() {
     expect(s.fix('د ملي دفاع وزارت سرګندونه کړې ده'), contains('څرګندونه'));
   });
 
+  test('a rare word does not lose a consonant to a common one', () {
+    const t = 'ټوله زندګي په لمنځو کې تېره کړې ده';
+    expect(s.fix(t), t);
+  });
+
   test('right text, Dari, Arabic and English stay as they are', () {
     for (final t in [
       'د کابل ښاروالۍ وایي چې د ښار پاکول به پیل کړي.',

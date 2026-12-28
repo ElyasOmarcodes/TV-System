@@ -240,7 +240,9 @@ class PashtoSpeller {
           final a = p.substring(0, k);
           if (k < p.length) {
             final b = p.substring(k + 1);
-            if (p.length > 4) look('$a$b', 2);
+            // A consonant that was heard is not thrown away («لمنځو», prayers, is
+            // rare in writing, but it is not «لمنو», skirts).
+            if (p.length > 4 && 'اویه'.contains(p[k])) look('$a$b', 2);
             for (var s = 0; s < _sounds.length; s++) {
               if (_sounds[s] != p[k]) look('$a${_sounds[s]}$b', 2);
             }
