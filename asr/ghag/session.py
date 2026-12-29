@@ -2,6 +2,7 @@
 
     python -u -m ghag.session tpu      # Accelerator: TPU v5e-8, nine hours at most
     python -u -m ghag.session gpu      # Accelerator: GPU T4 x2, twelve hours at most
+    python -u -m ghag.session hear     # Accelerator: GPU T4 x2, only writes down the radio; the TPU may train meanwhile
 
 Needs HF_TOKEN (Write); takes MDC_API_KEY for Mozilla's sets. The notebook only
 fetches this code and starts it, so a repair here needs no new notebook.
@@ -479,11 +480,7 @@ def gpu(s: Session):
         with open(s.data / "test.jsonl", "a", encoding="utf-8") as f:
             f.write(own.read_text(encoding="utf-8"))
     if air:
-        # Two models write down what the stations said; only where they agree is it trained on.
-        second = " ".join(f"--second {x}" for x in SECONDS)
-        wait([s.program(f"radio{k + 1}", f"{PY} -u -m ghag.radio hear --repo {air} --model {base} --first {BASE} {second} --out {s.data}/radio --part {k + 1}/{cards} "
-                                         f"--minutes {RADIO_MINUTES}", tries=2, env=dict(CUDA_VISIBLE_DEVICES=str(k))) for k in range(cards)],
-             minutes=RADIO_MINUTES + 25)
+        write_radio(s, air, base, cards, RADIO_MINUTES)
         wait([s.program("radio", f"{PY} -m ghag.radio pack --repo {air} --out {s.data}/radio --packs {s.data}/radio-packs {held}", tries=2)], minutes=30)
 
     def command(attempt, again):
@@ -507,6 +504,29 @@ def gpu(s: Session):
         wait([s.program("test-letters", f"{ask} --out {s.out}/letters.json", env=dict(CUDA_VISIBLE_DEVICES="0")),
               s.program("test-words", f"{ask} --memory --out {s.out}/words.json", env=dict(CUDA_VISIBLE_DEVICES=str(cards - 1)))], everything=True)
         (s.out / "report.json").write_text(json.dumps(joined_report(s.out)), encoding="utf-8")
+
+
+def write_radio(s: Session, air: str, base: str, cards: int, minutes: int) -> bool:
+    """Two models write down what the stations said; only where they agree is it trained on."""
+    second = " ".join(f"--second {x}" for x in SECONDS)
+    return wait([s.program(f"radio{k + 1}", f"{PY} -u -m ghag.radio hear --repo {air} --model {base} --first {BASE} {second} --out {s.data}/radio --part {k + 1}/{cards} "
+                                            f"--minutes {minutes}", tries=2, env=dict(CUDA_VISIBLE_DEVICES=str(k))) for k in range(cards)],
+                minutes=minutes + 25)
+
+
+def hear(s: Session):
+    """Only the writing down. It changes no model, so it asks nobody whether one is being trained."""
+    cards = subprocess.run("nvidia-smi -L", shell=True, capture_output=True, text=True).stdout.count("GPU ")
+    say("graphics cards:", cards)
+    if not cards:
+        raise SystemExit("دلته GPU نشته. ښي لور ته Accelerator → GPU T4 x2 وټاکئ او بیا یې وچلوئ.")
+    if not (air := radio(s)):
+        raise SystemExit("د راډیو ثبتونه ونه موندل شول.")
+    base, ours = s.model(BASE)
+    if not ours:
+        raise SystemExit("ستاسو روزل شوی موډل ونه موندل شو.")
+    good = write_radio(s, air, base, cards, max(10, int(s.left() * 60) - 30))
+    say("پای. د راډیو متنونه خوندي شول." if good else "پای، خو یوه برخه پاتې شوه. دا لاګ راولېږئ.")
 
 
 def choose(s: Session, base: str) -> tuple[str, int]:
@@ -539,7 +559,7 @@ def tell_class(s: Session):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("kind", choices=("tpu", "gpu"))
+    p.add_argument("kind", choices=("tpu", "gpu", "hear"))
     p.add_argument("--hours", type=float, help="how long the whole session may take")
     p.add_argument("--big", action="store_true", help="the TPU trains three billion weights instead of one")
     a = p.parse_args(argv)
@@ -550,6 +570,9 @@ def main(argv=None):
     os.environ.setdefault("HF_HOME", str(work / "hf"))
     from huggingface_hub import HfApi
 
+    if a.kind == "hear":
+        hear(Session("gpu", a.hours or 4.2, HfApi(), work))
+        return
     s = Session(a.kind, a.hours or (8.6 if a.kind == "tpu" else 11.3), HfApi(), work, a.big and a.kind == "tpu")
     s.claim()
     try:

@@ -314,3 +314,27 @@ def test_what_takes_too_long_is_given_up(session, capsys):
     p = session.program("videos", f"exec {PY} -c 'import time; time.sleep(60)'")
     assert not S.wait([p], every=0.01, minutes=0.002)
     assert p.process.wait(5) and "going on without videos" in capsys.readouterr().out
+
+
+def test_writing_down_radio_leaves_the_training_alone(session, monkeypatch):
+    """The TPU may train meanwhile: nothing is claimed, trained or uploaded."""
+    asked = {}
+
+    class Pretend:
+        def __init__(self, name, cmd, folder, tries=1, env=None):
+            asked[name], self.name = (understood(cmd, monkeypatch), env), name
+
+        def look(self, everything=False):
+            return "done"
+
+    monkeypatch.setattr(S, "Program", Pretend)
+    monkeypatch.setattr(S.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout="GPU 0: T4\nGPU 1: T4\n"))
+    monkeypatch.setattr(S.Session, "model", lambda self, base: ("ours", True))
+    monkeypatch.setattr(S.Session, "mark", lambda self, at: pytest.fail("this is not a training"))
+    monkeypatch.setattr(session.api, "repo_exists", lambda repo, repo_type: True, raising=False)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(HfApi=lambda: session.api))
+    monkeypatch.setattr(S, "Session", lambda kind, hours, api, work: (setattr(session, "hours", hours), session)[1])
+    monkeypatch.setenv("HF_TOKEN", "x")
+    S.main(["hear"])
+    assert set(asked) == {"radio1", "radio2"} and asked["radio2"][1] == dict(CUDA_VISIBLE_DEVICES="1")
+    assert asked["radio1"][0].model == "ours" and 200 < asked["radio1"][0].minutes < 225  # with what comes after, under five hours

@@ -63,6 +63,22 @@ TRAIN = [
     ("code", """sh(f'{sys.executable} -u -m ghag.session gpu')"""),
 ]
 
+HEAR = [
+    ("md", """# سمّاع — د راډیو د پاتې ثبتونو لیکل
+
+دا کتابچه موډل **نه روزي**. یوازې د راډیو هغه ثبتونه پر متن بدلوي چې لا نه دي لیکل شوي. نو د TPU له روزنې سره یو ځای چلېدلی شي.
+
+**مخکې له پیله:**
+
+1. `Session options` → `Accelerator` → **GPU T4 x2**، او `Internet` → **On**.
+2. `Add-ons` → `Secrets` → د `HF_TOKEN` مخې ته نښه ولګوئ.
+3. `Save Version` → **Save & Run All (Commit)** → `Save`.
+
+شاوخوا ۲ تر ۳ ساعته چلېږي، تر ۴ ساعتو او ۱۲ دقیقو مخکې پخپله ودرېږي، او هر څه ستاسو په شخصي Hugging Face کې ساتي (`ghag-radio`)."""),
+    ("code", START + """sh(f'{sys.executable} -m pip install -q -e .[train,mozilla,dev]')"""),
+    ("code", """sh(f'{sys.executable} -u -m ghag.session hear')"""),
+]
+
 SPACE = [
     ("md", """# سمّاع — موډل په Hugging Face کې چالانول
 
@@ -113,5 +129,6 @@ def notebook(name: str, parts: list, accelerator: str | None = None):
 if __name__ == "__main__":
     notebook("kaggle_tpu.ipynb", TPU, "TPU")
     notebook("kaggle_train.ipynb", TRAIN, "GPU")
+    notebook("kaggle_hear.ipynb", HEAR, "GPU")
     notebook("kaggle_space.ipynb", SPACE)
     notebook("kaggle_radio.ipynb", RADIO)

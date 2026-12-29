@@ -115,6 +115,7 @@
 | `ghag/lessons.py` | منل شوي کارونه د Kaggle ناستې ته وړي، او پایله یې بېرته پروګرام ته لیکي |
 | `notebooks/kaggle_tpu.ipynb` | قوي روزنه، د وړیا TPU لپاره |
 | `notebooks/kaggle_train.ipynb` | همدا روزنه د وړیا GPU لپاره |
+| `notebooks/kaggle_hear.ipynb` | یوازې د راډیو ثبتونه لیکي (GPU)؛ موډل نه روزي |
 | `notebooks/kaggle_space.ipynb` | روزل شوی موډل په یوه تڼۍ Hugging Face ته وړي |
 
 ## ۳. ډیټا
