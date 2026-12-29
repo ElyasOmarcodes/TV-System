@@ -117,12 +117,14 @@ class SammaaServer {
     }
   }
 
-  /// Why the Space does not answer, as Hugging Face says it.
-  Future<SammaaError> _why(String or) async {
+  Future<SammaaError> _why(String or) => trouble(_client, base, token, or);
+
+  /// Why the Space at [base] does not answer, as Hugging Face says it; else [or].
+  static Future<SammaaError> trouble(http.Client client, Uri base, String token, String or) async {
     if (!base.host.endsWith('.hf.space')) return SammaaError(or);
     try {
-      final id = (await _hub(_client, '/api/spaces/by-subdomain/${base.host.split('.').first}', token))['id'];
-      final stage = '${(await _hub(_client, '/api/spaces/$id/runtime', token))['stage']}';
+      final id = (await _hub(client, '/api/spaces/by-subdomain/${base.host.split('.').first}', token))['id'];
+      final stage = '${(await _hub(client, '/api/spaces/$id/runtime', token))['stage']}';
       return switch (stage) {
         'SLEEPING' || 'APP_STARTING' || 'RUNNING_APP_STARTING' => const SammaaError('سرور ویده و؛ ویښېږي. یوه یا دوه دقیقې وخت نیسي…'),
         'BUILDING' || 'RUNNING_BUILDING' => const SammaaError('سرور جوړېږي؛ څو دقیقې وخت نیسي…'),
@@ -141,8 +143,14 @@ class SammaaServer {
 
   /// The address of the server the user means: what they typed (an address,
   /// a page on huggingface.co, or `name/space`), or, when they typed
-  /// nothing, the Space "sammaa" of the token's owner.
-  static Future<String> find(String typed, String token, {http.Client? client}) async {
+  /// nothing, the Space [name] of the token's owner.
+  static Future<String> find(
+    String typed,
+    String token, {
+    http.Client? client,
+    String name = 'sammaa',
+    String missing = 'ستاسو په Hugging Face حساب کې د سمّاع سرور لا نشته. لومړی یې د Kaggle په نوټبوک جوړ کړئ.',
+  }) async {
     final c = client ?? http.Client();
     try {
       final t = typed.trim();
@@ -165,9 +173,9 @@ class SammaaServer {
         me = const {};
       }
       final own = space.isEmpty;
-      if (own) space = '${me['name']}/sammaa';
+      if (own) space = '${me['name']}/$name';
       final page = await _hub(c, '/api/spaces/$space', token,
-          missing: own ? 'ستاسو په Hugging Face حساب کې د سمّاع سرور لا نشته. لومړی یې د Kaggle په نوټبوک جوړ کړئ.' : '«$space» په Hugging Face کې ونه موندل شو.');
+          missing: own ? missing : '«$space» په Hugging Face کې ونه موندل شو.');
       final host = page['host'];
       if (host == null) throw SammaaError('سرور «$space» لا نه دی چمتو. په Hugging Face کې یې پاڼه وګورئ.');
       return '$host';

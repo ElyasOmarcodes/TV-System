@@ -11,6 +11,7 @@ import 'listenable.dart';
 import 'live_page.dart';
 import 'rules_page.dart';
 import 'settings_page.dart';
+import 'teach/teach_page.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -19,11 +20,12 @@ final _items = <BarItem>[
   BarItem('لایو', Icons.subtitles_outlined, Icons.subtitles_rounded, badge: (i) => _LiveBadge(child: i)),
   BarItem('خبرداري', Icons.notifications_none_rounded, Icons.notifications_rounded, badge: (i) => _AlertBadge(child: i)),
   const BarItem('اصول', Icons.rule_outlined, Icons.rule_rounded),
+  BarItem('ښوونه', Icons.school_outlined, Icons.school_rounded, badge: (i) => _TeachBadge(child: i)),
   const BarItem('تنظیمات', Icons.tune_outlined, Icons.tune_rounded),
 ];
 
-/// Five places: channels, live text of several channels, warnings, rules,
-/// settings. A side bar on desktop, a floating glass bar on phones.
+/// Six places: channels, live text of several channels, warnings, rules,
+/// teaching our model, settings. A side bar on desktop, a floating glass bar on phones.
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
 
@@ -47,7 +49,7 @@ class _AppShellState extends State<AppShell> {
     super.dispose();
   }
 
-  static const _pages = [ChannelsPage(), LivePage(), AlertsPage(), RulesPage(), SettingsPage()];
+  static const _pages = [ChannelsPage(), LivePage(), AlertsPage(), RulesPage(), TeachPage(), SettingsPage()];
 
   @override
   Widget build(BuildContext context) {
@@ -203,7 +205,7 @@ class _PageSlotState extends State<_PageSlot> with SingleTickerProviderStateMixi
   }
 }
 
-/// The desktop side bar: the brand, five places with a sliding marker, and
+/// The desktop side bar: the brand, six places with a sliding marker, and
 /// the light or dark look. Icons alone on narrower windows.
 class _Side extends StatelessWidget {
   const _Side({required this.selected, required this.onSelect, required this.open});
@@ -324,6 +326,22 @@ class _AlertBadge extends StatelessWidget {
     return LiveBuilder(
       listenable: ObservableListenable(alerts),
       builder: (context, _) => _count(context, alerts.unseen, AppColors.live, child),
+    );
+  }
+}
+
+/// How many clips wait for the owner of the class.
+class _TeachBadge extends StatelessWidget {
+  const _TeachBadge({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final teacher = AppScope.of(context).teacher;
+    return ListenableBuilder(
+      listenable: teacher,
+      builder: (context, _) => _count(context, teacher.me?.toJudge ?? 0, AppColors.saffronInk, child),
     );
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 import '../captions/capture/capture.dart';
@@ -11,6 +12,7 @@ import '../rules/alert.dart';
 import '../rules/alert_store.dart';
 import '../rules/judge.dart';
 import '../rules/rule_watch.dart';
+import '../teach/teacher.dart';
 import 'catalog.dart';
 import 'channel.dart';
 import 'player.dart';
@@ -25,7 +27,10 @@ class AppServices {
     required this.hub,
     this.transcriptDir,
     String? alertDir,
-  }) : alerts = AlertStore(dir: alertDir) {
+    String? teachDir,
+    http.Client? teachClient,
+  })  : alerts = AlertStore(dir: alertDir),
+        teacher = Teacher(settings, dir: teachDir, client: teachClient) {
     hub.router = _route;
     watch = RuleWatch(
       hub: hub,
@@ -64,6 +69,9 @@ class AppServices {
   /// Warnings the user's rules made, and what makes them.
   final AlertStore alerts;
   late final RuleWatch watch;
+
+  /// This person's place in the class where people teach our model.
+  final Teacher teacher;
 
   /// The newest warning that asks for attention.
   final newAlert = ValueNotifier<Alert?>(null);
@@ -136,6 +144,11 @@ class AppServices {
     }
   }
 
+  /// Something else is to be heard now (a clip, or the microphone).
+  void quiet() {
+    if (player.status.value == PlayerStatus.playing || player.status.value == PlayerStatus.buffering) unawaited(player.toggle());
+  }
+
   /// The user wants this text to stay when another channel is opened.
   void pin(String id) {
     if (_follows == id) _follows = null;
@@ -168,7 +181,7 @@ class AppServices {
 
 /// The places of the app.
 abstract final class Tabs {
-  static const home = 0, live = 1, alerts = 2, rules = 3, settings = 4;
+  static const home = 0, live = 1, alerts = 2, rules = 3, teach = 4, settings = 5;
 }
 
 class RelayRoute implements AudioRoute {

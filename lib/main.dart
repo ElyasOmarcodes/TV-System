@@ -48,6 +48,7 @@ Future<void> main() async {
     hub: CaptionHub(settings: () => settings.engine, transcriptDir: transcripts),
     transcriptDir: transcripts,
     alertDir: base == null ? null : '$base${_sep}alerts',
+    teachDir: base == null ? null : '$base${_sep}teach',
   );
   runApp(TvSystemApp(services: services));
   unawaited(catalog.refresh(settings.prefs));
