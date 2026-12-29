@@ -160,7 +160,7 @@ def hear_once(model, clips: list[np.ndarray], offsets: list[float], langs=None, 
                 own = words if len(parts) == 1 else [w for w in words if at - 1e-6 <= w.start < end - 1e-6]
                 if lang in ("ps", "fa"):
                     own = recall(model, heard.part(a, b), own, frame, at, memory, lang)
-                    if lang == "ps" and others and {"ps", "fa"} <= set(langs) and len(own) > 2 and (odd := oddness(own, memory["ps"])) > ODD:
+                    if lang == "ps" and others and {"ps", "fa"} <= set(langs) and len(own) > 3 and (odd := oddness(own, memory["ps"])) > ODD:
                         doubt.append((i, k, a, b, frame, odd))
                 elif lang and others:
                     foreign.setdefault(lang, []).append((i, k, a, b, frame))

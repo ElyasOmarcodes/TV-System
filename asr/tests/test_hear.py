@@ -130,7 +130,7 @@ def test_dari_in_the_guise_of_pashto_is_written_by_the_model_we_began_with(monke
     monkeypatch.setattr(H, "oddness", lambda words, memory: memory)
     asked = []
     monkeypatch.setattr(H, "as_dari", lambda first, clips, at, memory: asked.append(at) or [hear(FakeCtc(), [say("نن ښه سلام")], at)[0]])
-    first, x = FakeCtc(), say("سلام ښه نن")
+    first, x = FakeCtc(), say("سلام ښه نن هو")
     got = hear(FakeCtc(), [x], [3.0], memory={"ps": odd, "fa": dari}, others=first)[0]
-    assert " ".join(w.text for w in got) == ("نن ښه سلام" if wins else "سلام ښه نن") and got[0].start >= 3
+    assert " ".join(w.text for w in got) == ("نن ښه سلام" if wins else "سلام ښه نن هو") and got[0].start >= 3
     assert asked == ([[3.0]] if odd > H.ODD else [])  # usual Pashto costs nothing more
