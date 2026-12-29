@@ -406,3 +406,30 @@ def write(path, words: list[str], one, pairs, pair, threes, three, spare=(0.6, 0
              pair=small(p2), pair_rest=small(rest2), threes=split(threes), three=small(p3))
     Path(path).write_bytes(lzma.compress(f.getvalue(), preset=6))
     return dict(words=len(words), pairs=len(pairs), threes=len(threes), megabytes=round(Path(path).stat().st_size / 1e6, 1))
+
+
+ENDINGS = "ها های هایی هایش هایم هایت هایمان هایتان هایشان ای ی تر ترین اند ام اش ات".split()
+
+
+def apart(text: str, words: Words) -> str:
+    """Persian that has lost the thin spaces inside its words, «میکرد» and «بچههای», written as our labels are: «می کرد», «بچه های».
+
+    A word is taken apart where its two parts are usual and the whole is not. After a letter that never joins the
+    next one, as in «شهرها», nothing was lost.
+    """
+    def cost(w):
+        return float(words.one[words.numbers[w]]) if w in words.numbers else 17.0
+
+    def one(w):
+        found = [(cost(w), w)]
+        for a in ("نمی", "می"):
+            if w.startswith(a) and len(w) > len(a) + 1:
+                found.append((cost(w[len(a) :]) + 1, f"{a} {w[len(a):]}"))
+        for b in ENDINGS:
+            a = w[: -len(b)]
+            # «ی» and «ای» stand apart only after a silent ه: «همه ی», «خانه ای».
+            if w.endswith(b) and len(a) > 2 and a[-1] not in "اآدذرزژو" and (b[0] == "ه" or a.endswith("ه")):
+                found.append((cost(a) + 1, f"{a} {b}"))
+        return min(found)[1]
+
+    return " ".join(map(one, text.split()))

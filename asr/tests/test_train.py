@@ -37,8 +37,8 @@ def test_pashto_must_not_be_paid_for_by_dari():
     start = wer(ps=23.0, fa=22.0, ar=8.5, en=11.3)
     assert fair_score(wer(ps=20.0, fa=13.0, ar=8.7, en=11.3), start) == 20.0  # what Dari gains is not set off
     assert fair_score(wer(ps=20.0, fa=24.0, ar=8.5, en=11.3), start) == 21.7
-    assert fair_score(wer(ps=20.0, fa=22.0, ar=14.0, en=16.0), start) == 20.0  # the model we began with writes these two
-    assert fair_score(wer(ps=20.0, fa=22.0, ar=30.0, en=11.3), start) == 31.5  # but it must still be known as Arabic
+    assert fair_score(wer(ps=20.0, fa=22.0, ar=9.0, en=11.8), start) == 20.0  # within what chance moves
+    assert fair_score(wer(ps=20.0, fa=22.0, ar=14.0, en=16.0), start) == 29.2  # nor by Arabic and English
     assert fair_score(wer(ps=20.0), start) == 20.0
 
 
@@ -69,11 +69,11 @@ def test_other_languages_keep_their_share_next_to_much_pashto():
 
     from ghag.train import balance
 
-    hours = {"ps": 460, "fa": 40, "ar": 31, "en": 5.5}
+    hours = {"ps": 460, "fa": 130, "ar": 36, "en": 62}
     rows = [dict(lang=l, duration=360.0) for l, h in hours.items() for _ in range(int(h * 10))]
     out = balance(rows, TrainConfig().lang_share, random.Random(0))
     share = {l: sum(r["lang"] == l for r in out) / len(out) for l in hours}
-    assert 0.16 < share["fa"] < 0.2 and share["ar"] > 0.04 and share["en"] > 0.04 and 0.7 < share["ps"] < 0.75
+    assert 0.18 < share["fa"] < 0.22 and share["ar"] > 0.08 and share["en"] > 0.08 and 0.58 < share["ps"] < 0.63
 
 
 @pytest.fixture()

@@ -7,7 +7,7 @@ manifest rows, whose ``audio`` is an address inside the .bin
 (``audio.slice_of``). Packs are finished one by one and in parallel, so a
 training run may start on the first ones while the rest are still coming.
 
-Three public collections, all without a daily limit:
+Six public collections, all without a daily limit:
 
 - ``cv26``: Common Voice 26 Pashto, the official split: 247,000 different
   sentences, 302 hours (kaggle.com/datasets/karimnaimy/pashto-common-voice-26-0-preprocessed).
@@ -17,6 +17,11 @@ Three public collections, all without a daily limit:
 - ``libri``: LibriSpeech's first hundred hours of English
   (huggingface.co/datasets/openslr/librispeech_asr). Without it eight hours of
   English would be repeated until the model knows them by heart.
+- ``neyshekar``: 90 hours of Persian, written with care (CC0, huggingface.co/datasets/shekar-ai/Neyshekar).
+- ``facv``: up to 324 hours of Common Voice 25 Persian (huggingface.co/datasets/Peacockery/farsi-asr-corpus-v4;
+  its other parts are left alone, because a commercial service wrote their texts).
+- ``arcv``: Arabic of Common Voice 18 that more people approved than refused
+  (huggingface.co/datasets/MohamedRashad/common-voice-18-arabic).
 """
 
 from __future__ import annotations
@@ -41,6 +46,9 @@ CV26 = "https://www.kaggle.com/api/v1/datasets/download/karimnaimy/pashto-common
 CV26_PARTS = {"train": 60, "dev": 6, "test": 6}
 CV24 = "hf://Adnan666/pashto-cv24-1m-processed/"
 LIBRI = [f"hf://openslr/librispeech_asr/clean/train.100/{i:04d}.parquet" for i in range(14)]
+NEYSHEKAR = [f"hf://shekar-ai/Neyshekar/data/train-{i:05d}-of-00022.parquet" for i in range(22)]
+FACV = [f"hf://Peacockery/farsi-asr-corpus-v4/version=0/corpus=common_voice_25_0/split=train/language=fas_Arab/part-{i:05d}.parquet" for i in range(287)]
+ARCV = [f"hf://MohamedRashad/common-voice-18-arabic/data/other-{i:05d}-of-00003.parquet" for i in range(3)]
 CV24_PARTS = [f"chunk_refined_1m_v1_{c}/train-{i:05d}-of-00006.parquet" for i in range(6) for c in range(50)]
 WHISPER_TOKENIZER = "https://huggingface.co/openai/whisper-small/resolve/main/tokenizer.json"  # public, needs no token
 MIN_S, MAX_S = 0.8, 20.0
@@ -162,6 +170,36 @@ def libri_clips(path):
             yield r["id"], (read_audio(r["audio"]["bytes"]) * 32767).astype(np.int16), r["text"].lower()
 
 
+def sound_clips(path, columns=("audio", "text"), wanted=lambda r: True, votes=()):
+    """Any parquet file with sound files and their texts. A clip that cannot be read is left out."""
+    import pyarrow.parquet as pq
+
+    from .audio import read_audio
+
+    n = 0
+    for b in pq.ParquetFile(path).iter_batches(batch_size=100, columns=[*columns, *votes]):
+        for r in b.to_pylist():
+            n += 1
+            if not wanted(r):
+                continue
+            data = r[columns[0]]
+            data = data["bytes"] if isinstance(data, dict) else np.array(data, np.int8).tobytes()
+            try:
+                x = read_audio(data)
+            except Exception:
+                continue
+            yield f"{Path(path).stem}-{n}", (np.clip(x, -1, 1) * 32767).astype(np.int16), r[columns[1]] or ""
+
+
+def persian_clips(path):
+    """The texts of ``facv`` have lost the thin spaces inside the words."""
+    from .words import apart, memory
+
+    words = memory("fa")
+    for name, x, text in sound_clips(path, ("audio_bytes", "text")):
+        yield name, x, apart(clean(text, "fa"), words) if not reject_reason(text, "fa") else text
+
+
 def make(job: dict) -> dict:
     """One file of a collection into one pack."""
     dst, src, held = Path(job["dst"]), job["src"], job["held"]
@@ -176,6 +214,13 @@ def make(job: dict) -> dict:
             return write_pack(dst, arrow_clips(src), held, "ps", "cv26", "CC-BY-SA-4.0")
         if job["kind"] == "libri":
             return write_pack(dst, libri_clips(src), held, "en", "libri", "CC-BY-4.0")
+        if job["kind"] == "neyshekar":
+            return write_pack(dst, sound_clips(src), held, "fa", "neyshekar", "CC0-1.0")
+        if job["kind"] == "facv":
+            return write_pack(dst, persian_clips(src), held, "fa", "facv", "CC0-1.0")
+        if job["kind"] == "arcv":
+            liked = sound_clips(src, ("audio", "sentence"), lambda r: r["up_votes"] > r["down_votes"], ("up_votes", "down_votes"))
+            return write_pack(dst, liked, held, "ar", "arcv", "CC0-1.0")
         return write_pack(dst, parquet_clips(src, job["tokenizer"]), held, "ps", "cv24", "CC0-1.0")
     finally:
         if mine:
@@ -260,6 +305,10 @@ def main(argv=None):
     p.add_argument("--cv24", type=int, default=0, metavar="N", help="how many of its 300 files, 3.8 h each")
     p.add_argument("--cv24-from", type=int, default=0, metavar="N", help="the first of them; after the last comes the first again")
     p.add_argument("--libri", type=int, default=0, metavar="N", help="how many of its 14 files, 7 h each")
+    p.add_argument("--neyshekar", type=int, default=0, metavar="N", help="how many of its 22 files, 4 h each")
+    p.add_argument("--facv", type=int, default=0, metavar="N", help="how many of its 287 files, 1.1 h each")
+    p.add_argument("--facv-from", type=int, default=0, metavar="N")
+    p.add_argument("--arcv", type=int, default=0, metavar="N", help="how many of its 3 files")
     p.add_argument("--room", type=float, default=5.0, metavar="GB", help="stop when the disk has no more than this left")
     p.add_argument("--most", type=float, metavar="GB", help="stop when the folder --within holds this much")
     p.add_argument("--within", type=Path, help="the folder counted for --most; by default the one of the packs")
@@ -285,6 +334,10 @@ def main(argv=None):
         names = [(k % len(CV24_PARTS), CV24_PARTS[k % len(CV24_PARTS)]) for k in range(a.cv24_from, a.cv24_from + min(a.cv24, len(CV24_PARTS)))]
         jobs += [dict(kind="cv24", src=CV24 + x, dst=str(a.out / f"cv24-{i:03d}"), held=str(held), tokenizer=tok) for i, x in names]
     jobs += [dict(kind="libri", src=x, dst=str(a.out / f"libri-{i:03d}"), held=str(held)) for i, x in enumerate(LIBRI[: a.libri])]
+    jobs += [dict(kind="neyshekar", src=x, dst=str(a.out / f"neyshekar-{i:03d}"), held=str(held)) for i, x in enumerate(NEYSHEKAR[: a.neyshekar])]
+    jobs += [dict(kind="facv", src=FACV[k % len(FACV)], dst=str(a.out / f"facv-{k % len(FACV):03d}"), held=str(held))
+             for k in range(a.facv_from, a.facv_from + min(a.facv, len(FACV)))]
+    jobs += [dict(kind="arcv", src=x, dst=str(a.out / f"arcv-{i:03d}"), held=str(held)) for i, x in enumerate(ARCV[: a.arcv])]
     random.Random(0).shuffle(jobs)  # some of each from the start
     run(jobs, a.workers, a.room, a.rounds, most=(a.within or a.out, a.most) if a.most else None)
 

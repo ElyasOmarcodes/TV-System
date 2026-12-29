@@ -34,6 +34,9 @@ REPOS = dict(tpu="ghag-ps-1b-gpu", gpu="ghag-ps-1b-gpu", big="ghag-ps-3b")
 MARK = "logs/training.json"  # who trains the model now
 STALE = 45 * 60  # a machine that has not said so for this long was ended
 CV24_FILES = 80  # some 300 hours: what two T4s hear of Pashto in one session, beside the rest
+RADIO = "ghag-radio"  # the private recordings of ``record.py``
+RADIO_MINUTES = 100  # how long the graphics cards may write down radio in one session
+SECONDS = ("ps=whisper:uzair0/Katib-ASR", "others=whisper:openai/whisper-large-v3-turbo")  # they must agree with ours, see ``radio.py``
 SMALL_BASE = "hf-audio/omniasr-ctc-300m-v2"
 NOISE = ("Loading weights", "it/s]", "Fetching ", "UserWarning", "warnings.warn", "FutureWarning", "Warning: You are sending")
 
@@ -344,6 +347,21 @@ def mozilla_sets(s: Session, names: str) -> list[Program]:
     return []
 
 
+def radio(s: Session) -> str | None:
+    """The user's recordings of radio, if there are any."""
+    repo = f"{s.repo.split('/')[0]}/{RADIO}"
+    try:
+        return repo if s.api.repo_exists(repo, repo_type="dataset") else None
+    except Exception as e:
+        say(f"WARNING: no radio: {type(e).__name__}: {str(e)[:200]}")
+        return None
+
+
+def persian(files: int) -> str:
+    """Other files of the large Persian collection in every session."""
+    return f"--neyshekar 11 --facv {files} --facv-from {files * int(time.time() // 43200) % 287} --arcv 3"
+
+
 def join(data: Path) -> dict[str, int]:
     """One manifest for each split from those of all collections; a text of a test is in no training clip."""
     from .data import cap_repeats, separate
@@ -378,7 +396,7 @@ def tpu(s: Session):
     # Mozilla's sets and the models we save come later and need about 12 GB more.
     most = 100 if str(s.work).startswith("/dev/shm") else 28
     # Other speech in every session, as for the GPU, but from the other end.
-    much = f"--cv26 web --cv24 120 --cv24-from {(150 + 120 * int(time.time() // 43200)) % 300} --libri 4"
+    much = f"--cv26 web --cv24 120 --cv24-from {(150 + 120 * int(time.time() // 43200)) % 300} --libri 8 {persian(80)}"
     sets, beside = open_sets(s), []
 
     def then_packs():
@@ -388,6 +406,9 @@ def tpu(s: Session):
             say("WARNING: going on with the collections that are there")
         for raw in Path(os.environ.get("HF_HOME", s.work / "hf")).glob("hub/datasets--*"):
             shutil.rmtree(raw, ignore_errors=True)  # their clips have been written anew
+        if air := radio(s):  # what the graphics cards wrote down
+            held = " ".join(f"--held {p}" for k in ("dev", "test") for p in sorted(s.data.glob(f"*/{k}.jsonl")))
+            beside.append(s.program("radio", f"{PY} -m ghag.radio pack --repo {air} --out {s.data}/radio --packs {packs} {held}", tries=2))
         beside.append(s.program("packs", f"{PY} -m ghag.packs --out {packs} {much} --room 15 --within {s.work} --most {most} "
                                          f"--workers {min(10, cores)}", tries=4))
 
@@ -424,19 +445,29 @@ def gpu(s: Session):
     held = f"--held {s.data}/dev.jsonl --held {s.data}/test.jsonl"
     # Other speech in every session: all 60 files of cv26 have been heard, cv24 has 300.
     at = CV24_FILES * int(time.time() // 43200) % 300 if ours else 0
-    much = f"--cv24 {CV24_FILES} --cv24-from {at} --libri 4" if ours else "--cv26 web --libri 4"
+    air = radio(s) if ours else None
+    # With radio less is read aloud: of that our model has learnt what there is to learn.
+    much = f"--cv24 {25 if air else CV24_FILES} --cv24-from {at} --libri 8 {persian(40)}" if ours else f"--cv26 web --libri 4 {persian(20)}"
     beside = [s.program("packs", f"{PY} -m ghag.packs --out {s.data}/packs {much} --workers 4 --room 12 --rounds 2 {held}", tries=2)]
     cut = [s.program(f"cut{k + 1}", f"{PY} -m ghag.align --model {SMALL_BASE} --part {k + 1}/{cards} --manifest {s.data}/train.jsonl "
                                     f"--manifest {s.data}/dev.jsonl --out {s.data}/cut-{k + 1} --clips {s.data}/cut", tries=2,
                      env=dict(CUDA_VISIBLE_DEVICES=str(k))) for k in range(cards)]
     if not wait([*cut, *beside], minutes=75):
         say("WARNING: going on with what is there")
+    if air:
+        # Two models write down what the stations said; only where they agree is it trained on.
+        second = " ".join(f"--second {x}" for x in SECONDS)
+        wait([s.program(f"radio{k + 1}", f"{PY} -u -m ghag.radio hear --repo {air} --model {base} {second} --out {s.data}/radio --part {k + 1}/{cards} "
+                                         f"--minutes {RADIO_MINUTES}", tries=2, env=dict(CUDA_VISIBLE_DEVICES=str(k))) for k in range(cards)],
+             minutes=RADIO_MINUTES + 25)
+        wait([s.program("radio", f"{PY} -m ghag.radio pack --repo {air} --out {s.data}/radio --packs {s.data}/radio-packs {held}", tries=2)], minutes=30)
 
     def command(attempt, again):
         dev = f"{s.data}/dev-cut.jsonl"
         Path(dev).write_text("".join(Path(p).read_text(encoding="utf-8") for p in sorted(glob.glob(f"{s.data}/cut-*/dev.jsonl"))), encoding="utf-8")
         # Conversations, interviews and broadcasts are few beside the sentences read aloud, so they are heard three times, each time in another scene.
-        train = 3 * sorted(glob.glob(f"{s.data}/cut-*/train.jsonl")) + sorted(glob.glob(f"{s.data}/packs/*.jsonl"))
+        train = (3 * (sorted(glob.glob(f"{s.data}/cut-*/train.jsonl")) + sorted(glob.glob(f"{s.data}/radio-packs/*.jsonl")))
+                 + sorted(glob.glob(f"{s.data}/packs/*.jsonl")))
         lot = max(8, int(seconds * 0.75 ** (attempt - 1)))
         lr = (2e-5 if ours else 3e-5) * (0.5 if again else 1)
         return (f"accelerate launch {'--multi_gpu ' if cards > 1 else ''}--num_processes {cards} -m ghag.train {plan} --set out={s.out} "

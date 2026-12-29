@@ -45,7 +45,7 @@ class TrainConfig:
     out: str = "out/ps-300m"
     # Share of each language in an epoch's hours. A little of Arabic and English
     # is enough to go on telling them apart; the untouched model writes them.
-    lang_share: dict = field(default_factory=lambda: {"ps": 0.72, "fa": 0.18, "ar": 0.05, "en": 0.05})
+    lang_share: dict = field(default_factory=lambda: {"ps": 0.60, "fa": 0.20, "ar": 0.10, "en": 0.10})
     max_steps: int = 10000
     max_hours: float = 11.0
     lr: float = 5e-5
@@ -143,9 +143,8 @@ def dev_score(metrics: dict, lang: str = "ps") -> float:
     return round(sum(own) / len(own), 2)
 
 
-# Points of WER a language may lose. Arabic and English are written by the model we began with (``ghag/hear.py``);
-# ours only has to tell them apart. Nobody else writes Dari.
-SLACK = {"fa": 0.3, "ar": 10.0, "en": 10.0}
+# Points of WER a language may lose in one session before that counts against the model like lost Pashto.
+SLACK = {"fa": 0.3, "ar": 0.5, "en": 0.5}
 
 
 def fair_score(metrics: dict, start: dict) -> float:

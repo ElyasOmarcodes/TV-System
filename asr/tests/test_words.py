@@ -143,3 +143,11 @@ def test_the_real_memory_knows_pashto_from_its_neighbours():
         assert W.tongue(other, other, W.memories()) is None
     n = m.numbers
     assert m.chance(n["د"], n["افغانستان"], n["د"]) > m.chance(n["د"], n["افغانستان"], n["زما"])
+
+
+def test_persian_words_get_their_lost_spaces_back():
+    fa = W.memory("fa")
+    assert W.apart("او ورق جور میکند و کسی متوجه نمیشود", fa) == "او ورق جور می کند و کسی متوجه نمی شود"
+    assert W.apart("تندیسهای برنزی بچهها رفتهاند همهی", fa) == "تندیس های برنزی بچه ها رفته اند همه ی"
+    right = "آنها در شهرها و روزهای سرد میان مردم تهی دست بودند"  # «شهرها» never had a space, and «میان» is a word
+    assert W.apart(right, fa) == right
