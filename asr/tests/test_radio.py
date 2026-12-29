@@ -82,21 +82,18 @@ def test_dari_that_ours_took_for_pashto_is_written_by_the_model_it_began_as(monk
 
     import ghag.hear as H
 
-    said = SimpleNamespace()
-    monkeypatch.setattr(H, "letters_heard", lambda model, row: said)
-    monkeypatch.setattr(H, "remember", lambda heard, memory, lang: ("این سیاست در کوبا هم مطرح است", None))
     asked = []
 
-    class First:
-        def logits(self, clips, langs):
-            asked.append((len(clips), langs))
-            return [np.zeros((4, 2))] * len(clips), [4] * len(clips)
+    def as_dari(first, clips, offsets, memory):
+        asked.append(len(clips))
+        return [[SimpleNamespace(text=w) for w in "این سیاست در کوبا هم مطرح است".split()] for _ in clips]
 
+    monkeypatch.setattr(H, "as_dari", as_dari)
     pashto = row("که د دوی مقالې یې که د دوی شعرونه یې او نن هم ما دا ویل")
     guise = row("عین سیاست وینزویلا د کوبا هم مطرح است د نوټر هم د اضافه کنم کې وزیر خارجه فعلي ترمپ")
     fa = row("آخرت برای تو از اول بهتر است", lang="fa")
-    R.dari(First(), rows := [pashto, guise, fa, row("this is radio free europe", lang="en")], np.zeros(16000 * 5), memories())
-    assert asked == [(2, ("fa",))] and [r["lang"] for r in rows] == ["ps", "fa", "fa", "en"]
+    R.dari(None, rows := [pashto, guise, fa, row("this is radio free europe", lang="en")], np.zeros(16000 * 5), memories())
+    assert asked == [2] and [r["lang"] for r in rows] == ["ps", "fa", "fa", "en"]
     assert guise["text"] == fa["text"] == "این سیاست در کوبا هم مطرح است" and pashto["text"].startswith("که د دوی")
 
 

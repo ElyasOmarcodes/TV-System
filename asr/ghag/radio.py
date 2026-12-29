@@ -92,7 +92,7 @@ def listen(model, x: np.ndarray, memory: dict, batch_seconds: float = 120.0) -> 
 
 def dari(first, rows: list[dict], x: np.ndarray, memory: dict, batch: int = 12) -> None:
     """Writes the Dari clips with ``first``, also those that ours took for Pashto."""
-    from .hear import ODD, letters_heard, remember
+    from .hear import ODD, as_dari
     from .words import usual
 
     cost = lambda text, lang: usual(text.split(), memory[lang]) if text.split() else 16.0
@@ -100,12 +100,10 @@ def dari(first, rows: list[dict], x: np.ndarray, memory: dict, batch: int = 12) 
     many = sorted((q for q in many if q[0]["lang"] == "fa" or q[1] > ODD), key=lambda q: q[0]["end"] - q[0]["start"])
     for k in range(0, len(many), batch):
         part = many[k : k + batch]
-        logits, frames = first.logits([x[r["start"] : r["end"]] for r, _ in part], ("fa",))
-        for (r, odd), row, n in zip(part, logits, frames):
-            said = letters_heard(first, row[:n])
-            text = remember(said, memory, "fa")[0]
-            if len(text.split()) > 2 and (r["lang"] == "fa" or cost(text, "fa") < odd + 1):
-                r.update(lang="fa", text=text, said=said)
+        for (r, odd), words in zip(part, as_dari(first, [x[r["start"] : r["end"]] for r, _ in part], [0.0] * len(part), memory)):
+            text = " ".join(w.text for w in words)
+            if len(words) > 2 and (r["lang"] == "fa" or cost(text, "fa") < odd + 1):
+                r.update(lang="fa", text=text, said=None)
 
 
 def write_down(model, seconds: dict, x: np.ndarray, memory: dict, batch: int = 16, first=None) -> list[dict]:
@@ -128,7 +126,7 @@ def write_down(model, seconds: dict, x: np.ndarray, memory: dict, batch: int = 1
         if "second" not in r:
             continue
         r["cer"] = round(disagreement(r["second"], r["text"], r["lang"]), 1)
-        if r["lang"] in ("ps", "fa") and r["cer"] < 40:  # the word memory costs time: only where it may be of use
+        if said and r["lang"] in ("ps", "fa") and r["cer"] < 40:  # the word memory costs time: only where it may be of use
             r["text"] = remember(said, memory, r["lang"])[0]
             r["cer"] = round(disagreement(r["second"], r["text"], r["lang"]), 1)
         out.append(r)

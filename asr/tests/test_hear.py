@@ -128,9 +128,9 @@ def test_dari_in_the_guise_of_pashto_is_written_by_the_model_we_began_with(monke
     monkeypatch.setattr(H, "speakers", lambda model, clips, *a: [[(0, len(x))] for x in clips])
     monkeypatch.setattr(H, "recall", lambda model, heard, words, *a: words)
     monkeypatch.setattr(H, "oddness", lambda words, memory: memory)
-    first, asked = FakeCtc(), []
-    first.logits = lambda clips, langs=None, real=first.logits: asked.append(langs) or real([say("نن ښه سلام")])
-    x = say("سلام ښه نن")
+    asked = []
+    monkeypatch.setattr(H, "as_dari", lambda first, clips, at, memory: asked.append(at) or [hear(FakeCtc(), [say("نن ښه سلام")], at)[0]])
+    first, x = FakeCtc(), say("سلام ښه نن")
     got = hear(FakeCtc(), [x], [3.0], memory={"ps": odd, "fa": dari}, others=first)[0]
     assert " ".join(w.text for w in got) == ("نن ښه سلام" if wins else "سلام ښه نن") and got[0].start >= 3
-    assert asked == ([("fa",)] if odd > H.ODD else [])  # usual Pashto costs nothing more
+    assert asked == ([[3.0]] if odd > H.ODD else [])  # usual Pashto costs nothing more

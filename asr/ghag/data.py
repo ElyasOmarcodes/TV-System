@@ -32,6 +32,7 @@ FLEURS_SPLITS = {"train": "train", "validation": "dev", "test": "test"}
 # Southern, Northern and Central Pashto: spontaneous answers, 25-45 s each.
 OMNI = ("pbt_Arab", "pbu_Arab", "pst_Arab")
 MIN_S, MAX_S = 0.5, 60.0
+LONG_S = 600.0  # a long answer to train on is cut at its pauses later (``align.py``)
 
 
 def hf_file(repo: str, name: str) -> str:
@@ -67,7 +68,7 @@ class Writer:
         text = self.label(raw, lang, source)
         if text is None:
             return
-        if not MIN_S <= duration <= MAX_S:
+        if not MIN_S <= duration <= (LONG_S if split == "train" else MAX_S):
             self.dropped[f"{source}/{lang}: length"] += 1
             return
         if len(text) / duration > 30:  # nobody speaks 30 letters a second

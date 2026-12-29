@@ -8,6 +8,7 @@ import numpy as np
 
 from . import SAMPLE_RATE
 from .align import Word, words_from_ids
+from .quiet import pieces
 
 MIN_PROB = 0.45  # below this the "words" are music or noise
 SILENCE_DB = -75.0  # speech recorded far too softly is still understood at -60
@@ -111,6 +112,20 @@ def oddness(words: list[Word], memory) -> float:
     return usual([w.text for w in words], memory)
 
 
+def as_dari(first, clips: list[np.ndarray], offsets: list[float], memory) -> list[list[Word]]:
+    """The words of each clip as ``first``, the model ours began as, writes them; none when it hears no Dari either."""
+    from .words import language
+
+    if not clips:
+        return []
+    out, (logits, frames) = [], first.logits(clips, ("ps", "fa"))
+    for x, at, row, n in zip(clips, offsets, logits, frames):
+        heard = letters_heard(first, row[:n])
+        fa = language(heard.logp, heard.letters, heard.blank, memory) == "fa"
+        out.append(recall(first, heard, [], len(x) / SAMPLE_RATE / n, at, memory, "fa") if fa else [])
+    return out
+
+
 def hear_once(model, clips: list[np.ndarray], offsets: list[float], langs=None, min_prob=MIN_PROB, silence_db=SILENCE_DB,
          memory=None, others=None) -> list[list[Word]]:
     """The words of each clip; none where there is only silence, noise or music.
@@ -159,8 +174,8 @@ def hear_once(model, clips: list[np.ndarray], offsets: list[float], langs=None, 
             said[i][k] = words or said[i][k]
     if doubt:
         spans = [(max(0.0, a * frame - 0.1) if a else 0.0, b * frame) for _, _, a, b, frame, _ in doubt]
-        again = hear_once(others, [clips[i][int(lo * SAMPLE_RATE) : round(hi * SAMPLE_RATE)] for (i, *_), (lo, hi) in zip(doubt, spans)],
-                          [offsets[i] + lo for (i, *_), (lo, _) in zip(doubt, spans)], ("fa",), min_prob, silence_db, {"fa": memory["fa"]})
+        again = as_dari(others, [clips[i][int(lo * SAMPLE_RATE) : round(hi * SAMPLE_RATE)] for (i, *_), (lo, hi) in zip(doubt, spans)],
+                        [offsets[i] + lo for (i, *_), (lo, _) in zip(doubt, spans)], memory)
         for (i, k, *_, odd), words in zip(doubt, again):
             if len(words) > 2 and oddness(words, memory["fa"]) < odd + 1:
                 said[i][k] = words
@@ -215,26 +230,6 @@ def recall(model, heard: Heard, words: list[Word], frame: float, offset: float, 
         return words
     sure = np.exp(logp[np.arange(len(path)), path])
     return words_from_ids([int(heard.near[k]) for k in path], sure.tolist(), frame, model.processor.tokenizer, int(heard.near[heard.blank]), offset)
-
-
-def pieces(x: np.ndarray, longest=20.0, shortest=8.0) -> list[tuple[int, int]]:
-    """Cuts a recording in the middle of its quietest moments, so that no word is cut in two."""
-    step = SAMPLE_RATE // 50
-    n = len(x) // step
-    power = np.square(x[: n * step]).reshape(n, step).mean(1) if n else np.zeros(0)
-    # A pause is judged over a fifth of a second.
-    power = np.convolve(power, np.ones(10) / 10, "same") if n >= 10 else power
-    out, a = [], 0
-    while len(x) - a > longest * SAMPLE_RATE:
-        lo = a // step + int(shortest * 50)
-        near = power[lo : a // step + int(longest * 50)]
-        b = first = lo + int(np.argmin(near))
-        while b + 1 < lo + len(near) and power[b + 1] <= 1.5 * power[first] + 1e-7:
-            b += 1
-        b = (first + b + 1) // 2 * step
-        out.append((a, b))
-        a = b
-    return out + [(a, len(x))]
 
 
 def write(model, x: np.ndarray, langs=None, batch=1, tick=None, memory=None, others=None) -> list[Word]:

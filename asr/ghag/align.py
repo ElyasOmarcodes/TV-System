@@ -18,6 +18,7 @@ import numpy as np
 
 from . import SAMPLE_RATE
 from .audio import clip_name, read_audio
+from .quiet import pieces
 
 
 @dataclass
@@ -63,8 +64,9 @@ def align(model, x: np.ndarray, text: str) -> list[Word] | None:
     import torch
     import torchaudio.functional as F
 
-    logits, _ = model.logits([x])
-    logp = logits.log_softmax(-1).cpu()
+    # A long answer is heard piece by piece, cut in its quietest moments, and aligned as one.
+    parts = [model.logits([x[a:b]])[0][0] for a, b in (pieces(x, 30.0, 15.0) if len(x) > 45 * SAMPLE_RATE else [(0, len(x))])]
+    logp = torch.cat(parts).log_softmax(-1).cpu()[None]
     tok = model.processor.tokenizer
     ids = tok(text, add_special_tokens=False)["input_ids"]
     blank = model.model.config.blank_token_id

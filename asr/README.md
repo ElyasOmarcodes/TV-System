@@ -125,11 +125,14 @@
 | [شعر](https://mozilladatacollective.com/datasets/cmw24dnk8000q08mqbqk2x6kz) | ۰٫۶ ساعته | **ترنم ته نږدې** | CC0 | هو |
 | [کتابونه](https://mozilladatacollective.com/datasets/cmvgn8l8u000t08nwtq4u9tr6) | ۵٫۵ ساعته | روایت | CC0 | هو |
 | [غږ او ویډیو](https://mozilladatacollective.com/datasets/cmuzrhfbd006l07nxoe3inrzq) | ۱۲٫۷ ساعته، ۹ کسان | لوستل | CC0 | هو |
-| [Common Voice خپلسرې خبرې](https://mozilladatacollective.com/datasets/cmxnwwv3n00he06mn3uug53ec) | ۰٫۸ GB | ځوابونه | CC0 | هو |
+| [Common Voice خپلسرې خبرې](https://mozilladatacollective.com/datasets/cmxnwwv3n00he06mn3uug53ec) | ۳۹ ساعته، ۱۱۰ کسان؛ اوږد ځوابونه پخپله په درزونو کې پرې کېږي | خپلسرې خبرې | CC0 | هو |
 | [Omnilingual corpus](https://huggingface.co/datasets/facebook/omnilingual-asr-corpus) | ۴۵۰۰ ځوابونه، هر یو ۲۵–۴۵ ث | خپلسرې؛ **جنوبي، شمالي، منځنۍ لهجې** | CC-BY | نه |
 | [FLEURS](https://huggingface.co/datasets/google/fleurs) | څلور واړه ژبې؛ پښتو ۳۲۴۲ کلپونه | لوستل | CC-BY | نه |
 | [Common Voice 26](https://www.kaggle.com/datasets/karimnaimy/pashto-common-voice-26-0-preprocessed) `packs --cv26` | ۲۵۶ ساعته، ۲۴۷٬۰۰۰ بېلې جملې | لوستل | CC BY-SA | نه |
 | [Common Voice 24](https://huggingface.co/datasets/Adnan666/pashto-cv24-1m-processed) `packs --cv24 120` | تر ۱۱۳۶ ساعتو؛ په یوه ناسته کې شاوخوا ۴۵۰ | لوستل | CC0 | نه |
+| [Neyshekar](https://huggingface.co/datasets/shekar-ai/Neyshekar) `packs --neyshekar 22` | ۹۰ ساعته فارسي | لوستل | CC0 | نه |
+| [Common Voice 25 فارسي](https://huggingface.co/datasets/Peacockery/farsi-asr-corpus-v4) `packs --facv 287` | تر ۳۲۴ ساعتو فارسي | لوستل | CC0 | نه |
+| [Common Voice 18 عربي](https://huggingface.co/datasets/MohamedRashad/common-voice-18-arabic) `packs --arcv 3` | شاوخوا ۵ ساعته عربي | لوستل | CC0 | نه |
 | [LibriSpeech](https://huggingface.co/datasets/openslr/librispeech_asr) `packs --libri 14` | ۱۰۰ ساعته انګلیسي | کتابونه | CC-BY | نه |
 | [Common Voice 22](https://huggingface.co/datasets/fsicoli/common_voice_22_0) (عامه نقل) | ۶٫۴ ساعته د روزنې + ۵۵ ساعته نا تایید شوي | لوستل | CC0 | نه |
 
@@ -143,6 +146,23 @@
 - د Gemini لیکل شوي کپشنونه د روزنې متن مه ګرځوئ: د Google
   [شرطونه](https://ai.google.dev/gemini-api/terms) له دې خدمته د سیال موډل جوړول منعوي.
 - د نورو چینلونو غږ د روزنې لپاره یوازې د حق د څښتن په اجازه وکاروئ.
+
+### له راډیو څخه د روزنې مثالونه (`ghag/radio.py`)
+
+`record.py` غږونه ثبتوي، `radio.py hear` یې په GPU کې لیکي، او `radio.py pack` ترې د روزنې ټوټې جوړوي:
+
+1. غږ په درزونو کې پرې کېږي؛ چوپتیا، موسیقي او شور لرې کېږي.
+2. د هرې ټوټې ژبه پېژندل کېږي: پښتو، دري، عربي یا انګلیسي.
+3. دوه بېل موډلونه یې متن لیکي. **یوازې چې دواړه سره نږدې یو شان ولیکي، ټوټه منل کېږي.** د موډل خپل ډاډ په دې کې
+   مرسته نه کوي: په ۷۲ ازمویل شویو ټوټو کې یې ډاډ لوړ و، خو ۲۷٪ کلمې یې له انساني متن سره یو شان نه وې.
+4. اعلان چې بیا بیا راځي یوازې دوه ځله اخیستل کېږي، او هېڅ چینل یا ژبه پر نورو نه غالبېږي.
+5. له شلو ثبتونو یو (`held`) هېڅکله نه روزل کېږي: د ازموینې لپاره دی.
+
+متنونه د ثبتونو تر څنګ په `heard/` کې پاتې کېږي، نو هېڅ ناسته یې دوه ځله نه لیکي، او TPU یې هم کاروي.
+
+**د کابل خودماني دري:** زموږ روزنې موډل دې ته اړ کړی و چې ځینې وخت دا دري په پښتو بڼه ولیکي (`کې علمي فکر درست یې`).
+لومړنی موډل یې سم لیکي (`این می فکر درست`). اوس چې پښتو کلمې نااشنا وي، له هغه هم پوښتل کېږي (`hear.as_dari`)، او د
+راډیو دري هم د هغه په متن روزل کېږي.
 
 ## ۴. روزنه: ګام په ګام
 
