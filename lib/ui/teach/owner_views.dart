@@ -641,7 +641,7 @@ class _Past extends StatelessWidget {
     final d = o.made;
     return Card2(
       title: o.better ? 'سمّاع ښه شو' : 'سمّاع پر خپل ځای پاتې شو',
-      icon: o.better ? Icons.trending_up_rounded : Icons.trending_flat_rounded,
+      icon: o.better ? Icons.thumb_up_rounded : Icons.pause_circle_outline_rounded,
       trailing: Text('${d.year}-${d.month}-${d.day}', style: t.labelSmall?.copyWith(fontFamily: 'Manrope')),
       children: [
         Text('${o.clips} ټوټې · ${howLong(o.hours)} · ${o.people.join('، ')}', style: t.bodySmall),
