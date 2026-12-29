@@ -80,6 +80,7 @@ class Me {
         daily = _i(j['daily']) == 0 ? 10 : _i(j['daily']),
         notice = '${j['notice'] ?? ''}',
         trusted = j['trusted'] == true,
+        judges = j['judge'] == true || j['role'] == 'owner',
         lines = _i(j['lines']);
 
   final bool isOwner;
@@ -111,6 +112,9 @@ class Me {
 
   /// Their work needs nobody's yes.
   final bool trusted;
+
+  /// They may say yes and no to the work of others.
+  final bool judges;
 
   /// Sentences they have not read aloud yet.
   final int lines;
@@ -147,6 +151,7 @@ class Piece {
         kind = '${j['kind']}',
         title = '${j['title'] ?? ''}',
         note = j['note'] as String?,
+        by = j['by'] as String?,
         db = _i(j['db']),
         change = _d(j['change']),
         sent = _t(j['sent']) ?? _t(j['made']),
@@ -181,6 +186,9 @@ class Piece {
   final String title;
   final String? note;
 
+  /// Who judged it, if it was not the owner.
+  final String? by;
+
   /// How far the voice stands above the noise.
   final int db;
   final double change;
@@ -213,6 +221,8 @@ class Person {
         last = _t(j['last']),
         invite = j['invite'] as String?,
         trust = j['trust'] == true,
+        judge = j['judge'] == true,
+        judged = _i(j['judged']),
         open = _i(j['open']),
         days = _days(j['days']),
         waiting = Told(_m(j['waiting'])),
@@ -225,6 +235,10 @@ class Person {
 
   /// Their work is accepted without being looked at.
   final bool trust;
+
+  /// They may judge the work of others, and have judged so many clips.
+  final bool judge;
+  final int judged;
 
   /// Clips they still have to correct.
   final int open;
@@ -519,6 +533,12 @@ class ClassRoom {
     return (clips: [for (final c in (j['clips'] as List).cast<Map<String, dynamic>>()) Piece(c)], of: _i(j['of']));
   }
 
+  /// What waits for a yes. Nobody else is given these meanwhile.
+  Future<({List<Piece> clips, int of})> review({String? who, int n = 60}) async {
+    final j = await _json('GET', '/review', query: {'who': ?who, 'n': '$n'});
+    return (clips: [for (final c in (j['clips'] as List).cast<Map<String, dynamic>>()) Piece(c)], of: _i(j['of']));
+  }
+
   /// All that [who] still has to correct, however many.
   Future<List<Piece>> open({String? who}) async {
     final all = <String, Piece>{};
@@ -587,8 +607,8 @@ class ClassRoom {
     return (id: '${j['id']}', invite: '${j['invite']}');
   }
 
-  Future<String> changePerson(String id, {bool? on, bool newCode = false, String? name, bool? trust}) async =>
-      '${(await _json('POST', '/people/$id', body: {'on': on, 'new_code': newCode, 'name': ?name, 'trust': ?trust}))['invite']}';
+  Future<String> changePerson(String id, {bool? on, bool newCode = false, String? name, bool? trust, bool? judge}) async =>
+      '${(await _json('POST', '/people/$id', body: {'on': on, 'new_code': newCode, 'name': ?name, 'trust': ?trust, 'judge': ?judge}))['invite']}';
 
   Future<void> forgetPerson(String id) => _ask('DELETE', '/people/$id');
 

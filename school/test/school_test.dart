@@ -28,7 +28,7 @@ const invite = 'me-sammaa-class.$code';
 
 /// The class of `asr/ghag/classroom.py`, small.
 class FakeClass {
-  FakeClass({this.owner = false, this.can = const ['find', 'leave', 'overview', 'class', 'lines', 'read', 'text', 'try', 'cut', 'spell', 'trust']});
+  FakeClass({this.owner = false, this.can = const ['find', 'leave', 'overview', 'class', 'lines', 'read', 'text', 'try', 'cut', 'spell', 'trust', 'judge']});
   final bool owner;
 
   /// Empty: a server of the first version.
@@ -78,13 +78,17 @@ class FakeClass {
         return say({
           'role': owner ? 'owner' : 'worker', 'name': owner ? 'me' : 'احمد', 'owner': 'me', 'today': 0.0, 'radio': true,
           for (final s in ['open', 'waiting', 'yes', 'no']) s: told(s),
-          'waiting_for_me': owner ? told('waiting')['clips'] : 0,
+          'judge': person['judge'] == true,
+          'waiting_for_me': owner || person['judge'] == true ? told('waiting')['clips'] : 0,
           if (can.isNotEmpty) ...{'can': can, 'days': days, 'daily': rules['daily'], 'notice': rules['notice'], 'lines': lines.length},
         });
       case ('GET', '/clips'):
         final s = search = r.url.queryParameters;
         final of = [for (final c in clips) if (s['state']!.split(',').contains(c['state']) && '${c['text'] ?? c['draft']}'.contains(s['q'] ?? '')) c].skip(int.parse(s['first'] ?? '0')).toList();
         return say({'clips': of, 'of': of.length, 'hours': of.length * 4 / 3600});
+      case ('GET', '/review'):
+        final all = [for (final c in clips) if ((owner || c['who'] != 'p1') && c['state'] == 'waiting') c];
+        return say({'clips': all.take(owner ? 200 : 2).toList(), 'of': all.length});
       case ('GET', '/overview'):
         return say({
           for (final s in ['waiting', 'yes', 'no']) s: told(s),
@@ -111,7 +115,7 @@ class FakeClass {
       case ('POST', '/radio'):
         return say({'clips': q['n']});
       case ('POST', '/people/p1'):
-        for (final k in ['name', 'on', 'trust']) {
+        for (final k in ['name', 'on', 'trust', 'judge']) {
           if (q[k] != null) person[k] = q[k];
         }
         return say({'invite': invite});
@@ -558,6 +562,38 @@ void main() {
     expect(paper.selection.baseOffset, 2);
   });
 
+  testWidgets('a worker who may judge hears the work of others, lot after lot', (t) async {
+    final c = FakeClass(can: const ['find', 'judge', 'mix']);
+    c.person['judge'] = true;
+    for (final x in c.clips) {
+      x['state'] = 'waiting';
+      x['who'] = 'p2';
+      x['name'] = 'مریم';
+      x['text'] = 'متن ${x['id']}';
+    }
+    await show(t, await teacher(c, prefs: joined));
+    await reach(t, find.byKey(const Key('judge')));
+    await t.tap(find.byKey(const Key('judge')));
+    await settle(t);
+    expect(find.text('ټوټه ۱ له ۲'), findsOneWidget);
+    expect(find.byIcon(Icons.more_vert_rounded), findsNothing);
+    await t.tap(find.text('سم کړئ'));
+    await settle(t);
+    await t.enterText(find.byKey(const Key('clip-text')), 'سم شوی متن');
+    await t.tap(find.byKey(const Key('clip-send')));
+    await settle(t);
+    expect(c.clips[0]['text'], 'سم شوی متن');
+    c.clips[0]['state'] = 'yes';
+    await t.tap(find.byKey(const Key('judge-yes')));
+    await settle(t);
+    expect(c.clips[1]['state'], 'yes');
+    await t.pump(const Duration(seconds: 3));
+    await t.tap(find.byKey(const Key('more')));
+    await settle(t);
+    expect(find.text('ټوټه ۱ له ۱'), findsOneWidget);
+    await t.pump(const Duration(seconds: 5));
+  });
+
   testWidgets('the owner goes back to a piece that was accepted', (t) async {
     final c = FakeClass(owner: true);
     for (final x in c.clips) {
@@ -947,6 +983,12 @@ void main() {
     await t.tap(find.text('هو، باور کوم'));
     await settle(t);
     expect(c.person['trust'], isTrue);
+    await reach(t, find.byKey(const Key('may-judge')), last: true);
+    await t.tap(find.byKey(const Key('may-judge')));
+    await settle(t);
+    await t.tap(find.text('هو، واک ورکوم'));
+    await settle(t);
+    expect(c.person['judge'], isTrue);
   });
 
   testWidgets('the microphone: recorded, and sent', (t) async {

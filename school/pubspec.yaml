@@ -2,7 +2,7 @@ name: sammaa_school
 description: "People teach سمّاع, our own speech model: they record, correct, and its owner judges and orders the training (Android, Windows)."
 publish_to: 'none'
 
-version: 2.2.0+4
+version: 2.3.0+5
 
 environment:
   sdk: ^3.14.3

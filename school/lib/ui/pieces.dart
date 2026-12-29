@@ -51,6 +51,7 @@ class Marks extends StatelessWidget {
       Tag(languagesIn(p.raw ?? '', p.lang).map((l) => languages[l] ?? l).join(' + '), icon: Icons.translate_rounded),
       Tag(p.source, icon: icon, tone: tone),
       if (p.db >= 30) const Tag('پاک غږ', icon: Icons.graphic_eq_rounded, tone: Tone.leaf) else if (p.db < 15) const Tag('شور لري', icon: Icons.grain_rounded, tone: Tone.rose),
+      if (state && p.by != null) Tag('${p.by} کتلې', icon: Icons.fact_check_rounded, tone: Tone.coral),
       if (p.learnt) const Tag('په روزنه کې', icon: Icons.school_rounded, tone: Tone.violet),
     ]);
   }
@@ -432,7 +433,10 @@ const _signsEn = [',', '?', '!', '.', ';', ':', '"'];
 /// Writes down what is heard, clip after clip. With [only] it is one clip, to
 /// be mended.
 class CorrectPage extends StatefulWidget {
-  const CorrectPage({super.key, this.only, this.from});
+  const CorrectPage({super.key, this.only, this.from, this.judging = false});
+
+  /// Somebody else's piece, by whoever may judge it.
+  final bool judging;
 
   final Piece? only;
 
@@ -731,7 +735,7 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
       ..doubtColor = l.dark ? Tone.amber.light : Tone.amber.deep
       ..oddColor = l.no
       ..paint = (lang) => TextStyle(color: tongueTone(lang).word(l), backgroundColor: tongueTone(lang).veil(l));
-    final settled = p != null && p.state == 'yes' && !(teacher.me?.isOwner ?? false);
+    final settled = p != null && p.state == 'yes' && !widget.judging && !(teacher.me?.isOwner ?? false);
     final keys = MediaQuery.sizeOf(context).width >= 760;
     return CallbackShortcuts(
       bindings: {
@@ -767,7 +771,7 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
                     ])
                   : Column(mainAxisSize: MainAxisSize.min, children: [
                       Row(children: [
-                        Expanded(flex: 2, child: Cta('پاکه یې کړئ', key: const Key('clip-skip'), icon: Icons.delete_outline_rounded, kind: Kind.plain, onTap: _busy || settled ? null : _leave)),
+                        Expanded(flex: 2, child: Cta('پاکه یې کړئ', key: const Key('clip-skip'), icon: Icons.delete_outline_rounded, kind: Kind.plain, onTap: _busy || settled || (widget.judging && !(teacher.me?.isOwner ?? false)) ? null : _leave)),
                         const SizedBox(width: 10),
                         Expanded(flex: 4, child: Cta('سم دی، ولېږئ', key: const Key('clip-send'), icon: Icons.check_rounded, busy: _busy, onTap: settled ? null : _send)),
                       ]),

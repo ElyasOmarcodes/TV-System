@@ -407,6 +407,7 @@ class _WorkerHomeState extends State<WorkerHome> {
                   ),
                 ),
               Grid(least: 150, children: [
+                if (!me.isOwner && me.judges) Tile(Icons.fact_check_rounded, Tone.coral, 'کتنه', me.toJudge > 0 ? 'د نورو ټوټې واورئ او ومنئ' : 'اوس څه په تمه نه دي', key: const Key('judge'), badge: me.toJudge, onTap: () => _to(const JudgePage())),
                 if (me.open.clips > 0) Tile(Icons.edit_note_rounded, Tone.violet, 'متن سم کړئ', 'د هر فایل ټوټې، په لېست کې', key: const Key('correct'), badge: me.open.clips, onTap: () => _to(const PiecesPage())),
                 Tile(Icons.mic_rounded, Tone.rose, 'غږ ثبت کړئ', 'خپلې خبرې، په خپله لهجه', key: const Key('record-open'), onTap: () => _to(const RecordPage())),
                 if (_teacher.can('read')) Tile(Icons.menu_book_rounded, Tone.amber, 'جملې ولولئ', me.lines > 0 ? '${digits(me.lines)} نوې جملې' : 'یا خپل متن راوړئ', key: const Key('read-open'), onTap: () => _to(const ReadPage())),

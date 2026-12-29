@@ -379,3 +379,48 @@ def test_two_languages_in_one_text(web, room):
     key = ask(web, code, "GET", "/clips?state=open").json()["clips"][0]["id"]
     got = ask(web, code, "POST", f"/clip/{key}", json=dict(text=said, lang="ps")).json()
     assert got["text"] == said and got["lang"] == "ps"
+
+
+def test_others_judge_too(web, room):
+    a, one = person(web)
+    b, two = person(web, "مریم")
+    c, three = person(web, "وحید")
+    for who in (a, b):
+        room.book.add(who, [(voice(4, i + 9 * (who == b)), dict(kind="file", title="a.mp3", lang="ps", draft=f"دا ښه خبره ده {w}")) for i, w in enumerate(("یو", "دوه", "درې"))])
+        code = one if who == a else two
+        for k in ask(web, code, "GET", "/clips?state=open").json()["clips"]:
+            assert ask(web, code, "POST", f"/clip/{k['id']}", json=dict(text=k["draft"], lang="ps")).status_code == 200
+    first = ask(web, one, "GET", "/clips?state=waiting").json()["clips"][0]["id"]
+    # Without the right nothing opens.
+    assert ask(web, two, "GET", "/review").status_code == 403 and ask(web, two, "POST", "/judge", json=dict(ids=[first], yes=True)).status_code == 403
+    assert ask(web, two, "GET", f"/clip/{first}/sound").status_code == 404
+    for who in (b, c):
+        assert ask(web, TOKEN, "POST", f"/people/{who}", json=dict(judge=True)).json()["judge"]
+    me = ask(web, two, "GET", "/me").json()
+    assert me["judge"] and me["waiting_for_me"] == 3 and me["role"] == "worker"
+    # Never one's own, and never the same as another.
+    got = ask(web, two, "GET", "/review?n=2").json()
+    assert got["of"] == 3 and {x["who"] for x in got["clips"]} == {a}
+    mine = {x["id"] for x in got["clips"]}
+    others = {x["id"] for x in ask(web, three, "GET", "/review").json()["clips"]}
+    assert len(others) == 4 and not others & mine
+    x, y = mine
+    assert ask(web, two, "GET", f"/clip/{x}/sound").status_code == 200
+    assert ask(web, two, "POST", "/judge", json=dict(ids=[x], yes=True)).json()["clips"] == 1
+    own = ask(web, two, "GET", "/clips?state=waiting").json()["clips"][0]["id"]
+    assert ask(web, two, "POST", "/judge", json=dict(ids=[own], yes=True)).json()["clips"] == 0
+    assert ask(web, two, "POST", "/judge", json=dict(who=a, yes=True)).status_code == 403
+    # Mending is a yes; it can be mended again; the work stays that of who sent it.
+    for text in ("دا ډېره ښه خبره ده", "دا ډېره ښه خبره ده!"):
+        done = ask(web, two, "POST", f"/clip/{y}", json=dict(text=text, lang="ps")).json()
+        assert done["state"] == "yes" and done["who"] == a and done["by"] == "مریم" and done["text"] == text
+    assert ask(web, two, "DELETE", f"/clip/{y}").status_code == 409
+    assert ask(web, three, "POST", f"/clip/{y}", json=dict(text="بل څه لیکم زه", lang="ps")).status_code == 404
+    assert ask(web, two, "POST", "/judge", json=dict(ids=[x], yes=False, note="غلط")).json()["clips"] == 1
+    row = next(p for p in ask(web, TOKEN, "GET", "/people").json()["people"] if p["id"] == b)
+    assert row["judge"] and row["judged"] == 2
+    # Sent once more by its owner: nobody has judged it yet.
+    again = ask(web, one, "POST", f"/clip/{x}", json=dict(text="دا ښه خبره وه", lang="ps")).json()
+    assert again["state"] == "waiting" and "by" not in again
+    ask(web, TOKEN, "POST", f"/people/{b}", json=dict(judge=False))
+    assert ask(web, two, "GET", "/review").status_code == 403 and ask(web, two, "GET", f"/clip/{y}/sound").status_code == 404

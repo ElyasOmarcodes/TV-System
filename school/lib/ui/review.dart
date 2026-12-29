@@ -181,10 +181,12 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
       trouble = null;
     });
     try {
-      final got = await teacher.room.clips(const ['waiting'], who: widget.person?.id, n: 200);
+      // Not more than one hears in a while: the others get other ones.
+      final got = teacher.can('judge') ? await teacher.room.review(who: widget.person?.id) : await teacher.room.clips(const ['waiting'], who: widget.person?.id, n: 200);
       if (!mounted) return;
       setState(() {
         pieces = got.clips;
+        _more = math.max(0, got.of - got.clips.length);
         at = 0;
         _said.clear();
       });
@@ -193,6 +195,9 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
       if (mounted) setState(() => trouble = e.message);
     }
   }
+
+  /// So many wait behind these.
+  int _more = 0;
 
   void _go(int to) {
     setState(() => at = to);
@@ -241,7 +246,7 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
     final p = piece;
     if (p == null) return;
     unawaited(sound.stop());
-    final done = await openPage<bool>(context, CorrectPage(only: p));
+    final done = await openPage<bool>(context, CorrectPage(only: p, judging: true));
     if (done == true && mounted) {
       if (teacher.mended case final now? when now.id == p.id) pieces![at] = p.now(now);
       _said[p.id] = true;
@@ -286,7 +291,7 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
           tone: Tone.coral,
           wide: 640,
           actions: [
-            if (p != null)
+            if (p != null && (teacher.me?.isOwner ?? false))
               PopupMenuButton<bool>(
                 tooltip: 'نور',
                 icon: Icon(Icons.more_vert_rounded, color: l.ink),
@@ -385,9 +390,13 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
       Nothing(
         Icons.celebration_rounded,
         Tone.leaf,
-        widget.person == null ? 'ټول کار مو وکوت' : 'د ${widget.person!.name} کار مو ټول وکوت',
+        _more > 0 ? 'دا برخه مو وکتله' : widget.person == null ? 'ټول کار مو وکوت' : 'د ${widget.person!.name} کار مو ټول وکوت',
         text: '${digits(yes)} ومنل شوې، ${digits(_said.length - yes)} رد شوې.',
         action: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (_more > 0) ...[
+            Cta('نورې ټوټې: ${digits(_more)}', key: const Key('more'), icon: Icons.headphones_rounded, onTap: _load),
+            const SizedBox(height: 10),
+          ],
           if (pieces!.isNotEmpty) ...[
             Cta('وروستۍ ټوټه بیا وګورئ', key: const Key('again'), icon: Icons.undo_rounded, kind: Kind.soft, onTap: () => _go(pieces!.length - 1)),
             const SizedBox(height: 10),

@@ -184,7 +184,7 @@ class Teacher extends ChangeNotifier {
       final before = me;
       final now = me = await room.me();
       trouble = null;
-      if (before != null && now.isOwner && now.toJudge > before.toJudge) arrived.value = now.toJudge - before.toJudge;
+      if (before != null && now.judges && now.toJudge > before.toJudge) arrived.value = now.toJudge - before.toJudge;
       unawaited(_leftBehind());
     } on ClassError catch (e) {
       trouble = e.message;

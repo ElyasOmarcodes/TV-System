@@ -114,6 +114,7 @@ class _PeopleBodyState extends State<PeopleBody> with Asks<PeopleBody, List<Pers
                       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                         Row(children: [
                           Flexible(child: Text(p.invite == null ? '${p.name} (تاسو)' : p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: l.title)),
+                          if (p.judge && p.invite != null) Padding(padding: const EdgeInsetsDirectional.only(start: 6), child: Icon(Icons.fact_check_rounded, size: 18, color: Tone.coral.word(l), semanticLabel: 'کتونکی')),
                           if (p.trust) Padding(padding: const EdgeInsetsDirectional.only(start: 6), child: Icon(Icons.verified_rounded, size: 18, color: Tone.sky.word(l), semanticLabel: 'باوري')),
                         ]),
                         Text(!p.on ? 'بند دی' : [if (p.yes.clips > 0) 'منل شوي ${howLong(p.yes.hours)}', whenWas(p.last)].join(' · '), style: l.small),
@@ -153,6 +154,7 @@ class _PersonPageState extends State<PersonPage> {
   late Person _p = widget.person;
   late bool _on = _p.on;
   late bool _trust = _p.trust;
+  late bool _judge = _p.judge;
   late String _name = _p.name;
   late String? _invite = _p.invite;
   int _days = 7;
@@ -172,6 +174,13 @@ class _PersonPageState extends State<PersonPage> {
   Future<void> _switch(bool on) async {
     setState(() => _on = on);
     if (!await attempt(context, () => _teacher.room.changePerson(_p.id, on: on)) && mounted) setState(() => _on = !on);
+  }
+
+  Future<void> _judging(bool on) async {
+    if (on && !await sure(context, '$_name دې هم کتنه وکړي؟', '$_name به د نورو ټوټې اورېدلای، سمولای، منلای او ردولای شي. خپلې ټوټې به یې بل څوک ګوري. دا یوازې هغه چا ته ورکړئ چې ژبه او لیکدود یې ښه وي.', 'هو، واک ورکوم', danger: false, icon: Icons.fact_check_rounded)) return;
+    if (!mounted) return;
+    setState(() => _judge = on);
+    if (!await attempt(context, () => _teacher.room.changePerson(_p.id, judge: on)) && mounted) setState(() => _judge = !on);
   }
 
   Future<void> _trusting(bool on) async {
@@ -255,6 +264,8 @@ class _PersonPageState extends State<PersonPage> {
             Rows([
               if (_teacher.can('trust'))
                 Row2(icon: Icons.verified_rounded, tone: Tone.sky, title: 'باوري کس', text: 'کار یې بې کتنې منل کېږي', end: Switch(value: _trust, onChanged: _trusting), onTap: () => _trusting(!_trust)),
+              if (_teacher.can('judge'))
+                Row2(key: const Key('may-judge'), icon: Icons.fact_check_rounded, tone: Tone.coral, title: 'کتونکی', text: _p.judged > 0 ? 'د نورو ${digits(_p.judged)} ټوټې یې کتلې دي' : 'د نورو ټوټې منلای او ردولای شي', end: Switch(value: _judge, onChanged: _judging), onTap: () => _judging(!_judge)),
               Row2(icon: Icons.door_front_door_rounded, tone: Tone.leaf, title: _on ? 'ننوتلای شي' : 'بند دی', text: 'بند یې کړئ، نو نه راځي؛ کار یې پاتې کېږي', end: Switch(value: _on, onChanged: _switch), onTap: () => _switch(!_on)),
               if (invite != null) Row2(icon: Icons.mail_rounded, tone: Tone.violet, title: 'بلنه یې بیا ولېږئ', text: 'هماغه پخوانی کوډ', onTap: () => _message(invitation(_name, invite))),
               Row2(icon: Icons.key_rounded, tone: Tone.amber, title: 'نوې بلنه', text: 'که پخوانۍ د بل چا لاس ته ورغلې وي', onTap: _newCode),

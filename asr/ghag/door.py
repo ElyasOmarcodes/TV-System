@@ -108,9 +108,18 @@ def door(app, room: Room):
     def rules(q: dict, _=Depends(owner)):
         return room.set_rules(q)
 
+    def judge_(request: Request) -> str:
+        if not room.judges(who := me(request)):
+            raise Refused(403, "دا کار یوازې مدیر او کتونکي کولای شي.")
+        return who
+
+    @app.get("/review")
+    def review(who: str = "", n: int = 60, me=Depends(judge_)):
+        return room.review(me, who, n)
+
     @app.post("/judge")
-    def judge(q: dict, _=Depends(owner)):
-        return room.judge(list(map(str, q.get("ids") or [])), q.get("who"), bool(q.get("yes")), str(q.get("note") or ""))
+    def judge(q: dict, me=Depends(judge_)):
+        return room.judge(list(map(str, q.get("ids") or [])), q.get("who"), bool(q.get("yes")), str(q.get("note") or ""), me)
 
     @app.get("/people")
     def people(tz: int = 0, _=Depends(owner)):
@@ -122,7 +131,7 @@ def door(app, room: Room):
 
     @app.post("/people/{key}")
     def change(key: str, q: dict, _=Depends(owner)):
-        return room.change_person(key, q.get("on"), bool(q.get("new_code")), q.get("name"), q.get("trust"))
+        return room.change_person(key, q.get("on"), bool(q.get("new_code")), q.get("name"), q.get("trust"), q.get("judge"))
 
     @app.delete("/people/{key}")
     def forget(key: str, _=Depends(owner)):
