@@ -10,6 +10,6 @@
   "max_seconds": 45,
   "chip_seconds": [160, 120, 80, 40, 20],
   "eval_minutes": 45,
-  "dev_clips": 400,
+  "dev_clips": 700,
   "test_clips": 100
 }

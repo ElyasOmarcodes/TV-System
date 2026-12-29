@@ -369,10 +369,10 @@ def taught(s: Session) -> str | None:
     return s.bucket
 
 
-def others(persian: int, english: int) -> str:
+def others(persian: int, english: int, neyshekar: int = 11) -> str:
     """Persian, Arabic and English of Mozilla's. Other files of the large collections in every session."""
     at = int(time.time() // 43200)
-    return (f"--neyshekar 11 --facv {persian} --facv-from {persian * at % 287} --arcv 3 --arcv17 8 "
+    return (f"--neyshekar {neyshekar} --facv {persian} --facv-from {persian * at % 287} --arcv 3 --arcv17 8 "
             f"--encv {english} --encv-from {english * at % 138} --libri 3")
 
 
@@ -409,8 +409,8 @@ def tpu(s: Session):
     packs = s.data / "packs"
     # Mozilla's sets and the models we save come later and need about 12 GB more.
     most = 100 if str(s.work).startswith("/dev/shm") else 28
-    # Other speech in every session, as for the GPU, but from the other end.
-    much = f"--cv26 web --cv24 120 --cv24-from {(150 + 120 * int(time.time() // 43200)) % 300} {others(80, 4)}"
+    # Some 1,600 hours, 85 GB: in one session the TPU hears 6,500 hours, so each clip about four times, always in another scene.
+    much = f"--cv26 web --cv24 200 --cv24-from {200 * int(time.time() // 43200) % 300} {others(200, 8, neyshekar=22)}"
     sets, beside = open_sets(s), []
 
     def then_packs():

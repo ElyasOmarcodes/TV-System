@@ -70,7 +70,7 @@ class TrainConfig:
     # The mean of the weights over so many steps is what is measured and kept, also blended with the model the
     # session began with: what the other languages lose comes back sooner than what Pashto has won. 0: as they are.
     mean: float = 0.0
-    mixes: list = field(default_factory=lambda: [1.0, 0.7, 0.4])
+    mixes: list = field(default_factory=lambda: [1.0, 0.7, 0.4, 0.2])
     dev_clips: int = 300  # per language, shared equally by its sources
     log_every: int = 25
     seed: int = 13
@@ -147,18 +147,28 @@ def dev_score(metrics: dict, lang: str = "ps") -> float:
     return round(sum(own) / len(own), 2)
 
 
-# Points of WER a language may lose in one session before that counts against the model like lost Pashto.
+# Points of WER a language may lose in one session before that counts against the model, and then PRICE times.
 SLACK = {"fa": 0.3, "ar": 0.5, "en": 0.5}
+PRICE = 3.0
+# So much may one kind of Pashto lose, or as much as chance moves its few clips.
+SLACK_KIND = 0.7
 
 
 def fair_score(metrics: dict, start: dict) -> float:
-    """The Pashto score, and on top of it what the other languages have lost beyond their ``SLACK`` since ``start``."""
+    """The Pashto score, and on top of it what was lost since ``start``: by another language beyond its ``SLACK``,
+    and by one kind of Pashto (read aloud, conversation, ...) beyond ``SLACK_KIND``. A model that has won in one
+    place and lost in another is so not kept; one with less of the training mixed in may be."""
     def of(m, lang):
         own = [v["wer"] for k, v in m.items() if k.startswith(lang + "/")]
         return sum(own) / len(own)
 
     others = {k.split("/")[0] for k in metrics if "/" in k and k in start} - {"ps"}
-    return round(dev_score(metrics) + sum(max(0.0, of(metrics, l) - of(start, l) - SLACK.get(l, 0.3)) for l in others), 2)
+    lost = sum(max(0.0, of(metrics, l) - of(start, l) - SLACK.get(l, 0.3)) for l in others)
+    for k in (k for k in metrics if k.startswith("ps/") and k in start):
+        p, words = start[k]["wer"] / 100, start[k].get("words")
+        chance = 100 * math.sqrt(p * max(0.0, 1 - p) / words) if words else 0.0
+        lost += max(0.0, metrics[k]["wer"] - start[k]["wer"] - max(SLACK_KIND, chance))
+    return round(dev_score(metrics) + PRICE * lost, 2)
 
 
 def make_batches(rows: list[dict], seconds: float, rng: random.Random) -> list[list[dict]]:

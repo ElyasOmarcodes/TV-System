@@ -79,7 +79,7 @@ class TpuConfig:
     precision: str = "bfloat16"
     # At every measuring also so much of the training, the rest from the model it began with:
     # what the other languages lose comes back sooner than what Pashto has won.
-    mixes: list = field(default_factory=lambda: [1.0, 0.75, 0.5])
+    mixes: list = field(default_factory=lambda: [1.0, 0.75, 0.5, 0.25])
     seed: int = 13
 
 

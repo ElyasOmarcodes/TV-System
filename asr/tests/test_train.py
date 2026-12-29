@@ -36,10 +36,19 @@ def test_pashto_must_not_be_paid_for_by_dari():
     wer = lambda **k: {f"{l}/x": {"wer": v} for l, v in k.items()}
     start = wer(ps=23.0, fa=22.0, ar=8.5, en=11.3)
     assert fair_score(wer(ps=20.0, fa=13.0, ar=8.7, en=11.3), start) == 20.0  # what Dari gains is not set off
-    assert fair_score(wer(ps=20.0, fa=24.0, ar=8.5, en=11.3), start) == 21.7
+    assert fair_score(wer(ps=20.0, fa=24.0, ar=8.5, en=11.3), start) == 25.1
     assert fair_score(wer(ps=20.0, fa=22.0, ar=9.0, en=11.8), start) == 20.0  # within what chance moves
-    assert fair_score(wer(ps=20.0, fa=22.0, ar=14.0, en=16.0), start) == 29.2  # nor by Arabic and English
+    assert fair_score(wer(ps=20.0, fa=22.0, ar=14.0, en=16.0), start) == 47.6  # nor by Arabic and English
     assert fair_score(wer(ps=20.0), start) == 20.0
+
+
+def test_no_kind_of_pashto_pays_for_another():
+    start = {"ps/read": dict(wer=11.4, words=4000), "ps/talk": dict(wer=38.2, words=4000), "ps/few": dict(wer=11.0, words=300)}
+    now = lambda read, talk, few=11.0: {"ps/read": dict(wer=read), "ps/talk": dict(wer=talk), "ps/few": dict(wer=few)}
+    before = dev_score(start)
+    assert fair_score(now(12.0, 32.0), start) == dev_score(now(12.0, 32.0)) < before  # within what chance moves
+    assert fair_score(now(13.4, 32.0), start) > before > dev_score(now(13.4, 32.0))
+    assert fair_score(now(11.4, 32.0, 12.7), start) == dev_score(now(11.4, 32.0, 12.7))  # a few words more say little in 300
 
 
 def test_a_clip_longer_than_stated_cannot_blow_up_the_batch(tmp_path, capsys):
