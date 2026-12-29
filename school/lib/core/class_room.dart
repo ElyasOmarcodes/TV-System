@@ -27,6 +27,7 @@ double _d(Object? v) => (v as num?)?.toDouble() ?? 0;
 int _i(Object? v) => (v as num?)?.toInt() ?? 0;
 Map<String, dynamic> _m(Object? v) => (v as Map?)?.cast<String, dynamic>() ?? const {};
 Map<String, double> _ds(Object? v) => {for (final e in _m(v).entries) e.key: _d(e.value)};
+List<double> _days(Object? v) => [for (final d in v as List? ?? const []) _d(d)];
 DateTime? _t(Object? v) => _i(v) == 0 ? null : DateTime.fromMillisecondsSinceEpoch(_i(v) * 1000);
 
 /// How many clips, how long, and in what condition.
@@ -72,7 +73,13 @@ class Me {
         no = Told(_m(j['no'])),
         today = _d(j['today']),
         radio = j['radio'] == true,
-        toJudge = _i(j['waiting_for_me']);
+        toJudge = _i(j['waiting_for_me']),
+        can = {for (final c in j['can'] as List? ?? const []) '$c'},
+        days = _days(j['days']),
+        daily = _i(j['daily']) == 0 ? 10 : _i(j['daily']),
+        notice = '${j['notice'] ?? ''}',
+        trusted = j['trusted'] == true,
+        lines = _i(j['lines']);
 
   final bool isOwner;
   final String name;
@@ -88,6 +95,39 @@ class Me {
   /// There are pieces of radio to correct.
   final bool radio;
   final int toJudge;
+
+  /// What this server can do beyond the beginning; an older one says nothing.
+  final Set<String> can;
+
+  /// Minutes sent on each of the last days, today last.
+  final List<double> days;
+
+  /// Minutes the owner hopes for in a day.
+  final int daily;
+
+  /// A word of the owner to everybody.
+  final String notice;
+
+  /// Their work needs nobody's yes.
+  final bool trusted;
+
+  /// Sentences they have not read aloud yet.
+  final int lines;
+
+  double get minutesToday => days.isEmpty ? today * 60 : days.last;
+
+  /// Days in a row on which something was sent. Today may still come.
+  int get streak {
+    var n = 0;
+    for (var i = days.length - 1; i >= 0; i--) {
+      if (days[i] > 0) {
+        n++;
+      } else if (i != days.length - 1) {
+        break;
+      }
+    }
+    return n;
+  }
 }
 
 /// A few seconds of sound and its text.
@@ -106,6 +146,8 @@ class Piece {
         note = j['note'] as String?,
         db = _i(j['db']),
         change = _d(j['change']),
+        sent = _t(j['sent']) ?? _t(j['made']),
+        doubt = {for (final i in j['doubt'] as List? ?? const []) _i(i)},
         learnt = j['order'] != null;
 
   final String id;
@@ -128,11 +170,19 @@ class Piece {
   final int db;
   final double change;
 
+  final DateTime? sent;
+
+  /// Places of the words in [draft] the model was not sure of.
+  final Set<int> doubt;
+
   /// It is in a training already.
   final bool learnt;
 
-  String get source => kind == 'radio' ? 'راډیو' : (kind == 'mic' ? 'ثبت شوی غږ' : 'فایل');
+  String get source => sources[kind] ?? 'فایل';
 }
+
+/// Where a sound came from.
+const sources = {'mic': 'ثبت شوی غږ', 'read': 'لوستل شوې جمله', 'file': 'فایل', 'radio': 'راډیو'};
 
 class Person {
   Person(Map<String, dynamic> j)
@@ -141,6 +191,9 @@ class Person {
         on = j['on'] != false,
         last = _t(j['last']),
         invite = j['invite'] as String?,
+        trust = j['trust'] == true,
+        open = _i(j['open']),
+        days = _days(j['days']),
         waiting = Told(_m(j['waiting'])),
         yes = Told(_m(j['yes'])),
         no = Told(_m(j['no']));
@@ -148,6 +201,13 @@ class Person {
   final String id;
   final String name;
   final bool on;
+
+  /// Their work is accepted without being looked at.
+  final bool trust;
+
+  /// Clips they still have to correct.
+  final int open;
+  final List<double> days;
   final DateTime? last;
 
   /// What they type to come in; null for the owner.
@@ -157,6 +217,111 @@ class Person {
   final Told no;
 
   double get hours => waiting.hours + yes.hours + no.hours;
+
+  /// Of a hundred clips that were judged, so many were accepted; null: none was.
+  int? get accepted => yes.clips + no.clips == 0 ? null : (100 * yes.clips / (yes.clips + no.clips)).round();
+}
+
+/// A sentence to be read aloud.
+class Line {
+  Line(Map<String, dynamic> j)
+      : id = '${j['id'] ?? ''}',
+        text = '${j['text']}',
+        lang = '${j['lang'] ?? 'ps'}',
+        read = _i(j['read']);
+
+  final String id;
+  final String text;
+  final String lang;
+
+  /// So many people have read it.
+  final int read;
+}
+
+/// A word as the model heard it in a sound that was only tried.
+typedef Heard = ({String word, double from, double to, double sure});
+
+/// What the owner decided for everybody.
+class Rules {
+  Rules(Map<String, dynamic> j)
+      : goal = _d(j['goal']),
+        daily = _i(j['daily']),
+        notice = '${j['notice'] ?? ''}',
+        radio = j['radio'] != false;
+
+  final double goal;
+  final int daily;
+  final String notice;
+
+  /// Everybody may correct pieces of radio, not only the owner.
+  final bool radio;
+}
+
+/// What goes on in the class.
+class Overview {
+  Overview(Map<String, dynamic> j)
+      : waiting = Told(_m(j['waiting'])),
+        yes = Told(_m(j['yes'])),
+        no = Told(_m(j['no'])),
+        daysYes = _days(_m(j['days'])['yes']),
+        daysWaiting = _days(_m(j['days'])['waiting']),
+        daysNo = _days(_m(j['days'])['no']),
+        people = _i(j['people']),
+        active = _i(j['active']),
+        lines = _i(j['lines']),
+        hard = [
+          for (final h in (j['hard'] as List? ?? const []).cast<Map<String, dynamic>>())
+            (word: '${h['word']}', heard: '${h['heard']}', lang: '${h['lang']}', n: _i(h['n'])),
+        ],
+        news = [
+          for (final n in (j['news'] as List? ?? const []).cast<Map<String, dynamic>>())
+            (who: '${n['who']}', name: '${n['name']}', at: _t(n['at']), clips: _i(n['clips']), hours: _d(n['hours'])),
+        ],
+        rules = Rules(_m(j['rules']));
+
+  final Told waiting;
+  final Told yes;
+  final Told no;
+
+  /// Minutes on each of the last thirty days, by what became of them.
+  final List<double> daysYes;
+  final List<double> daysWaiting;
+  final List<double> daysNo;
+  final int people;
+  final int active;
+  final int lines;
+
+  /// The words the model gets wrong most often, and what it writes there.
+  final List<({String word, String heard, String lang, int n})> hard;
+  final List<({String who, String name, DateTime? at, int clips, double hours})> news;
+  final Rules rules;
+}
+
+/// Which clips are looked for.
+class Search {
+  const Search({this.states = const ['waiting', 'yes', 'no'], this.who, this.words = '', this.lang = '', this.kind = '', this.about = '', this.sort = ''});
+
+  final List<String> states;
+  final String? who;
+  final String words;
+  final String lang;
+  final String kind;
+
+  /// `noisy`, `clean`, `same`, `changed`, `much`, `learnt` or `fresh`.
+  final String about;
+
+  /// `new`, `old`, `long`, `short`, `changed` or `noisy`.
+  final String sort;
+
+  Map<String, String> get query => {
+        'state': states.join(','),
+        'who': ?who,
+        if (words.trim().isNotEmpty) 'q': words.trim(),
+        if (lang.isNotEmpty) 'lang': lang,
+        if (kind.isNotEmpty) 'kind': kind,
+        if (about.isNotEmpty) 'about': about,
+        if (sort.isNotEmpty) 'sort': sort,
+      };
 }
 
 /// The accepted work of some people, on its way through one training.
@@ -229,7 +394,11 @@ class SoundState {
         got = _i(j['got']),
         done = _d(j['done']),
         clips = _i(j['clips']),
-        error = j['error'] as String?;
+        error = j['error'] as String?,
+        heard = j['heard'] as String?,
+        words = [
+          for (final w in (j['words'] as List? ?? const []).cast<List<dynamic>>()) (word: '${w[0]}', from: _d(w[1]), to: _d(w[2]), sure: _d(w[3])),
+        ];
 
   /// `coming`, `waiting`, `working`, `done` or `failed`.
   final String state;
@@ -237,6 +406,12 @@ class SoundState {
   final double done;
   final int clips;
   final String? error;
+
+  /// What the model heard of a sentence that was read aloud.
+  final String? heard;
+
+  /// What it wrote of a sound that was only tried.
+  final List<Heard> words;
 }
 
 /// The class on Hugging Face (`asr/ghag/classroom.py`). [key] opens it: the
@@ -294,11 +469,21 @@ class ClassRoom {
     }
   }
 
-  Future<Me> me() async => Me(await _json('GET', '/me'));
+  static Map<String, String> get _clock => {'tz': '${DateTime.now().timeZoneOffset.inMinutes}'};
+
+  Future<Me> me() async => Me(await _json('GET', '/me', query: _clock));
 
   // One's own work.
-  Future<String> newSound(String name, int size, {bool mic = false, List<String> langs = const []}) async =>
-      '${(await _json('POST', '/sound', body: {'name': name, 'size': size, 'langs': langs, 'from': mic ? 'mic' : 'file'}))['id']}';
+  /// [read]: the one sentence that is read aloud in it; [text]: all that is said
+  /// in it; [trying]: the model writes it down, and nothing is kept.
+  Future<String> newSound(String name, int size,
+          {bool mic = false, List<String> langs = const [], Line? read, String text = '', bool trying = false}) async =>
+      '${(await _json('POST', '/sound', body: {
+            'name': name, 'size': size, 'langs': langs, 'from': mic ? 'mic' : 'file',
+            if (read != null) ...{'read': read.text, 'line': read.id},
+            if (text.isNotEmpty) 'text': text,
+            if (trying) 'try': true,
+          }))['id']}';
 
   Future<SoundState> putSound(String id, int at, Uint8List bytes) async => SoundState(
       await _json('PUT', '/sound/$id', query: {'at': '$at'}, body: bytes, patience: const Duration(seconds: 120)));
@@ -313,27 +498,66 @@ class ClassRoom {
     return (clips: [for (final c in (j['clips'] as List).cast<Map<String, dynamic>>()) Piece(c)], of: _i(j['of']));
   }
 
-  /// The sound of a clip, as a FLAC file.
-  Future<Uint8List> hear(String id) async => (await _ask('GET', '/clip/$id/sound')).bodyBytes;
+  Future<({List<Piece> clips, int of, double hours})> find(Search s, {int first = 0, int n = 40}) async {
+    final j = await _json('GET', '/clips', query: {...s.query, 'first': '$first', 'n': '$n'});
+    return (clips: [for (final c in (j['clips'] as List).cast<Map<String, dynamic>>()) Piece(c)], of: _i(j['of']), hours: _d(j['hours']));
+  }
+
+  /// The sound of a clip, as a FLAC file. [seconds]: a clip that was cut is
+  /// another sound to the browser too.
+  Future<Uint8List> hear(String id, [double? seconds]) async =>
+      (await _ask('GET', '/clip/$id/sound', query: {if (seconds != null) 's': '$seconds'})).bodyBytes;
+
+  /// Only the seconds between [from] and [to] stay.
+  Future<Piece> cut(String id, double from, double to) async => Piece(await _json('POST', '/clip/$id/cut', body: {'from': from, 'to': to}));
+
+  /// Words that are usually written differently, or that nobody seems to write.
+  Future<List<({String word, String? better})>> spell(String text, String lang) async => [
+        for (final w in ((await _json('POST', '/spell', body: {'text': text, 'lang': lang}))['words'] as List).cast<Map<String, dynamic>>())
+          (word: '${w['word']}', better: w['better'] as String?),
+      ];
+
+  /// Sentences this person has not read aloud yet.
+  Future<({List<Line> lines, int of})> lines({int n = 20, String lang = ''}) async {
+    final j = await _json('GET', '/lines', query: {'n': '$n', if (lang.isNotEmpty) 'lang': lang});
+    return (lines: [for (final l in (j['lines'] as List).cast<Map<String, dynamic>>()) Line(l)], of: _i(j['of']));
+  }
 
   Future<Piece> write(String id, String text, String lang) async => Piece(await _json('POST', '/clip/$id', body: {'text': text, 'lang': lang}));
 
   Future<void> leaveOut(String id) => _ask('DELETE', '/clip/$id');
 
   // The owner's.
+  Future<Overview> overview() async => Overview(await _json('GET', '/overview', query: _clock));
+
+  Future<Rules> setRules({double? goal, int? daily, String? notice, bool? radio}) async =>
+      Rules(await _json('POST', '/class', body: {'goal': ?goal, 'daily': ?daily, 'notice': ?notice, 'radio': ?radio}));
+
+  Future<List<Line>> allLines() async =>
+      [for (final l in ((await _json('GET', '/lines', query: {'every': 'true'}))['lines'] as List).cast<Map<String, dynamic>>()) Line(l)];
+
+  Future<({int added, int had, int bad})> addLines(String text, String lang) async {
+    final j = await _json('POST', '/lines', body: {'text': text, 'lang': lang});
+    return (added: _i(j['added']), had: _i(j['had']), bad: _i(j['bad']));
+  }
+
+  Future<void> dropLines(List<String> ids) => _ask('DELETE', '/lines', body: {'ids': ids});
+
+  Future<void> leaveMany(List<String> ids) => _ask('POST', '/leave', body: {'ids': ids});
+
   Future<int> judge({List<String> ids = const [], String? who, required bool yes, String note = ''}) async =>
       _i((await _json('POST', '/judge', body: {'ids': ids, 'who': who, 'yes': yes, 'note': note}))['clips']);
 
   Future<List<Person>> people() async =>
-      [for (final p in ((await _json('GET', '/people'))['people'] as List).cast<Map<String, dynamic>>()) Person(p)];
+      [for (final p in ((await _json('GET', '/people', query: _clock))['people'] as List).cast<Map<String, dynamic>>()) Person(p)];
 
   Future<({String id, String invite})> addPerson(String name) async {
     final j = await _json('POST', '/people', body: {'name': name});
     return (id: '${j['id']}', invite: '${j['invite']}');
   }
 
-  Future<String> changePerson(String id, {bool? on, bool newCode = false}) async =>
-      '${(await _json('POST', '/people/$id', body: {'on': on, 'new_code': newCode}))['invite']}';
+  Future<String> changePerson(String id, {bool? on, bool newCode = false, String? name, bool? trust}) async =>
+      '${(await _json('POST', '/people/$id', body: {'on': on, 'new_code': newCode, 'name': ?name, 'trust': ?trust}))['invite']}';
 
   Future<void> forgetPerson(String id) => _ask('DELETE', '/people/$id');
 

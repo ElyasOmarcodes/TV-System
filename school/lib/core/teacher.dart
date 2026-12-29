@@ -16,17 +16,27 @@ enum SendState { sending, hearing, done, failed }
 
 /// A recording or a file on its way to the class.
 class Sending {
-  Sending(this.file, this.name, {required this.mic});
+  Sending(this.file, this.name, {required this.mic, this.read, this.text = '', this.langs = const []});
 
   final XFile file;
   final String name;
   final bool mic;
+
+  /// The one sentence that was read aloud.
+  final Line? read;
+
+  /// All that is said in it, when somebody has the text already.
+  final String text;
+  final List<String> langs;
   SendState state = SendState.sending;
 
   /// How much of it was sent, then how much of it was heard, 0 to 1.
   double part = 0;
   int clips = 0;
   String? error;
+
+  /// What the model heard of a sentence that was read aloud.
+  String? heard;
 
   /// Trying again may help.
   bool again = false;
@@ -62,6 +72,19 @@ class Teacher extends ChangeNotifier {
       client: client);
 
   bool get linked => keep.server.value.isNotEmpty;
+
+  /// Whether the server knows how to do this. One that is older does not.
+  bool can(String what) => me?.can.contains(what) ?? false;
+
+  Timer? _looking;
+
+  /// Asks now and then whether something new has come.
+  void watch() => _looking ??= Timer.periodic(const Duration(seconds: 45), (_) {
+        if (linked && !sending.any((s) => s.busy)) unawaited(refresh());
+      });
+
+  /// New work of others, since it was looked at last.
+  final arrived = ValueNotifier<int>(0);
 
   Me? me;
 
@@ -138,8 +161,10 @@ class Teacher extends ChangeNotifier {
   Future<void> _refresh() async {
     if (!linked) return;
     try {
-      me = await room.me();
+      final before = me;
+      final now = me = await room.me();
       trouble = null;
+      if (before != null && now.isOwner && now.toJudge > before.toJudge) arrived.value = now.toJudge - before.toJudge;
       unawaited(_leftBehind());
     } on ClassError catch (e) {
       trouble = e.message;
@@ -160,17 +185,48 @@ class Teacher extends ChangeNotifier {
     }
   }
 
-  Future<void> sendVoice(VoiceRecording v) async {
+  static String _two(int n) => '$n'.padLeft(2, '0');
+
+  Future<XFile> _file(VoiceRecording v) async {
     final now = DateTime.now();
-    String two(int n) => '$n'.padLeft(2, '0');
-    final stamp = '${now.year}-${two(now.month)}-${two(now.day)} ${two(now.hour)}.${two(now.minute)}.${two(now.second)}';
-    send(await files.keep('$stamp.flac', await v.pack()), 'غږ ${two(now.hour)}:${two(now.minute)}', mic: true);
+    final stamp = '${now.year}-${_two(now.month)}-${_two(now.day)} ${_two(now.hour)}.${_two(now.minute)}.${_two(now.second)}';
+    return files.keep('$stamp.flac', await v.pack());
   }
 
-  void send(XFile f, String name, {bool mic = false}) {
-    final s = Sending(f, name, mic: mic);
+  Future<void> sendVoice(VoiceRecording v, {List<String> langs = const []}) async {
+    final now = DateTime.now();
+    send(await _file(v), 'غږ ${_two(now.hour)}:${_two(now.minute)}', mic: true, langs: langs);
+  }
+
+  /// A sentence that was read aloud; the next one is read meanwhile.
+  Future<Sending> sendRead(VoiceRecording v, Line line) async => send(await _file(v), line.text, mic: true, read: line, langs: [line.lang]);
+
+  Sending send(XFile f, String name, {bool mic = false, Line? read, String text = '', List<String> langs = const []}) {
+    final s = Sending(f, name, mic: mic, read: read, text: text, langs: langs);
     sending.insert(0, s);
     unawaited(_send(s));
+    return s;
+  }
+
+  /// Asks the model what it hears; nothing is kept anywhere.
+  Future<List<Heard>> tryOut(XFile f, {required void Function(SoundState?) say, List<String> langs = const []}) async {
+    final size = await f.length();
+    final id = await _patiently(() => room.newSound('ازموینه', size, langs: langs, trying: true));
+    for (var at = 0; at < size;) {
+      final bytes = await _read(f, at, math.min(size, at + ClassRoom.part));
+      final st = await _patiently(() => room.putSound(id, at, bytes));
+      if (st.got <= at) throw const ClassError('غږ ونه لېږل شو. بیا هڅه وکړئ.');
+      at = st.got;
+      say(null);
+    }
+    while (true) {
+      final st = await _patiently(() => room.soundState(id));
+      if (st.state == 'failed') throw ClassError(st.error ?? 'دا غږ ونه لوستل شو.', status: 400);
+      if (st.state == 'done') return st.words;
+      say(st);
+      await Future<void>.delayed(pause);
+      if (_gone) return const [];
+    }
   }
 
   void retry(Sending s) {
@@ -185,6 +241,10 @@ class Teacher extends ChangeNotifier {
     tell();
   }
 
+  /// Two at once: many short sentences must not crowd the server.
+  int _under = 0;
+  final _turns = <Completer<void>>[];
+
   Future<void> _send(Sending s) async {
     void now(SendState state, [double part = 0]) {
       s.state = state;
@@ -193,6 +253,21 @@ class Teacher extends ChangeNotifier {
     }
 
     now(SendState.sending);
+    if (_under >= 2) {
+      final turn = Completer<void>();
+      _turns.add(turn);
+      await turn.future;
+    } else {
+      _under++;
+    }
+    try {
+      if (!_gone) await _sendNow(s, now);
+    } finally {
+      _turns.isEmpty ? _under-- : _turns.removeAt(0).complete();
+    }
+  }
+
+  Future<void> _sendNow(Sending s, void Function(SendState state, [double part]) now) async {
     try {
       final size = await s.file.length();
       if (size == 0) throw const ClassError('دا فایل تش دی.', status: 400);
@@ -207,7 +282,7 @@ class Teacher extends ChangeNotifier {
           s._id = null;
         }
       }
-      final String id = s._id ?? await _patiently(() => room.newSound(s.name, size, mic: s.mic));
+      final String id = s._id ?? await _patiently(() => room.newSound(s.name, size, mic: s.mic, langs: s.langs, read: s.read, text: s.text));
       s._id = id;
       while (at < size) {
         now(SendState.sending, at / size);
@@ -220,7 +295,9 @@ class Teacher extends ChangeNotifier {
       now(SendState.hearing);
       while (true) {
         final st = await _patiently(() => room.soundState(id));
-        s.clips = st.clips;
+        s
+          ..clips = st.clips
+          ..heard = st.heard;
         if (st.state == 'done') break;
         if (st.state == 'failed') {
           s._id = null;
@@ -232,7 +309,7 @@ class Teacher extends ChangeNotifier {
       }
       now(SendState.done, 1);
       if (s.mic) unawaited(files.forget(s.file));
-      await refresh();
+      if (_turns.isEmpty) await refresh();
     } on ClassError catch (e) {
       s
         ..error = e.message
@@ -259,6 +336,8 @@ class Teacher extends ChangeNotifier {
   @override
   void dispose() {
     _gone = true;
+    _looking?.cancel();
+    arrived.dispose();
     keep.server.removeListener(_changed);
     keep.code.removeListener(_changed);
     super.dispose();

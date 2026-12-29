@@ -1,107 +1,65 @@
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/class_room.dart';
-import '../core/clip_sound.dart';
-import '../core/wave.dart';
 import 'look.dart';
+import 'motion.dart';
 import 'words.dart';
 
-// ---------------------------------------------------------------- pressing
-enum KeyKind { main, yes, no, plain, onBoard }
+// ---------------------------------------------------------------- keys
+enum Kind { main, soft, yes, no, plain }
 
-/// A button with a body, like the key of a piano: it goes down when it is
-/// pressed, so nobody has to wonder what can be pressed here.
-class KeyButton extends StatefulWidget {
-  const KeyButton(this.label, {super.key, this.icon, required this.onPressed, this.kind = KeyKind.main, this.busy = false, this.tall = 52, this.bare = false});
+/// The large keys: soft, coloured, and they give way under the finger.
+class Cta extends StatelessWidget {
+  const Cta(this.text, {super.key, this.icon, required this.onTap, this.kind = Kind.main, this.busy = false, this.tall = 56, this.tone});
 
-  final String label;
+  final String text;
   final IconData? icon;
-  final VoidCallback? onPressed;
-  final KeyKind kind;
+  final VoidCallback? onTap;
+  final Kind kind;
   final bool busy;
   final double tall;
 
-  /// Only the picture; the label is read aloud and shown to a resting mouse.
-  final bool bare;
-
-  @override
-  State<KeyButton> createState() => _KeyButtonState();
-}
-
-class _KeyButtonState extends State<KeyButton> {
-  bool _down = false;
-  bool _seen = false;
-
-  static const _depth = 4.0;
+  /// Another colour than the program's own.
+  final Tone? tone;
 
   @override
   Widget build(BuildContext context) {
-    final c = Look.of(context);
-    final on = widget.onPressed != null && !widget.busy;
-    final (Color face, Color side, Color ink) = switch (widget.kind) {
-      KeyKind.main => (Look.marigold, Look.marigoldDeep, Look.onMarigold),
-      KeyKind.yes => (const Color(0xFF18804F), const Color(0xFF0C5432), Colors.white),
-      KeyKind.no => (c.paper, c.dark ? const Color(0xFF6E3630) : const Color(0xFFE0B4AE), c.no),
-      KeyKind.plain => (c.paper, c.line, c.ink),
-      KeyKind.onBoard => (Look.boardLine, const Color(0xFF0A2A1F), Look.chalk),
+    final l = Look.of(context), on = onTap != null && !busy;
+    final strong = kind == Kind.main || kind == Kind.yes || kind == Kind.no;
+    final (Color a, Color b, Color ink) = switch (kind) {
+      Kind.main when tone != null => (tone!.light, tone!.deep, tone!.on),
+      Kind.main => (Color.lerp(l.accent.silk[1], l.accent.silk[2], 0.35)!, l.accent.key, Colors.white),
+      Kind.yes => (const Color(0xFF35B873), const Color(0xFF14783F), Colors.white),
+      Kind.no => (const Color(0xFFF2616C), const Color(0xFFC92A3A), Colors.white),
+      Kind.soft => (tone?.veil(l) ?? l.key.withValues(alpha: 0.12), tone?.veil(l) ?? l.key.withValues(alpha: 0.12), tone?.word(l) ?? l.key),
+      Kind.plain => (l.sunk, l.sunk, l.ink),
     };
-    final rim = widget.kind == KeyKind.plain || widget.kind == KeyKind.no;
-    final low = _down || !on;
-    return Semantics(
-      button: true,
-      enabled: on,
-      label: widget.label,
-      excludeSemantics: true,
-      onTap: on ? widget.onPressed : null,
-      child: FocusableActionDetector(
-        enabled: on,
-        mouseCursor: on ? SystemMouseCursors.click : SystemMouseCursors.basic,
-        onShowFocusHighlight: (v) => setState(() => _seen = v),
-        actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => widget.onPressed?.call())},
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: on ? (_) => setState(() => _down = true) : null,
-          onTapUp: on ? (_) => setState(() => _down = false) : null,
-          onTapCancel: on ? () => setState(() => _down = false) : null,
-          onTap: on ? widget.onPressed : null,
-          child: Opacity(
-            opacity: widget.onPressed == null ? 0.45 : 1,
-            child: SizedBox(
-              height: widget.tall + _depth,
-              child: Stack(children: [
-                Positioned.fill(top: _depth, child: DecoratedBox(decoration: BoxDecoration(color: side, borderRadius: BorderRadius.circular(10)))),
-                AnimatedPositioned(
-                  duration: const Duration(milliseconds: 70),
-                  left: 0,
-                  right: 0,
-                  top: low ? _depth : 0,
-                  height: widget.tall,
-                  child: Container(
-                    alignment: Alignment.center,
-                    padding: EdgeInsets.symmetric(horizontal: widget.bare ? 0 : 12),
-                    decoration: BoxDecoration(
-                      color: face,
-                      borderRadius: BorderRadius.circular(10),
-                      border: _seen ? Border.all(color: c.ink, width: 2.5) : (rim ? Border.all(color: side, width: 1.5) : null),
-                    ),
-                    child: widget.busy
-                        ? SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 3, color: ink))
-                        : widget.bare
-                            ? Icon(widget.icon, size: 30, color: ink)
-                            : FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Row(mainAxisSize: MainAxisSize.min, children: [
-                              if (widget.icon != null) ...[Icon(widget.icon, size: 23, color: ink), const SizedBox(width: 9)],
-                              Text(widget.label, maxLines: 1, style: Look.title(16.5, color: ink, height: 1.5)),
-                            ]),
-                          ),
+    return Press(
+      onTap: on ? onTap : null,
+      child: AnimatedOpacity(
+        opacity: onTap == null ? 0.45 : 1,
+        duration: const Duration(milliseconds: 200),
+        child: Container(
+          constraints: BoxConstraints(minHeight: tall),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          decoration: ShapeDecoration(
+            gradient: LinearGradient(begin: Alignment.topRight, end: Alignment.bottomLeft, colors: [a, b]),
+            shape: Look.round(tall * 0.38),
+            shadows: strong && onTap != null ? l.shade(b, 0.9) : null,
+          ),
+          child: Center(
+            widthFactor: 1,
+            child: busy
+                ? SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 3, color: ink))
+                : FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      if (icon != null) ...[Icon(icon, size: 22, color: ink), const SizedBox(width: 9)],
+                      Text(text, style: l.title.copyWith(color: ink, height: 1.35)),
+                    ]),
                   ),
-                ),
-              ]),
-            ),
           ),
         ),
       ),
@@ -109,451 +67,514 @@ class _KeyButtonState extends State<KeyButton> {
   }
 }
 
-// ---------------------------------------------------------------- surfaces
-/// A sheet of paper with an edge; no shadows.
-class Leaf extends StatelessWidget {
-  const Leaf({super.key, required this.child, this.padding = const EdgeInsets.all(16), this.onTap, this.color});
+/// A small round key with only a mark.
+class Dot extends StatelessWidget {
+  const Dot(this.icon, {super.key, required this.tip, required this.onTap, this.size = 46, this.color, this.ground, this.badge = 0, this.turning = false});
 
-  final Widget child;
-  final EdgeInsetsGeometry padding;
+  final IconData icon;
+  final String tip;
   final VoidCallback? onTap;
+  final double size;
   final Color? color;
+  final Color? ground;
+  final int badge;
+  final bool turning;
 
   @override
   Widget build(BuildContext context) {
-    final c = Look.of(context);
-    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: c.line, width: 1.5));
-    final inside = Padding(padding: padding, child: child);
-    return Material(
-      color: color ?? c.paper,
-      shape: shape,
-      clipBehavior: Clip.antiAlias,
-      child: onTap == null ? inside : InkWell(onTap: onTap, child: inside),
+    final l = Look.of(context);
+    return Tooltip(
+      message: tip,
+      excludeFromSemantics: true,
+      child: Press(
+        label: tip,
+        onTap: onTap,
+        deep: 0.1,
+        child: SizedBox.square(
+          dimension: size,
+          child: Stack(clipBehavior: Clip.none, children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              decoration: ShapeDecoration(color: ground ?? l.card, shape: Look.round(size * 0.38), shadows: ground == null ? l.shade(null, 0.6) : null),
+              alignment: Alignment.center,
+              child: turning
+                  ? SizedBox.square(dimension: size * 0.4, child: CircularProgressIndicator(strokeWidth: 2.6, color: color ?? l.ink))
+                  : Icon(icon, size: size * 0.48, color: onTap == null ? l.faint : color ?? l.ink),
+            ),
+            if (badge > 0) PositionedDirectional(top: -4, end: -4, child: Badge2(badge)),
+          ]),
+        ),
+      ),
     );
   }
 }
 
-/// The green board: what matters now, in one sentence, and the one button
-/// that does it.
-class Blackboard extends StatelessWidget {
-  const Blackboard({super.key, this.above, required this.say, this.more, this.action, this.top = 0});
-
-  final Widget? above;
-  final String say;
-  final String? more;
-  final Widget? action;
-  final double top;
+/// How many wait, on the corner of something.
+class Badge2 extends StatelessWidget {
+  const Badge2(this.n, {super.key});
+  final int n;
 
   @override
   Widget build(BuildContext context) => Container(
-        decoration: const BoxDecoration(color: Look.board, border: Border(bottom: BorderSide(color: Look.marigold, width: 5))),
-        padding: EdgeInsets.fromLTRB(20, 14 + top, 20, 20),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 780),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (above != null) ...[above!, const SizedBox(height: 18)],
-              Text(say, style: Look.title(23, color: Look.chalk, weight: FontWeight.w800, height: 1.6)),
-              if (more != null) ...[const SizedBox(height: 4), Text(more!, style: Look.text(17, color: Look.chalkDim))],
-              if (action != null) ...[const SizedBox(height: 16), action!],
-            ]),
-          ),
-        ),
+        constraints: const BoxConstraints(minWidth: 21),
+        height: 21,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        alignment: Alignment.center,
+        decoration: ShapeDecoration(color: const Color(0xFFE02D5F), shape: StadiumBorder(side: BorderSide(color: Look.of(context).card, width: 2))),
+        child: Text(n > 99 ? '۹۹+' : digits(n), textScaler: TextScaler.noScaling, style: Look.of(context).small.copyWith(color: Colors.white, fontSize: 11, height: 1.2, fontWeight: FontWeight.w700)),
       );
 }
 
-/// The mark of the program: a voice on the board.
-class Mark extends StatelessWidget {
-  const Mark({super.key, this.size = 40, this.onBoard = false});
-  final double size;
-  final bool onBoard;
+// ---------------------------------------------------------------- cards
+/// A soft card.
+class Leaf extends StatelessWidget {
+  const Leaf({super.key, required this.child, this.pad = const EdgeInsets.all(18), this.onTap, this.onLongPress, this.round = 28, this.ground, this.edge, this.flat = false});
+
+  final Widget child;
+  final EdgeInsetsGeometry pad;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final double round;
+  final Color? ground;
+  final Color? edge;
+  final bool flat;
 
   @override
-  Widget build(BuildContext context) => CustomPaint(size: Size.square(size), painter: _MarkPainter(onBoard));
-}
-
-class _MarkPainter extends CustomPainter {
-  const _MarkPainter(this.onBoard);
-  final bool onBoard;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final s = size.width;
-    if (!onBoard) {
-      canvas.drawRRect(RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(s * 0.22)), Paint()..color = Look.board);
-    }
-    final bar = Paint()
-      ..color = Look.marigold
-      ..strokeWidth = s * 0.085
-      ..strokeCap = StrokeCap.round;
-    const tall = [0.14, 0.34, 0.5, 0.26, 0.4, 0.16];
-    for (var i = 0; i < tall.length; i++) {
-      final x = s * (0.2 + 0.12 * i);
-      canvas.drawLine(Offset(x, s * (0.43 - tall[i] / 2)), Offset(x, s * (0.43 + tall[i] / 2)), bar);
-    }
-    canvas.drawLine(
-        Offset(s * 0.18, s * 0.82),
-        Offset(s * 0.82, s * 0.82),
-        Paint()
-          ..color = Look.chalk
-          ..strokeWidth = s * 0.055
-          ..strokeCap = StrokeCap.round);
+  Widget build(BuildContext context) {
+    final l = Look.of(context);
+    final box = AnimatedContainer(
+      duration: const Duration(milliseconds: 240),
+      width: double.infinity,
+      padding: pad,
+      clipBehavior: pad == EdgeInsets.zero ? Clip.antiAlias : Clip.none,
+      decoration: ShapeDecoration(
+        color: ground ?? l.card,
+        shape: Look.round(round, side: edge == null ? (l.dark ? BorderSide(color: Colors.white.withValues(alpha: 0.05)) : BorderSide.none) : BorderSide(color: edge!, width: 2)),
+        shadows: flat ? null : l.shade(),
+      ),
+      child: Material(type: MaterialType.transparency, child: child),
+    );
+    return onTap == null && onLongPress == null ? box : Press(onTap: onTap, onLongPress: onLongPress, deep: 0.018, child: box);
   }
-
-  @override
-  bool shouldRepaint(_MarkPainter old) => old.onBoard != onBoard;
 }
 
-/// One thing that can be opened: a picture, its name, one line about it.
-class Entry extends StatelessWidget {
-  const Entry(this.icon, this.title, this.text, {super.key, required this.onTap, this.trailing, this.below, this.busy = false});
+/// The mark of a section on its own colour.
+class Gem extends StatelessWidget {
+  const Gem(this.icon, this.tone, {super.key, this.size = 46});
+  final IconData icon;
+  final Tone tone;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        decoration: ShapeDecoration(gradient: tone.sweep, shape: Look.round(size * 0.36), shadows: Look.of(context).shade(tone.deep, 0.55)),
+        child: Icon(icon, size: size * 0.52, color: tone.on),
+      );
+}
+
+/// One of the things one can do: a card in its full colour, with light rings
+/// behind the mark.
+class Tile extends StatelessWidget {
+  const Tile(this.icon, this.tone, this.title, this.text, {super.key, required this.onTap, this.badge = 0, this.busy = false, this.tall = 138});
 
   final IconData icon;
+  final Tone tone;
   final String title;
   final String text;
   final VoidCallback? onTap;
-  final Widget? trailing;
-  final Widget? below;
+  final int badge;
   final bool busy;
+  final double tall;
 
   @override
   Widget build(BuildContext context) {
-    final c = Look.of(context);
-    return Leaf(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+    final l = Look.of(context);
+    return Press(
       onTap: busy ? null : onTap,
-      child: Row(children: [
-        SizedBox.square(
-          dimension: 32,
-          child: busy ? const Padding(padding: EdgeInsets.all(4), child: CircularProgressIndicator(strokeWidth: 3)) : Icon(icon, size: 30, color: c.dark ? Look.marigold : Look.board),
+      child: Container(
+        constraints: BoxConstraints(minHeight: tall),
+        clipBehavior: Clip.antiAlias,
+        decoration: ShapeDecoration(gradient: tone.sweep, shape: Look.round(28), shadows: l.shade(tone.deep, 0.8)),
+        child: CustomPaint(
+          painter: _Rings(tone.on),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Row(children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: ShapeDecoration(color: tone.on.withValues(alpha: 0.18), shape: Look.round(16)),
+                  child: busy
+                      ? Padding(padding: const EdgeInsets.all(11), child: CircularProgressIndicator(strokeWidth: 2.8, color: tone.on))
+                      : Icon(icon, size: 25, color: tone.on),
+                ),
+                const Spacer(),
+                if (badge > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                    decoration: ShapeDecoration(color: tone.on, shape: const StadiumBorder()),
+                    child: Text(digits(badge), style: l.label.copyWith(color: tone.on == Colors.white ? tone.deep : Colors.white)),
+                  ),
+              ]),
+              const SizedBox(height: 14),
+              Text(title, style: l.title.copyWith(color: tone.on, fontSize: 17.5)),
+              Text(text, maxLines: 2, overflow: TextOverflow.ellipsis, style: l.small.copyWith(color: tone.on.withValues(alpha: 0.92), height: 1.45)),
+            ]),
+          ),
         ),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-            Text(title, style: Look.title(16.5, color: c.ink)),
-            Text(text, style: Look.text(15.5, color: c.dim, height: 1.5)),
-            if (below != null) ...[const SizedBox(height: 8), below!],
-          ]),
-        ),
-        const SizedBox(width: 8),
-        trailing ?? Icon(Icons.chevron_right_rounded, color: c.dim),
-      ]),
+      ),
     );
   }
 }
 
-/// A heading above a group.
-class Heading extends StatelessWidget {
-  const Heading(this.text, {super.key, this.trailing});
-  final String text;
-  final Widget? trailing;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
-        child: Row(children: [Expanded(child: Text(text, style: Look.title(15.5, color: Look.of(context).ink))), ?trailing]),
-      );
-}
-
-/// A small word about something, in the colour of what it means.
-class Stamp extends StatelessWidget {
-  const Stamp(this.text, {super.key, this.icon, this.color});
-  final String text;
-  final IconData? icon;
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) {
-    final k = color ?? Look.of(context).dim;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(5), border: Border.all(color: k.withValues(alpha: 0.55), width: 1.2)),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (icon != null) ...[Icon(icon, size: 15, color: k), const SizedBox(width: 5)],
-        Flexible(child: Text(text, style: Look.text(14.5, color: k, weight: FontWeight.w700, height: 1.5))),
-      ]),
-    );
-  }
-}
-
-/// The first letter of somebody's name.
-class Initial extends StatelessWidget {
-  const Initial(this.name, {super.key, this.on = true});
-  final String name;
-  final bool on;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = Look.of(context);
-    return Container(
-      width: 44,
-      height: 44,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(color: on ? Look.board : c.line, borderRadius: BorderRadius.circular(8)),
-      child: Text(name.characters.firstOrNull ?? '؟', style: Look.title(19, color: on ? Look.chalk : c.dim, height: 1.4)),
-    );
-  }
-}
-
-/// How far something is, as a bar.
-class Measure extends StatelessWidget {
-  const Measure(this.part, {super.key, this.tall = 10, this.color});
-
-  /// 0 to 1; null: nobody knows, it moves.
-  final double? part;
-  final double tall;
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) => ClipRRect(
-        borderRadius: BorderRadius.circular(3),
-        child: LinearProgressIndicator(value: part, minHeight: tall, color: color ?? Look.marigoldDeep, backgroundColor: Look.of(context).line),
-      );
-}
-
-// ---------------------------------------------------------------- the exercise book
-/// Paper with lines, as in an exercise book, for what is read and written.
-class Lined extends StatelessWidget {
-  const Lined({super.key, required this.child, this.ltr = false});
-
-  final Widget child;
-  final bool ltr;
-
-  static const double size = 21;
-  static const double line = 44;
-  static final style = Look.text(size, height: line / size);
-  static const strut = StrutStyle(fontFamily: 'Naskh', fontSize: size, height: line / size, forceStrutHeight: true);
-
-  @override
-  Widget build(BuildContext context) {
-    final c = Look.of(context);
-    // The lines are as far apart as the text, however large it is set.
-    final tall = MediaQuery.textScalerOf(context).scale(size) * line / size;
-    return CustomPaint(
-      painter: _LinesPainter(c.rule, c.margin, tall, ltr),
-      child: Padding(padding: EdgeInsets.fromLTRB(ltr ? 34 : 14, 4, ltr ? 14 : 34, 14), child: child),
-    );
-  }
-}
-
-class _LinesPainter extends CustomPainter {
-  const _LinesPainter(this.rule, this.margin, this.tall, this.ltr);
-  final Color rule;
-  final Color margin;
-  final double tall;
-  final bool ltr;
+class _Rings extends CustomPainter {
+  const _Rings(this.color);
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..color = rule
-      ..strokeWidth = 1.2;
-    for (var y = 4 + tall * 0.86; y < size.height; y += tall) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), p);
+    final c = Offset(size.width * 0.06, size.height * 0.98);
+    for (var i = 1; i <= 3; i++) {
+      canvas.drawCircle(c, size.shortestSide * 0.27 * i, Paint()..color = color.withValues(alpha: 0.075));
     }
-    final x = ltr ? 24.0 : size.width - 24;
-    canvas.drawLine(Offset(x, 0), Offset(x, size.height), p..color = margin);
   }
 
   @override
-  bool shouldRepaint(_LinesPainter old) => old.rule != rule || old.tall != tall || old.ltr != ltr;
+  bool shouldRepaint(_Rings old) => old.color != color;
 }
 
-/// [text] with the words marked, as with a marker pen, that the model had
-/// written otherwise.
-class Marked extends StatelessWidget {
-  const Marked(this.text, this.draft, {super.key});
+/// Cards beside each other, as many as there is room for.
+class Grid extends StatelessWidget {
+  const Grid({super.key, required this.children, this.least = 158, this.gap = 14});
+  final List<Widget> children;
+  final double least;
+  final double gap;
 
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final scale = MediaQuery.textScalerOf(context).scale(10) / 10;
+        var n = ((box.maxWidth + gap) / (least * math.max(1.0, scale) + gap)).floor().clamp(1, math.max<int>(1, children.length)).toInt();
+        // Full rows, where that costs little: eight are four and four.
+        for (var k = n; k >= n * 0.6 && children.length > n; k--) {
+          if (children.length % k == 0) {
+            n = k;
+            break;
+          }
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (var i = 0; i < children.length; i += n) ...[
+            if (i > 0) SizedBox(height: gap),
+            IntrinsicHeight(
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                for (var k = i; k < math.min(i + n, children.length); k++) ...[
+                  if (k > i) SizedBox(width: gap),
+                  Expanded(child: children[k]),
+                ],
+              ]),
+            ),
+          ],
+        ]);
+      });
+}
+
+/// The heading of a part of a page.
+class Part extends StatelessWidget {
+  const Part(this.text, {super.key, this.end, this.top = 26});
   final String text;
-  final String draft;
+  final Widget? end;
+  final double top;
 
-  /// Which words of [now] are not in [before], in order.
-  static List<bool> changed(List<String> before, List<String> now) {
-    final n = before.length, m = now.length;
-    final best = List.generate(n + 1, (_) => List.filled(m + 1, 0));
-    for (var i = n - 1; i >= 0; i--) {
-      for (var j = m - 1; j >= 0; j--) {
-        best[i][j] = before[i] == now[j] ? best[i + 1][j + 1] + 1 : math.max(best[i + 1][j], best[i][j + 1]);
-      }
-    }
-    final out = List.filled(m, true);
-    var i = 0, j = 0;
-    while (i < n && j < m) {
-      if (before[i] == now[j]) {
-        out[j] = false;
-        i++;
-        j++;
-      } else if (best[i + 1][j] >= best[i][j + 1]) {
-        i++;
-      } else {
-        j++;
-      }
-    }
-    return out;
-  }
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsetsDirectional.fromSTEB(6, top, 4, 10),
+        child: Row(children: [
+          Expanded(child: Semantics(header: true, child: Text(text, style: Look.of(context).title.copyWith(fontSize: 18)))),
+          ?end,
+        ]),
+      );
+}
+
+/// A word on a soft ground.
+class Tag extends StatelessWidget {
+  const Tag(this.text, {super.key, this.icon, this.tone, this.color, this.strong = false});
+  final String text;
+  final IconData? icon;
+  final Tone? tone;
+  final Color? color;
+  final bool strong;
 
   @override
   Widget build(BuildContext context) {
-    final c = Look.of(context);
-    final words = text.split(RegExp(r'\s+'));
-    final mark = changed(draft.split(RegExp(r'\s+')), words);
-    final on = TextStyle(background: Paint()..color = c.marker);
-    return Text.rich(
-      TextSpan(children: [
-        for (final (i, w) in words.indexed) ...[TextSpan(text: w, style: mark[i] ? on : null), const TextSpan(text: ' ')],
+    final l = Look.of(context);
+    final ink = color ?? tone?.word(l) ?? l.dim;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+      decoration: ShapeDecoration(color: strong ? ink : (tone?.veil(l) ?? (color == null ? l.sunk : ink.withValues(alpha: 0.12))), shape: const StadiumBorder()),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (icon != null) ...[Icon(icon, size: 15, color: strong ? l.card : ink), const SizedBox(width: 5)],
+        Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: l.small.copyWith(color: strong ? l.card : ink, fontWeight: FontWeight.w500))),
       ]),
-      style: Lined.style.copyWith(color: c.ink),
-      strutStyle: Lined.strut,
     );
   }
 }
 
-// ---------------------------------------------------------------- the sound
-/// A clip as a tape: play, see where somebody speaks, touch that place to
-/// hear it again, and hear it slowly.
-class Tape extends StatefulWidget {
-  const Tape(this.sound, {super.key, required this.seconds, this.flac, this.loading = false});
+/// The first letter of somebody, always on the same colour.
+class Face extends StatelessWidget {
+  const Face(this.name, {super.key, this.size = 48, this.on = true, this.fresh = false});
+  final String name;
+  final double size;
+  final bool on;
 
-  final ClipSound sound;
-  final double seconds;
+  /// They were here today.
+  final bool fresh;
 
-  /// The sound itself, once it is here.
-  final Uint8List? flac;
-  final bool loading;
-
-  @override
-  State<Tape> createState() => _TapeState();
-}
-
-class _TapeState extends State<Tape> {
-  Uint8List? _of;
-  List<double>? _wave;
-
-  List<double>? get wave {
-    if (!identical(_of, widget.flac)) {
-      _of = widget.flac;
-      _wave = _of == null ? null : waveOf(_of!);
-    }
-    return _wave;
-  }
+  static const _tones = [Tone.violet, Tone.sea, Tone.coral, Tone.sky, Tone.rose, Tone.leaf, Tone.orchid];
 
   @override
   Widget build(BuildContext context) {
-    final c = Look.of(context);
-    final sound = widget.sound;
-    return ListenableBuilder(
-      listenable: sound,
-      builder: (context, _) => Row(children: [
-        SizedBox(
-          width: 72,
-          child: KeyButton(
-            sound.playing ? 'ودروئ' : 'واورئ',
-            key: const Key('clip-play'),
-            icon: sound.playing ? Icons.pause_rounded : (sound.at >= 1 ? Icons.replay_rounded : Icons.play_arrow_rounded),
-            busy: widget.loading,
-            onPressed: sound.toggle,
-            tall: 56,
-            bare: true,
-          ),
+    final l = Look.of(context);
+    final tone = on ? _tones[name.runes.fold(0, (a, b) => (a * 31 + b) % 9973) % _tones.length] : Tone.slate;
+    return SizedBox.square(
+      dimension: size,
+      child: Stack(clipBehavior: Clip.none, children: [
+        Container(
+          alignment: Alignment.center,
+          decoration: ShapeDecoration(gradient: tone.sweep, shape: Look.round(size * 0.38)),
+          child: Text(name.isEmpty ? '؟' : String.fromCharCode(name.runes.first).toUpperCase(),
+              textScaler: TextScaler.noScaling, style: l.title.copyWith(color: tone.on, fontSize: size * 0.42, fontWeight: FontWeight.w700, height: 1.2)),
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: LayoutBuilder(builder: (context, box) {
-            void to(double x) => sound.seek((x / box.maxWidth).clamp(0.0, 1.0));
-            return Semantics(
-              slider: true,
-              label: 'د غږ ځای',
-              value: '${percent((sound.at * 100).round(), 100)}٪',
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: GestureDetector(
-                  key: const Key('clip-place'),
-                  behavior: HitTestBehavior.opaque,
-                  onTapUp: widget.loading ? null : (d) => to(d.localPosition.dx),
-                  onHorizontalDragUpdate: widget.loading ? null : (d) => to(d.localPosition.dx),
-                  child: CustomPaint(
-                    size: Size(box.maxWidth, 60),
-                    painter: _WavePainter(wave, sound.at.clamp(0.0, 1.0), c.dark ? Look.marigold : Look.board, c.line, Look.marigoldDeep),
+        if (fresh)
+          PositionedDirectional(
+            bottom: -2,
+            end: -2,
+            child: Container(width: 14, height: 14, decoration: BoxDecoration(color: const Color(0xFF2BB673), shape: BoxShape.circle, border: Border.all(color: l.card, width: 2.5))),
+          ),
+      ]),
+    );
+  }
+}
+
+/// How full something is.
+class Meter extends StatelessWidget {
+  const Meter(this.part, {super.key, this.tall = 10, this.tone, this.colors, this.track});
+
+  /// Null: something goes on, nobody knows how long.
+  final double? part;
+  final double tall;
+  final Tone? tone;
+  final List<Color>? colors;
+  final Color? track;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = Look.of(context);
+    final c = colors ?? (tone == null ? [l.accent.silk[2], l.accent.silk[1]] : [tone!.light, tone!.deep]);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(tall),
+      child: Container(
+        height: tall,
+        color: track ?? l.sunk,
+        child: part == null
+            ? LinearProgressIndicator(minHeight: tall, color: c.last, backgroundColor: Colors.transparent)
+            : TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0, end: part!.clamp(0.0, 1.0)),
+                duration: Duration(milliseconds: l.motion ? 900 : 0),
+                curve: Curves.easeOutQuart,
+                builder: (context, v, _) => FractionallySizedBox(
+                  alignment: AlignmentDirectional.centerStart,
+                  widthFactor: v == 0 ? 0 : math.max(v, 0.02),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(borderRadius: BorderRadius.circular(tall), gradient: LinearGradient(begin: AlignmentDirectional.centerStart, end: AlignmentDirectional.centerEnd, colors: c)),
                   ),
                 ),
               ),
-            );
-          }),
-        ),
-        const SizedBox(width: 10),
-        Column(mainAxisSize: MainAxisSize.min, children: [
-          Text('${digits(widget.seconds.round())} ث', style: Look.title(13, color: c.dim)),
-          const SizedBox(height: 4),
-          Semantics(
-            button: true,
-            selected: sound.slow,
-            label: 'ورو یې واورئ',
-            excludeSemantics: true,
-            child: InkWell(
-              key: const Key('clip-slow'),
-              borderRadius: BorderRadius.circular(6),
-              onTap: () => sound.setSlow(!sound.slow),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                decoration: BoxDecoration(
-                  color: sound.slow ? Look.marigold : Colors.transparent,
-                  border: Border.all(color: sound.slow ? Look.marigoldDeep : c.line, width: 1.5),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text('ورو', style: Look.title(14, color: sound.slow ? Look.onMarigold : c.ink)),
-              ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- choosing
+/// One of a few: the light slides to what is chosen.
+class Pick<T> extends StatelessWidget {
+  const Pick({super.key, required this.value, required this.of, required this.onPick, this.tall = 46, this.tone});
+
+  final T value;
+  final Map<T, (String, IconData?)> of;
+  final ValueChanged<T> onPick;
+  final double tall;
+  final Tone? tone;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = Look.of(context);
+    final keys = of.keys.toList(), at = keys.indexOf(value);
+    return Container(
+      height: tall * math.max(1, MediaQuery.textScalerOf(context).scale(10) / 11),
+      padding: const EdgeInsets.all(4),
+      decoration: ShapeDecoration(color: l.sunk, shape: Look.round(tall * 0.4)),
+      child: Stack(children: [
+        if (at >= 0)
+          AnimatedAlign(
+            duration: Duration(milliseconds: l.motion ? 380 : 0),
+            curve: Curves.easeOutBack,
+            alignment: AlignmentDirectional(keys.length == 1 ? 0 : -1 + 2 * at / (keys.length - 1), 0),
+            child: FractionallySizedBox(
+              widthFactor: 1 / keys.length,
+              heightFactor: 1,
+              child: DecoratedBox(decoration: ShapeDecoration(color: l.dark ? l.line : l.card, shape: Look.round(tall * 0.34), shadows: l.shade(null, 0.7))),
             ),
           ),
+        Row(children: [
+          for (final k in keys)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: k == value,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => onPick(k),
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          if (of[k]!.$2 case final icon?) ...[Icon(icon, size: 18, color: k == value ? (tone?.word(l) ?? l.key) : l.dim), const SizedBox(width: 6)],
+                          Text(of[k]!.$1, style: l.label.copyWith(color: k == value ? (tone?.word(l) ?? l.key) : l.dim, height: 1.3)),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ]),
       ]),
     );
   }
 }
 
-/// Time goes to the right, as in every player.
-class _WavePainter extends CustomPainter {
-  const _WavePainter(this.wave, this.at, this.heard, this.still, this.needle);
-  final List<double>? wave;
-  final double at;
-  final Color heard;
-  final Color still;
-  final Color needle;
+Map<String, (String, IconData?)> tongues({bool short = true}) =>
+    {for (final e in languages.entries) e.key: (short && e.key == 'fa' ? 'دري' : e.value, null)};
+
+/// A word that can be switched on and off.
+class Chip2 extends StatelessWidget {
+  const Chip2(this.text, {super.key, required this.on, required this.onTap, this.icon, this.tone});
+  final String text;
+  final bool on;
+  final VoidCallback onTap;
+  final IconData? icon;
+  final Tone? tone;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final mid = size.height / 2;
-    final w = wave;
-    final p = Paint()..strokeCap = StrokeCap.round;
-    if (w == null) {
-      p.strokeWidth = 6;
-      canvas
-        ..drawLine(Offset(3, mid), Offset(size.width - 3, mid), p..color = still)
-        ..drawLine(Offset(3, mid), Offset(math.max(3, at * (size.width - 3)), mid), p..color = heard);
-    } else {
-      final step = size.width / w.length;
-      p.strokeWidth = step * 0.58;
-      for (var i = 0; i < w.length; i++) {
-        final x = (i + 0.5) * step, h = math.max(1.5, w[i] * (mid - 4));
-        canvas.drawLine(Offset(x, mid - h), Offset(x, mid + h), p..color = (i + 0.5) / w.length <= at ? heard : still);
-      }
-    }
-    final x = (at * size.width).clamp(1.5, size.width - 1.5);
-    canvas.drawLine(
-        Offset(x, 0),
-        Offset(x, size.height),
-        p
-          ..color = needle
-          ..strokeWidth = 3);
+  Widget build(BuildContext context) {
+    final l = Look.of(context), c = tone?.deep ?? l.key, ink = on ? (tone?.on ?? l.onKey) : l.ink;
+    return Semantics(
+      selected: on,
+      child: Press(
+        onTap: onTap,
+        deep: 0.05,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          constraints: const BoxConstraints(minHeight: 40),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: ShapeDecoration(color: on ? c : l.card, shape: StadiumBorder(side: BorderSide(color: on ? c : l.line, width: 1.2))),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (icon != null) ...[Icon(icon, size: 17, color: ink), const SizedBox(width: 6)],
+            Flexible(child: Text(text, style: l.label.copyWith(color: ink, height: 1.3, fontWeight: FontWeight.w500))),
+          ]),
+        ),
+      ),
+    );
   }
+}
+
+/// A line of a list: mark, words, and what is at the end.
+class Row2 extends StatelessWidget {
+  const Row2({super.key, required this.icon, required this.title, this.text, this.tone, this.end, this.onTap, this.color});
+  final IconData icon;
+  final String title;
+  final String? text;
+  final Tone? tone;
+  final Widget? end;
+  final VoidCallback? onTap;
+  final Color? color;
 
   @override
-  bool shouldRepaint(_WavePainter old) => old.at != at || !identical(old.wave, wave) || old.heard != heard;
+  Widget build(BuildContext context) {
+    final l = Look.of(context), t = tone ?? Tone.slate;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: ShapeDecoration(color: color?.withValues(alpha: 0.12) ?? t.veil(l), shape: Look.round(15)),
+            child: Icon(icon, size: 22, color: color ?? t.word(l)),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text(title, style: l.title.copyWith(fontSize: 15.5, color: color)),
+              if (text != null) Text(text!, style: l.small),
+            ]),
+          ),
+          if (end != null) ...[const SizedBox(width: 10), end!] else if (onTap != null) Icon(Icons.chevron_right_rounded, color: l.faint),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Lines under each other on one card.
+class Rows extends StatelessWidget {
+  const Rows(this.children, {super.key});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Leaf(
+        pad: EdgeInsets.zero,
+        child: Column(children: [
+          for (final (i, w) in children.indexed) ...[if (i > 0) const Divider(indent: 72, endIndent: 16), w],
+        ]),
+      );
 }
 
 // ---------------------------------------------------------------- telling and asking
-void toast(BuildContext context, String text) => ScaffoldMessenger.of(context)
-  ..hideCurrentSnackBar()
-  ..showSnackBar(SnackBar(content: Text(text)));
+void toast(BuildContext context, String text, {IconData? icon, String? action, VoidCallback? onAction, Duration stay = const Duration(seconds: 4)}) {
+  final l = Look.of(context);
+  final ground = l.dark ? const Color(0xFFEDE8FB) : const Color(0xFF2B2145), ink = l.dark ? const Color(0xFF211A36) : Colors.white;
+  final wide = MediaQuery.sizeOf(context).width;
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: ground,
+      elevation: 8,
+      margin: EdgeInsets.symmetric(horizontal: math.max(16, (wide - 520) / 2), vertical: 12),
+      padding: const EdgeInsetsDirectional.fromSTEB(18, 6, 8, 6),
+      shape: Look.round(24),
+      duration: stay,
+      content: Row(children: [
+        if (icon != null) ...[Icon(icon, color: ink, size: 22), const SizedBox(width: 10)],
+        Expanded(child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(text, style: l.body.copyWith(color: ink, height: 1.5)))),
+        if (action != null)
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: l.dark ? l.accent.key : l.accent.night),
+            onPressed: () {
+              ScaffoldMessenger.of(context).hideCurrentSnackBar();
+              onAction?.call();
+            },
+            child: Text(action),
+          ),
+      ]),
+    ));
+}
 
 /// Runs [work]; what went wrong is told at the bottom of the screen.
 Future<bool> attempt(BuildContext context, Future<void> Function() work) async {
@@ -561,96 +582,431 @@ Future<bool> attempt(BuildContext context, Future<void> Function() work) async {
     await work();
     return true;
   } on ClassError catch (e) {
-    if (context.mounted) toast(context, e.message);
+    if (context.mounted) toast(context, e.message, icon: Icons.error_outline_rounded);
     return false;
   }
 }
 
 /// A yes or no before something that cannot be undone.
-Future<bool> sure(BuildContext context, String title, String text, String yes, {bool danger = true}) async =>
-    await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: Text(text),
-        actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-        actions: [
-          Row(children: [
-            Expanded(child: KeyButton('نه', kind: KeyKind.plain, onPressed: () => Navigator.pop(context, false))),
-            const SizedBox(width: 10),
-            Expanded(flex: 2, child: KeyButton(yes, kind: danger ? KeyKind.no : KeyKind.main, onPressed: () => Navigator.pop(context, true))),
-          ]),
-        ],
-      ),
+Future<bool> sure(BuildContext context, String title, String text, String yes, {bool danger = true, IconData? icon}) async =>
+    await ask<bool>(
+      context,
+      icon: icon ?? (danger ? Icons.warning_amber_rounded : Icons.help_outline_rounded),
+      tone: danger ? Tone.rose : Tone.violet,
+      title: title,
+      body: (context) => Text(text, textAlign: TextAlign.center, style: Look.of(context).body.copyWith(color: Look.of(context).dim)),
+      keys: (context) => [
+        Expanded(child: Cta('نه', kind: Kind.plain, onTap: () => Navigator.pop(context, false))),
+        Expanded(flex: 2, child: Cta(yes, kind: danger ? Kind.no : Kind.main, onTap: () => Navigator.pop(context, true))),
+      ],
     ) ??
     false;
 
+/// A question in the middle of the screen.
+Future<T?> ask<T>(BuildContext context,
+        {required IconData icon, required Tone tone, required String title, required WidgetBuilder body, required List<Widget> Function(BuildContext) keys}) =>
+    showGeneralDialog<T>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'بندول',
+      barrierColor: const Color(0xFF1A0F33).withValues(alpha: 0.45),
+      transitionDuration: Duration(milliseconds: Look.of(context).motion ? 320 : 1),
+      transitionBuilder: (context, t, _, child) => FadeTransition(
+        opacity: CurvedAnimation(parent: t, curve: Curves.easeOut),
+        child: ScaleTransition(scale: Tween(begin: 0.88, end: 1.0).animate(CurvedAnimation(parent: t, curve: Curves.easeOutBack, reverseCurve: Curves.easeIn)), child: child),
+      ),
+      pageBuilder: (context, _, _) => SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(22, 22, 22, 22 + MediaQuery.viewInsetsOf(context).bottom),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Leaf(
+                round: 34,
+                pad: const EdgeInsets.fromLTRB(22, 26, 22, 22),
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Center(child: Gem(icon, tone, size: 58)),
+                  const SizedBox(height: 16),
+                  Text(title, textAlign: TextAlign.center, style: Look.of(context).head),
+                  const SizedBox(height: 8),
+                  body(context),
+                  const SizedBox(height: 22),
+                  Row(children: [
+                    for (final (i, k) in keys(context).indexed) ...[if (i > 0) const SizedBox(width: 10), k],
+                  ]),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+/// Asks for a few words.
+Future<String?> write(BuildContext context,
+    {required IconData icon,
+    required Tone tone,
+    required String title,
+    required String yes,
+    String text = '',
+    String hint = '',
+    String start = '',
+    int lines = 1,
+    TextDirection? way,
+    String? Function(String)? wrong}) {
+  final c = TextEditingController(text: start);
+  final bad = ValueNotifier<String?>(null);
+  return ask<String>(
+    context,
+    icon: icon,
+    tone: tone,
+    title: title,
+    body: (context) => ValueListenableBuilder(
+      valueListenable: bad,
+      builder: (context, why, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (text.isNotEmpty) ...[Text(text, textAlign: TextAlign.center, style: Look.of(context).body.copyWith(color: Look.of(context).dim)), const SizedBox(height: 14)],
+        TextField(
+          key: const Key('words'),
+          controller: c,
+          autofocus: true,
+          minLines: lines,
+          maxLines: math.max(lines, lines == 1 ? 1 : 10),
+          textDirection: way,
+          style: Look.of(context).body,
+          decoration: InputDecoration(hintText: hint, hintTextDirection: way, errorText: why, errorMaxLines: 3),
+          onSubmitted: lines == 1 ? (v) => Navigator.pop(context, v) : null,
+          onChanged: (_) => bad.value = null,
+        ),
+      ]),
+    ),
+    keys: (context) => [
+      Expanded(child: Cta('نه', kind: Kind.plain, onTap: () => Navigator.pop(context))),
+      Expanded(
+        flex: 2,
+        child: Cta(yes, key: const Key('words-ok'), onTap: () {
+          bad.value = wrong?.call(c.text);
+          if (bad.value == null) Navigator.pop(context, c.text);
+        }),
+      ),
+    ],
+  );
+}
+
+/// Choices that come up from the bottom.
+Future<T?> choose<T>(BuildContext context, {required String title, String? text, required List<Widget> Function(BuildContext) of}) => showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 560),
+      builder: (context) => SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(18, 10, 18, 20 + MediaQuery.viewPaddingOf(context).bottom + MediaQuery.viewInsetsOf(context).bottom),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Center(child: Container(width: 44, height: 5, decoration: ShapeDecoration(color: Look.of(context).line, shape: const StadiumBorder()))),
+          const SizedBox(height: 16),
+          Text(title, textAlign: TextAlign.center, style: Look.of(context).head),
+          if (text != null) Text(text, textAlign: TextAlign.center, style: Look.of(context).body.copyWith(color: Look.of(context).dim)),
+          const SizedBox(height: 18),
+          for (final (i, w) in of(context).indexed) ...[if (i > 0) const SizedBox(height: 10), Rise(i, child: w)],
+        ]),
+      ),
+    );
+
 /// What went wrong, or must be known, where the person looks.
 class Notice extends StatelessWidget {
-  const Notice(this.message, {super.key, this.again, this.good = false});
+  const Notice(this.message, {super.key, this.again, this.tone, this.icon, this.onClose});
 
   final String? message;
   final VoidCallback? again;
 
-  /// Something to know, nothing wrong.
-  final bool good;
+  /// Something to know; without it something is wrong.
+  final Tone? tone;
+  final IconData? icon;
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) {
-    final c = Look.of(context);
-    final k = good ? c.wait : c.no;
-    if (message == null) return const SizedBox(width: double.infinity);
-    return Container(
-      margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 8, 8),
-      decoration: BoxDecoration(color: c.paper, border: BorderDirectional(start: BorderSide(color: k, width: 5))),
-      child: Row(children: [
-        Expanded(child: Text(message!, style: Look.text(16, color: c.ink))),
-        if (again != null) TextButton(onPressed: again, child: const Text('بیا هڅه')),
-      ]),
+    final l = Look.of(context), k = tone?.word(l) ?? l.no;
+    return Grow(
+      child: message == null
+          ? const SizedBox(width: double.infinity)
+          : Container(
+              width: double.infinity,
+              padding: const EdgeInsetsDirectional.fromSTEB(14, 8, 8, 8),
+              decoration: ShapeDecoration(color: tone?.veil(l) ?? Color.alphaBlend(l.no.withValues(alpha: l.dark ? 0.16 : 0.08), l.card), shape: Look.round(22)),
+              child: Row(children: [
+                Icon(icon ?? (tone == null ? Icons.error_outline_rounded : Icons.info_outline_rounded), size: 22, color: k),
+                const SizedBox(width: 10),
+                Expanded(child: Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: Text(message!, style: l.body.copyWith(fontSize: 14.5, height: 1.55)))),
+                if (again != null) TextButton(style: TextButton.styleFrom(foregroundColor: k), onPressed: again, child: const Text('بیا هڅه')),
+                if (onClose != null) IconButton(tooltip: 'پټ یې کړئ', onPressed: onClose, icon: Icon(Icons.close_rounded, size: 20, color: k)),
+              ]),
+            ),
     );
   }
 }
 
 /// Nothing here, and what to do about it.
 class Nothing extends StatelessWidget {
-  const Nothing(this.icon, this.title, {super.key, this.text, this.action});
+  const Nothing(this.icon, this.tone, this.title, {super.key, this.text, this.action});
   final IconData icon;
+  final Tone tone;
   final String title;
   final String? text;
   final Widget? action;
 
   @override
   Widget build(BuildContext context) {
-    final c = Look.of(context);
+    final l = Look.of(context);
     return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 30, 24, 30),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 380),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Icon(icon, size: 56, color: c.dark ? Look.marigold : Look.board),
-            const SizedBox(height: 14),
-            Text(title, textAlign: TextAlign.center, style: Look.title(19, color: c.ink)),
-            if (text != null) ...[const SizedBox(height: 6), Text(text!, textAlign: TextAlign.center, style: Look.text(17, color: c.dim))],
-            if (action != null) ...[const SizedBox(height: 20), action!],
-          ]),
+          child: Rise(
+            0,
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Center(child: _Floating(child: CustomPaint(painter: _Halo(tone, l), child: Padding(padding: const EdgeInsets.all(44), child: Gem(icon, tone, size: 84))))),
+              Text(title, textAlign: TextAlign.center, style: l.head),
+              if (text != null) ...[const SizedBox(height: 6), Text(text!, textAlign: TextAlign.center, style: l.body.copyWith(color: l.dim))],
+              if (action != null) ...[const SizedBox(height: 22), action!],
+            ]),
+          ),
         ),
       ),
     );
   }
 }
 
+class _Halo extends CustomPainter {
+  const _Halo(this.tone, this.l);
+  final Tone tone;
+  final Look l;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero), r = size.shortestSide / 2;
+    canvas
+      ..drawCircle(c, r * 0.94, Paint()..color = tone.light.withValues(alpha: l.dark ? 0.07 : 0.10))
+      ..drawCircle(c, r * 0.72, Paint()..color = tone.light.withValues(alpha: l.dark ? 0.10 : 0.15));
+    for (final (a, far, s, t) in const [(0.6, 0.95, 7.0, Tone.amber), (2.4, 0.9, 5.0, Tone.sea), (3.9, 0.98, 8.0, Tone.rose), (5.3, 0.86, 5.0, Tone.sky)]) {
+      canvas.drawCircle(c + Offset(math.cos(a), math.sin(a)) * r * far, s, Paint()..color = t.light);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Halo old) => old.tone != tone || old.l != l;
+}
+
+/// Up and down, slowly, as if on water.
+class _Floating extends StatefulWidget {
+  const _Floating({required this.child});
+  final Widget child;
+
+  @override
+  State<_Floating> createState() => _FloatingState();
+}
+
+class _FloatingState extends State<_Floating> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    Look.of(context).motion ? _c.repeat(reverse: true) : _c.stop();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: _c,
+        child: widget.child,
+        builder: (context, child) => Transform.translate(offset: Offset(0, 5 - 10 * Curves.easeInOut.transform(_c.value)), child: child),
+      );
+}
+
+/// Grey shapes that shimmer until the real thing has come.
+class Waiting extends StatefulWidget {
+  const Waiting({super.key, this.rows = 4});
+  final int rows;
+
+  @override
+  State<Waiting> createState() => _WaitingState();
+}
+
+class _WaitingState extends State<Waiting> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1300));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    Look.of(context).motion ? _c.repeat() : _c.stop();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = Look.of(context);
+    return Semantics(
+      label: 'راځي…',
+      child: Column(children: [
+        for (var i = 0; i < widget.rows; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: AnimatedBuilder(
+              animation: _c,
+              builder: (context, _) => Container(
+                height: i == 0 ? 120 : 76,
+                decoration: ShapeDecoration(
+                  shape: Look.round(26),
+                  gradient: LinearGradient(
+                    begin: Alignment(2.6 - 5.2 * _c.value, 0),
+                    end: Alignment(1.2 - 5.2 * _c.value, 0.3),
+                    colors: [l.sunk, Color.lerp(l.sunk, l.card, 0.75)!, l.sunk],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
 // ---------------------------------------------------------------- pages
+/// The ground of every page: quiet, with a breath of [tone] from above.
+class Ground extends StatelessWidget {
+  const Ground({super.key, this.tone, required this.child});
+  final Tone? tone;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = Look.of(context), a = tone?.light ?? l.accent.silk[2], b = tone?.light ?? l.accent.silk[3];
+    return ColoredBox(
+      color: l.page,
+      child: CustomPaint(painter: _Glow(a, b, l.dark ? 0.16 : 0.22), child: child),
+    );
+  }
+}
+
+class _Glow extends CustomPainter {
+  const _Glow(this.a, this.b, this.much);
+  final Color a;
+  final Color b;
+  final double much;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    void light(Offset c, double r, Color color, double m) => canvas.drawCircle(
+        c, r, Paint()..shader = RadialGradient(colors: [color.withValues(alpha: m), color.withValues(alpha: 0)]).createShader(Rect.fromCircle(center: c, radius: r)));
+    final r = math.max(300.0, math.min(size.width * 0.75, 620.0));
+    light(Offset(size.width * 0.92, -40), r, a, much);
+    light(Offset(size.width * 0.05, 10), r * 0.8, b, much * 0.75);
+  }
+
+  @override
+  bool shouldRepaint(_Glow old) => old.a != a || old.b != b || old.much != much;
+}
+
+/// A page whose [head] floats: what is scrolled goes under it, and is lost there
+/// in the colour of the page. The [body] begins at [topOf].
+class Under extends StatefulWidget {
+  const Under({super.key, required this.head, required this.body, this.tone});
+  final Widget head;
+  final Widget body;
+  final Tone? tone;
+
+  @override
+  State<Under> createState() => _UnderState();
+}
+
+class _UnderState extends State<Under> {
+  final _gone = ValueNotifier<double>(0);
+
+  @override
+  void didUpdateWidget(Under old) {
+    super.didUpdateWidget(old);
+    if (old.tone != widget.tone) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _gone.value = 0 : null);
+  }
+
+  @override
+  void dispose() {
+    _gone.dispose();
+    super.dispose();
+  }
+
+  bool _scrolled(ScrollNotification n) {
+    if (n.metrics.axis == Axis.vertical && n.depth == 0) _gone.value = (n.metrics.pixels / 28).clamp(0.0, 1.0);
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = Look.of(context), m = MediaQuery.of(context);
+    final tall = 42 + 26 * (m.textScaler.scale(10) / 10).clamp(1.0, 1.25);
+    final page = Color.alphaBlend((widget.tone?.light ?? l.accent.silk[2]).withValues(alpha: l.dark ? 0.05 : 0.07), l.page);
+    return Stack(children: [
+      Positioned.fill(
+        child: NotificationListener<ScrollNotification>(
+          onNotification: _scrolled,
+          child: MediaQuery(data: m.copyWith(padding: m.padding.copyWith(top: m.padding.top + tall)), child: widget.body),
+        ),
+      ),
+      Positioned(
+        left: 0,
+        right: 0,
+        top: 0,
+        height: m.padding.top + tall + 18,
+        child: IgnorePointer(
+          child: ValueListenableBuilder<double>(
+            valueListenable: _gone,
+            builder: (context, v, child) => v == 0 ? const SizedBox() : Opacity(opacity: v, child: child),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [page, page.withValues(alpha: 0.94), page.withValues(alpha: 0)],
+                  stops: const [0, 0.62, 1],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      Positioned(left: 0, right: 0, top: m.padding.top, height: tall, child: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.25, child: widget.head)),
+    ]);
+  }
+}
+
+/// Where a list begins: below the head that floats over it.
+double topOf(BuildContext context) => MediaQuery.paddingOf(context).top + 8;
+
+/// Room at the bottom of a list for the bar that floats there.
+double under(BuildContext context) => MediaQuery.paddingOf(context).bottom + 24;
+
 /// A page that was opened from another.
-class Sheet extends StatelessWidget {
-  const Sheet(this.title, {super.key, required this.body, this.actions = const [], this.foot, this.wide = 760});
+class Stage extends StatelessWidget {
+  const Stage(this.title, {super.key, required this.body, this.tone, this.icon, this.actions = const [], this.foot, this.wide = 760, this.under});
 
   final String title;
+  final String? under;
+  final Tone? tone;
+  final IconData? icon;
   final Widget body;
   final List<Widget> actions;
 
-  /// The buttons that stay at the bottom.
+  /// The keys that stay at the bottom.
   final Widget? foot;
   final double wide;
 
@@ -658,17 +1014,37 @@ class Sheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = Look.of(context);
+    final l = Look.of(context), low = MediaQuery.paddingOf(context).bottom;
     return Scaffold(
-      appBar: AppBar(title: Text(title), actions: actions, toolbarHeight: 60),
-      body: SafeArea(
-        top: false,
+      body: Ground(
+        tone: tone,
         child: Column(children: [
-          Expanded(child: _middle(body)),
+          Expanded(
+            child: Under(
+              tone: tone,
+              head: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(children: [
+                  if (Navigator.canPop(context)) Dot(Icons.arrow_back_rounded, tip: 'بېرته', key: const Key('back'), onTap: () => Navigator.maybePop(context)),
+                  const SizedBox(width: 12),
+                  if (icon != null) ...[Gem(icon!, tone ?? Tone.violet, size: 40), const SizedBox(width: 10)],
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                      Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: l.head.copyWith(height: 1.35)),
+                      if (under != null) Text(under!, maxLines: 1, overflow: TextOverflow.ellipsis, style: l.small.copyWith(height: 1.35)),
+                    ]),
+                  ),
+                  for (final a in actions) Padding(padding: const EdgeInsetsDirectional.only(start: 8), child: a),
+                ]),
+              ),
+              body: foot == null ? _middle(body) : Builder(builder: (context) => MediaQuery.removePadding(context: context, removeBottom: true, child: _middle(body))),
+            ),
+          ),
           if (foot != null)
             Container(
-              decoration: BoxDecoration(color: c.paper, border: Border(top: BorderSide(color: c.line, width: 1.5))),
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              width: double.infinity,
+              decoration: ShapeDecoration(color: l.card, shape: const RoundedSuperellipseBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(30))), shadows: l.shade()),
+              padding: EdgeInsets.fromLTRB(16, 14, 16, 14 + low),
               child: _middle(foot!),
             ),
         ]),
@@ -677,51 +1053,74 @@ class Sheet extends StatelessWidget {
   }
 }
 
-/// Shows what [load] brings, a turning mark meanwhile, and its trouble.
-/// Pulling down asks again.
+/// What a page shows, one under another, from below its head.
+class Pages extends StatelessWidget {
+  const Pages(this.children, {super.key});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => ListView(padding: EdgeInsets.fromLTRB(16, topOf(context), 16, under(context)), children: children);
+}
+
+/// As high as the head that floats above.
+class TopRoom extends StatelessWidget {
+  const TopRoom({super.key});
+
+  @override
+  Widget build(BuildContext context) => SizedBox(height: MediaQuery.paddingOf(context).top);
+}
+
+/// The only thing on a page, however small the page is.
+class Alone extends StatelessWidget {
+  const Alone(this.child, {super.key});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      SingleChildScrollView(padding: EdgeInsets.fromLTRB(16, topOf(context), 16, under(context)), child: Center(child: child));
+}
+
+/// Shows what [load] brings, a shimmer meanwhile, and its trouble. Pulling
+/// down asks again.
 class Loaded<T> extends StatelessWidget {
-  const Loaded({super.key, required this.value, required this.trouble, required this.load, required this.builder, this.above});
+  const Loaded({super.key, required this.value, required this.trouble, required this.load, required this.builder, this.above = const [], this.wide = 780});
 
   final T? value;
   final String? trouble;
   final Future<void> Function() load;
   final List<Widget> Function(BuildContext context, T value) builder;
 
-  /// Reaches from edge to edge.
-  final Widget? above;
+  /// What stands there before anything has come.
+  final List<Widget> above;
+  final double wide;
 
   @override
   Widget build(BuildContext context) {
     final v = value;
-    final edge = math.max(14.0, (MediaQuery.sizeOf(context).width - 780) / 2);
     return LayoutBuilder(builder: (context, box) {
-      final side = math.min(edge, math.max(14.0, (box.maxWidth - 780) / 2));
+      final side = math.max(16.0, (box.maxWidth - wide) / 2);
       return RefreshIndicator(
         onRefresh: load,
-        child: ListView(padding: EdgeInsets.only(bottom: 24 + MediaQuery.paddingOf(context).bottom), children: [
-          ?above,
-          Padding(
-            padding: EdgeInsets.fromLTRB(side, 14, side, 0),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (trouble != null) ...[Notice(trouble, again: load), const SizedBox(height: 12)],
-              if (v != null)
-                ...builder(context, v)
-              else if (trouble == null)
-                const Padding(padding: EdgeInsets.only(top: 60), child: Center(child: CircularProgressIndicator())),
-            ]),
-          ),
+        edgeOffset: topOf(context),
+        child: ListView(padding: EdgeInsets.fromLTRB(side, topOf(context), side, under(context)), children: [
+          ...above,
+          if (trouble != null) Padding(padding: const EdgeInsets.only(bottom: 14), child: Notice(trouble, again: load)),
+          if (v != null)
+            for (final (i, w) in builder(context, v).indexed) Rise(i, child: w)
+          else if (trouble == null)
+            const Waiting(),
         ]),
       );
     });
   }
 }
 
-/// Loads something of the owner's when it is shown, and again on demand.
+/// Loads something of the server when it is shown, and again on demand.
 mixin Asks<W extends StatefulWidget, T> on State<W> {
   T? value;
   String? trouble;
 
-  Future<T> ask();
+  Future<T> fetch();
 
   @override
   void initState() {
@@ -731,7 +1130,7 @@ mixin Asks<W extends StatefulWidget, T> on State<W> {
 
   Future<void> load() async {
     try {
-      final v = await ask();
+      final v = await fetch();
       if (!mounted) return;
       setState(() {
         value = v;
@@ -745,103 +1144,11 @@ mixin Asks<W extends StatefulWidget, T> on State<W> {
 
 Future<T?> openPage<T>(BuildContext context, Widget page) => Navigator.of(context).push(MaterialPageRoute<T>(builder: (_) => page));
 
-// ---------------------------------------------------------------- what somebody has done
-/// The three states of what somebody sent, as one table.
-class Tally extends StatelessWidget {
-  const Tally({super.key, required this.waiting, required this.yes, required this.no, this.onTap});
-
-  final Told waiting;
-  final Told yes;
-  final Told no;
-  final void Function(String state, String title)? onTap;
+/// An older server does not know [what] yet; says so, and what to do.
+class Unknown extends StatelessWidget {
+  const Unknown({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final c = Look.of(context);
-    Widget one(Told t, String state, String label, IconData icon, Color k) {
-      final row = Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-        child: Row(children: [
-          Icon(icon, size: 22, color: k),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 10, children: [
-              Text(label, style: Look.title(15.5, color: c.ink)),
-              Text(t.clips == 0 ? '—' : '${digits(t.clips)} ټوټې · ${howLong(t.hours)}', style: Look.text(16, color: t.clips == 0 ? c.dim : c.ink)),
-            ]),
-          ),
-          SizedBox(width: 26, child: onTap == null || t.clips == 0 ? null : Icon(Icons.chevron_right_rounded, size: 22, color: c.dim)),
-        ]),
-      );
-      return onTap == null || t.clips == 0 ? row : InkWell(onTap: () => onTap!(state, label), child: row);
-    }
-
-    return Leaf(
-      padding: EdgeInsets.zero,
-      child: Column(children: [
-        one(yes, 'yes', 'منل شوې', Icons.check_circle_rounded, c.yes),
-        Divider(height: 1.5, thickness: 1.5, color: c.line),
-        one(waiting, 'waiting', 'د مدیر پرېکړې ته', Icons.schedule_rounded, c.wait),
-        Divider(height: 1.5, thickness: 1.5, color: c.line),
-        one(no, 'no', 'رد شوې', Icons.cancel_rounded, c.no),
-      ]),
-    );
-  }
-}
-
-/// In what condition these clips are: languages, where from, how clean,
-/// and whether the text was looked at.
-class Conditions extends StatelessWidget {
-  const Conditions(this.told, {super.key});
-
-  final Told told;
-
-  @override
-  Widget build(BuildContext context) {
-    if (told.clips == 0) return const SizedBox.shrink();
-    final c = Look.of(context);
-    final noisy = percent(told.noisy, told.clips), same = percent(told.same, told.clips);
-    const from = {'mic': ('په مایکروفون ثبت', Icons.mic_rounded), 'file': ('فایل', Icons.folder_rounded), 'radio': ('راډیو', Icons.radio_rounded)};
-    return Wrap(spacing: 6, runSpacing: 6, children: [
-      for (final e in told.langs.entries) Stamp('${languages[e.key] ?? e.key} ${howLong(e.value)}'),
-      for (final e in told.kinds.entries)
-        if (from[e.key] case (final name, final icon)) Stamp(name, icon: icon),
-      noisy == 0 ? Stamp('پاک غږ', icon: Icons.volume_up_rounded, color: c.yes) : Stamp('${digits(noisy)}٪ شور لري', icon: Icons.grain_rounded, color: noisy > 30 ? c.no : c.wait),
-      // Whoever sends nearly everything as the model wrote it may not have listened.
-      if (same > 80 && told.clips > 5) Stamp('${digits(same)}٪ متن یې نه دی بدل کړی', icon: Icons.content_copy_rounded, color: c.wait),
-    ]);
-  }
-}
-
-/// The languages, one of them chosen.
-class LanguageChoice extends StatelessWidget {
-  const LanguageChoice(this.lang, {super.key, required this.onChanged});
-
-  final String lang;
-  final ValueChanged<String> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = Look.of(context);
-    return Wrap(spacing: 8, runSpacing: 8, children: [
-      for (final e in languages.entries)
-        Semantics(
-          button: true,
-          selected: e.key == lang,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(6),
-            onTap: () => onChanged(e.key),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(
-                color: e.key == lang ? Look.board : c.paper,
-                border: Border.all(color: e.key == lang ? Look.board : c.line, width: 1.5),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Text(e.value, style: Look.title(14, color: e.key == lang ? Look.chalk : c.ink)),
-            ),
-          ),
-        ),
-    ]);
-  }
+  Widget build(BuildContext context) => const Nothing(Icons.system_update_alt_rounded, Tone.sky, 'دا برخه نوی سرور غواړي',
+      text: 'مدیر دې په کېګل کې د سرور نوټبوک یو ځل بیا وچلوي. بیا به دا برخه پخپله خلاصه شي.');
 }

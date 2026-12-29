@@ -1,144 +1,146 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../core/class_room.dart';
 import '../core/teacher.dart';
-import 'clips.dart';
+import 'bring.dart';
+import 'charts.dart';
 import 'kit.dart';
+import 'library.dart';
 import 'look.dart';
-import 'people.dart';
+import 'motion.dart';
+import 'review.dart';
+import 'pieces.dart';
 import 'scope.dart';
-import 'training.dart';
+import 'shell.dart';
 import 'words.dart';
-import 'work.dart';
 
-/// The rooms of the owner.
-enum Place {
-  home('کور', Icons.home_rounded),
-  review('کتنه', Icons.hearing_rounded),
-  people('کارکوونکي', Icons.groups_rounded),
-  training('روزنه', Icons.school_rounded),
-  work('زما ښوونه', Icons.mic_rounded);
-
-  const Place(this.title, this.icon);
-  final String title;
-  final IconData icon;
-
-  Widget get body => switch (this) {
-        home => const _Desk(),
-        review => const ReviewBody(),
-        people => const PeopleBody(),
-        training => const TrainingBody(),
-        work => const WorkBody(),
-      };
+String _hello(String? name) {
+  final h = DateTime.now().hour;
+  final part = h < 4 ? 'شپه مو پخیر' : (h < 11 ? 'سهار مو پخیر' : (h < 17 ? 'ورځ مو پخیر' : (h < 21 ? 'ماښام مو پخیر' : 'شپه مو پخیر')));
+  return name == null ? part : '$part، $name';
 }
 
-Future<void> _leave(BuildContext context, Teacher teacher) async {
-  final owner = teacher.me?.isOwner ?? false;
-  if (await sure(context, 'له ښوونځي ووځئ؟', owner ? 'هېڅ شی نه پاکېږي. بیا په خپل ټوکن راتلای شئ.' : 'هېڅ شی نه پاکېږي. بیا به خپله بلنه ولیکئ.', 'وځم')) {
-    teacher.leave();
-  }
-}
+/// The silk with the one thing that comes next.
+class Hero2 extends StatelessWidget {
+  const Hero2({super.key, required this.above, required this.say, this.more, this.action, this.icon, this.onTap, this.side});
 
-/// The owner's program: on a phone the desk, and rooms that open from it;
-/// on a wide screen all rooms beside it.
-class OwnerHome extends StatefulWidget {
-  const OwnerHome({super.key});
+  final String above;
+  final String say;
+  final String? more;
+  final String? action;
+  final IconData? icon;
+  final VoidCallback? onTap;
 
-  @override
-  State<OwnerHome> createState() => _OwnerHomeState();
-}
-
-class _OwnerHomeState extends State<OwnerHome> {
-  late final Teacher _teacher = Scope.of(context).teacher;
-  Place _place = Place.home;
-
-  void _go(Place p) {
-    setState(() => _place = p);
-    unawaited(_teacher.refresh());
-  }
+  /// What stands at the other end, where there is room.
+  final Widget? side;
 
   @override
   Widget build(BuildContext context) {
-    if (MediaQuery.sizeOf(context).width < 900) return const Scaffold(body: _Desk());
-    final c = Look.of(context);
-    return Scaffold(
-      body: Row(children: [
-        Container(
-          width: 250,
-          decoration: BoxDecoration(color: c.paper, border: BorderDirectional(end: BorderSide(color: c.line, width: 1.5))),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 22, 18, 20),
-              child: Row(children: [const Mark(), const SizedBox(width: 12), Expanded(child: Text(programName, style: Look.title(16, color: c.ink)))]),
-            ),
-            for (final p in Place.values)
-              Material(
-                color: p == _place ? c.page : Colors.transparent,
-                child: InkWell(
-                  key: Key('room-${p.name}'),
-                  onTap: () => _go(p),
-                  child: Container(
-                    padding: const EdgeInsetsDirectional.fromSTEB(14, 13, 16, 13),
-                    decoration: BoxDecoration(border: BorderDirectional(start: BorderSide(color: p == _place ? Look.marigoldDeep : Colors.transparent, width: 5))),
-                    child: Row(children: [
-                      Icon(p.icon, size: 24, color: p == _place ? c.ink : c.dim),
-                      const SizedBox(width: 12),
-                      Expanded(child: Text(p.title, style: Look.title(15.5, color: p == _place ? c.ink : c.dim))),
-                      if (p == Place.review)
-                        ListenableBuilder(
-                          listenable: _teacher,
-                          builder: (context, _) => (_teacher.me?.toJudge ?? 0) == 0 ? const SizedBox() : Stamp(digits(_teacher.me!.toJudge), color: c.wait),
-                        ),
-                    ]),
+    final l = Look.of(context), wide = MediaQuery.sizeOf(context).width >= 700;
+    return DecoratedBox(
+      decoration: ShapeDecoration(shape: Look.round(36), shadows: l.shade(l.accent.silk[1], 1)),
+      child: Silk(
+        colors: l.accent.silk,
+        shape: Look.round(36),
+        child: Padding(
+          padding: EdgeInsets.all(wide ? 30 : 22),
+          child: Row(children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(above, style: l.body.copyWith(color: Colors.white.withValues(alpha: 0.95))),
+                const SizedBox(height: 4),
+                Text(say, style: l.huge.copyWith(color: Colors.white, fontSize: wide ? 31 : 25, height: 1.5)),
+                if (more != null) Text(more!, style: l.body.copyWith(color: Colors.white)),
+                if (action != null) ...[
+                  const SizedBox(height: 18),
+                  Press(
+                    key: const Key('next'),
+                    onTap: onTap,
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 54),
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                      decoration: ShapeDecoration(color: Colors.white, shape: Look.round(20)),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          if (icon != null) ...[Icon(icon, color: l.accent.key), const SizedBox(width: 10)],
+                          Text(action!, style: l.title.copyWith(color: l.accent.key)),
+                        ]),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            const Spacer(),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: TextButton.icon(onPressed: () => _leave(context, _teacher), icon: const Icon(Icons.logout_rounded), label: const Text('وتل')),
+                ],
+              ]),
             ),
+            if (side != null && (wide || MediaQuery.textScalerOf(context).scale(10) < 12)) ...[const SizedBox(width: 14), side!],
           ]),
         ),
-        Expanded(
-          child: _place == Place.home
-              ? _Desk(go: _go)
-              : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Container(
-                    padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
-                    decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line, width: 1.5))),
-                    child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 780), child: SizedBox(width: double.infinity, child: Text(_place.title, style: Look.title(22, color: c.ink))))),
-                  ),
-                  Expanded(child: KeyedSubtree(key: ValueKey(_place), child: _place.body)),
-                ]),
-        ),
+      ),
+    );
+  }
+}
+
+/// A white ring on the silk.
+class _HeroRing extends StatelessWidget {
+  const _HeroRing(this.part, this.big, this.small);
+  final double part;
+  final String big;
+  final String small;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = Look.of(context);
+    return Ring(
+      part,
+      size: 116,
+      thick: 11,
+      colors: const [Colors.white, Colors.white],
+      track: Colors.white.withValues(alpha: 0.24),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(big, style: l.huge.copyWith(color: Colors.white, height: 1.25)),
+        Text(small, style: l.small.copyWith(color: Colors.white, height: 1.25)),
       ]),
     );
   }
 }
 
-/// The owner's desk: the next thing to do on the board, the rooms below.
-class _Desk extends StatefulWidget {
-  const _Desk({this.go});
+// ---------------------------------------------------------------- the owner
+typedef _Now = ({Training training, Overview? all, List<Person> people});
 
-  /// On a wide screen the rooms are beside; else they are opened.
-  final void Function(Place)? go;
+/// All of the class on one page: what comes next, how it goes, and every way
+/// from here.
+class OwnerHome extends StatefulWidget {
+  const OwnerHome({super.key, required this.go});
+  final void Function(Place) go;
 
   @override
-  State<_Desk> createState() => _DeskState();
+  State<OwnerHome> createState() => _OwnerHomeState();
 }
 
-typedef _Now = ({List<Person> people, Training training});
-
-class _DeskState extends State<_Desk> with Asks<_Desk, _Now> {
+class _OwnerHomeState extends State<OwnerHome> with Asks<OwnerHome, _Now> {
   late final Teacher _teacher = Scope.of(context).teacher;
+  int _days = 7;
 
   @override
-  Future<_Now> ask() async {
-    final both = await Future.wait<Object>([_teacher.room.people(), _teacher.room.training()]);
-    return (people: both[0] as List<Person>, training: both[1] as Training);
+  void initState() {
+    super.initState();
+    _teacher.arrived.addListener(load);
+  }
+
+  @override
+  void dispose() {
+    _teacher.arrived.removeListener(load);
+    super.dispose();
+  }
+
+  @override
+  Future<_Now> fetch() async {
+    if (_teacher.me == null) await _teacher.refresh();
+    final got = await Future.wait<Object?>([_teacher.room.training(), _teacher.room.people(), if (_teacher.can('overview')) _teacher.room.overview()]);
+    return (training: got[0]! as Training, people: got[1]! as List<Person>, all: got.length > 2 ? got[2] as Overview? : null);
   }
 
   @override
@@ -147,80 +149,122 @@ class _DeskState extends State<_Desk> with Asks<_Desk, _Now> {
     await super.load();
   }
 
-  Future<void> _open(Place p) async {
-    if (widget.go case final go?) return go(p);
-    await openPage<void>(context, Sheet(p.title, body: p.body));
-    if (mounted) await load();
-  }
-
-  /// One sentence and one button: nobody has to look for what comes next.
-  Widget _board(_Now? v, Me? me) {
-    Widget board(String say, String? more, [String? label, IconData? icon, Place? to]) => Blackboard(
-          top: MediaQuery.paddingOf(context).top,
-          above: Row(children: [
-            if (widget.go == null) ...[const Mark(size: 40, onBoard: true), const SizedBox(width: 10)],
-            Expanded(child: Text(me == null ? 'سلام' : 'سلام، ${me.name}', style: Look.title(16, color: Look.chalkDim))),
-            if (widget.go == null)
-              IconButton(tooltip: 'وتل', color: Look.chalkDim, onPressed: () => _leave(context, _teacher), icon: const Icon(Icons.logout_rounded)),
-          ]),
-          say: say,
-          more: more,
-          action: label == null ? null : KeyButton(label, key: const Key('next'), icon: icon, tall: 56, onPressed: () => _open(to!)),
-        );
-    if (v == null) return board('ستاسو ښوونځی پرانیستل کېږي…', null);
-    final t = v.training, run = t.running;
-    final wait = t.waiting;
+  /// One sentence and one key: nobody has to look for what comes next.
+  Widget _hero(_Now? v, Me? me) {
+    final hello = _hello(me?.name);
+    Hero2 hero(String say, [String? more, String? action, IconData? icon, Place? to, Widget? side]) =>
+        Hero2(above: hello, say: say, more: more, action: action, icon: icon, onTap: to == null ? null : () => widget.go(to), side: side);
+    if (v == null) return hero(trouble == null ? 'ستاسو ښوونځی پرانیستل کېږي…' : 'ښوونځي ته ونه رسېدو');
+    final t = v.training, run = t.running, wait = t.waiting;
+    final part = t.goal == 0 ? 0.0 : t.fresh.hours / t.goal;
+    final ring = _HeroRing(part, '${digits((part * 100).clamp(0, 999).round())}٪', 'د روزنې هدف');
     if (v.people.every((p) => p.invite == null) && wait == 0 && t.fresh.clips == 0 && run == null) {
-      return board('لومړی خپل ملګري ور وبولئ', 'هر یو ته بلنه لېږئ. د هغوی کار بیا همدلته راځي.', 'کس ورزیات کړئ', Icons.person_add_rounded, Place.people);
+      return hero('لومړی خپل ملګري ور وبولئ', 'هر یو ته بلنه لېږئ. د هغوی کار بیا همدلته راځي.', 'کس ورزیات کړئ', Icons.person_add_rounded, Place.people);
     }
     if (run != null && run.state != 'training') {
-      return board(run.state == 'stopped' ? 'روزنه نیمایي کې ودرېده' : 'روزنه چمتو ده. په کېګل کې یې پیل کړئ.', '${howLong(run.hours)} منل شوی غږ پکې دی.', 'ګامونه وګورئ', Icons.school_rounded, Place.training);
+      return hero(run.state == 'stopped' ? 'روزنه نیمایي کې ودرېده' : 'روزنه چمتو ده. په کېګل کې یې پیل کړئ.', '${howLong(run.hours)} منل شوی غږ پکې دی.', 'ګامونه وګورئ', Icons.rocket_launch_rounded, Place.training);
     }
-    if (wait > 0) {
-      return board('${digits(wait)} ټوټې ستاسو پرېکړې ته په تمه دي', 'غږ واورئ، متن وګورئ، بیا یې ومنئ یا رد کړئ.', 'کتنه پیل کړئ', Icons.hearing_rounded, Place.review);
-    }
-    if (run != null) return board('سمّاع همدا اوس زده کړه کوي', 'پیل: ${whenWas(run.started)}. شاوخوا ۱۱ ساعته وخت نیسي.');
-    if (t.fresh.hours >= t.goal) {
-      return board('بس دي! ${howLong(t.fresh.hours)} چمتو دي', 'اوس د سمّاع روزنه پیلولای شئ.', 'روزنه چمتو کړئ', Icons.school_rounded, Place.training);
-    }
-    return board('ټول کار مو کتلی دی', 'د راتلونکې روزنې لپاره لا ${howLong(t.goal - t.fresh.hours)} غږ پکار دی.', 'پخپله هم ښوونه وکړئ', Icons.mic_rounded, Place.work);
+    if (wait > 0) return hero('${digits(wait)} ټوټې کتنې ته په تمه دي', null, 'کتنه پیل کړئ', Icons.headphones_rounded, Place.review, ring);
+    if (run != null) return hero('سمّاع همدا اوس زده کړه کوي', 'پیل: ${whenWas(run.started)}. شاوخوا ۱۱ ساعته وخت نیسي.', 'وګورئ', Icons.school_rounded, Place.training);
+    if (part >= 1) return hero('بس دي! ${howLong(t.fresh.hours)} چمتو دي', 'اوس د سمّاع روزنه پیلولای شئ.', 'روزنه چمتو کړئ', Icons.rocket_launch_rounded, Place.training, ring);
+    return hero('ټول کار مو کتلی دی', 'د راتلونکې روزنې لپاره لا ${howLong(t.goal - t.fresh.hours)} غږ پکار دی.', 'پخپله هم ښوونه وکړئ', Icons.auto_awesome_rounded, Place.teach, ring);
+  }
+
+  Future<void> _library(String title, Search s) async {
+    await openPage<void>(context, LibraryPage(title, start: s));
+    if (mounted) await load();
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: _teacher,
         builder: (context, _) => Loaded<_Now>(
-          above: _board(value, _teacher.me),
+          wide: 1080,
+          above: [_hero(value, _teacher.me), const SizedBox(height: 18)],
           value: value,
           trouble: trouble,
           load: load,
           builder: (context, v) {
-            final c = Look.of(context);
-            final t = v.training, me = _teacher.me;
+            final l = Look.of(context), t = v.training, o = v.all, me = _teacher.me;
             final others = [for (final p in v.people) if (p.invite != null) p];
-            final now = DateTime.now();
-            final lately = others.where((p) => p.last != null && now.difference(p.last!).inHours < 24).length;
+            final hours = o?.yes.hours ?? t.fresh.hours + t.learnt;
+            final wide = MediaQuery.sizeOf(context).width >= 1100;
+            Widget pair(Widget a, Widget? b, {int fa = 3, int fb = 2}) => b == null
+                ? a
+                : wide
+                    ? IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Expanded(flex: fa, child: a), const SizedBox(width: 16), Expanded(flex: fb, child: b)]))
+                    : Column(children: [a, const SizedBox(height: 16), b]);
+            Widget card(String title, Widget child, {Widget? end}) => Leaf(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Row(children: [Expanded(child: Text(title, style: l.title)), ?end]),
+                    const SizedBox(height: 14),
+                    child,
+                  ]),
+                );
             return [
-              Entry(Icons.hearing_rounded, 'کتنه', t.waiting == 0 ? 'اوس د کتلو څه نشته' : 'د کارکوونکو کار واورئ، ومنئ یا رد کړئ',
-                  key: const Key('open-review'), trailing: t.waiting == 0 ? null : Stamp(digits(t.waiting), color: c.wait), onTap: () => _open(Place.review)),
-              const SizedBox(height: 10),
-              Entry(
-                  Icons.groups_rounded,
-                  'کارکوونکي',
-                  others.isEmpty ? 'لا مو څوک نه دي بللي' : '${digits(others.length)} کسان${lately == 0 ? '' : '، ${digits(lately)} یې په وروستیو ۲۴ ساعتونو کې راغلي'}',
-                  key: const Key('open-people'),
-                  onTap: () => _open(Place.people)),
-              const SizedBox(height: 10),
-              Entry(Icons.school_rounded, 'روزنه', t.fresh.clips == 0 ? 'لومړی ${digits(t.goal.round())} ساعته منل شوی غږ پکار دی' : '${howLong(t.fresh.hours)} له ${digits(t.goal.round())} ساعتونو چمتو',
-                  key: const Key('open-training'),
-                  below: Measure(t.goal == 0 ? 0 : (t.fresh.hours / t.goal).clamp(0.0, 1.0)),
-                  onTap: () => _open(Place.training)),
-              const SizedBox(height: 10),
-              Entry(Icons.mic_rounded, 'زما ښوونه', (me?.open.clips ?? 0) > 0 ? '${digits(me!.open.clips)} ټوټې ستاسو سمون ته په تمه دي' : 'پخپله غږ ثبت کړئ یا فایل راوړئ',
-                  key: const Key('open-work'), onTap: () => _open(Place.work)),
-              if (t.learnt > 0) ...[
-                const SizedBox(height: 18),
-                Text('سمّاع تر اوسه له تاسو ټولو ${howLong(t.learnt)} زده کړي دي.', textAlign: TextAlign.center, style: Look.text(16, color: c.dim)),
+              for (final s in _teacher.sending) Padding(padding: const EdgeInsets.only(bottom: 12), child: OnItsWay(s)),
+              Grid(least: 145, gap: 12, children: [
+                Stat(Icons.check_circle_rounded, Tone.leaf, 'منل شوی غږ', Count(hours, write: howLong, style: l.huge.copyWith(fontSize: 22)),
+                    more: o == null ? null : '${digits(o.yes.clips)} ټوټې', onTap: () => _library('منل شوي غږونه', const Search(states: ['yes']))),
+                Stat(Icons.schedule_rounded, Tone.amber, 'په تمه', Count(t.waiting.toDouble(), write: (x) => digits(x.round()), style: l.huge.copyWith(fontSize: 22)),
+                    more: o == null ? null : howLong(o.waiting.hours), onTap: () => widget.go(Place.review)),
+                Stat(Icons.groups_rounded, Tone.sky, 'کارکوونکي', Count(others.length.toDouble(), write: (x) => digits(x.round()), style: l.huge.copyWith(fontSize: 22)),
+                    more: o == null ? null : '${digits(o.active)} په دې اوونۍ کې', onTap: () => widget.go(Place.people)),
+                Stat(Icons.school_rounded, Tone.violet, 'سمّاع زده کړي', Count(t.learnt, write: howLong, style: l.huge.copyWith(fontSize: 22)), more: '${digits(t.orders.where((x) => x.state == 'done').length)} روزنې', onTap: () => widget.go(Place.training)),
+              ]),
+              const Part('څه به کوئ؟'),
+              Grid(least: 150, children: [
+                Tile(Icons.headphones_rounded, Tone.coral, 'کتنه', t.waiting == 0 ? 'اوس څه نشته' : 'واورئ، ومنئ یا رد کړئ', key: const Key('open-review'), badge: t.waiting, onTap: () => widget.go(Place.review)),
+                Tile(Icons.groups_rounded, Tone.sky, 'کسان', others.isEmpty ? 'ملګري ور وبولئ' : 'بلنې، کار او واک', key: const Key('open-people'), onTap: () => widget.go(Place.people)),
+                Tile(Icons.rocket_launch_rounded, Tone.violet, 'روزنه', '${howLong(t.fresh.hours)} له ${digits(t.goal.round())} ساعتو', key: const Key('open-training'), onTap: () => widget.go(Place.training)),
+                Tile(Icons.mic_rounded, Tone.rose, 'زما ښوونه', (me?.open.clips ?? 0) > 0 ? '${digits(me!.open.clips)} ټوټې سمول غواړي' : 'غږ، جملې، فایل، راډیو', key: const Key('open-work'), badge: me?.open.clips ?? 0, onTap: () => widget.go(Place.teach)),
+                Tile(Icons.library_music_rounded, Tone.leaf, 'کتابتون', 'ټول غږونه، په لټون', key: const Key('open-library'), onTap: () => widget.go(Place.library)),
+                Tile(Icons.menu_book_rounded, Tone.amber, 'جملې', o == null || o.lines == 0 ? 'د لوستلو جملې راوړئ' : '${digits(o.lines)} جملې د لوستلو لپاره', key: const Key('open-lines'), onTap: () => widget.go(Place.lines)),
+                Tile(Icons.auto_awesome_rounded, Tone.orchid, 'سمّاع وازمویئ', 'خبرې وکړئ، دی یې لیکي', key: const Key('open-try'), onTap: () => widget.go(Place.trial)),
+                Tile(Icons.settings_rounded, Tone.slate, 'تنظیمات', 'بڼه، غږ او قواعد', key: const Key('open-settings'), onTap: () => widget.go(Place.settings)),
+              ]),
+              if (o != null && (o.yes.clips + o.waiting.clips + o.no.clips) > 0) ...[
+                const Part('څنګه روان دي؟'),
+                pair(
+                  card(
+                    'راغلي غږونه',
+                    DaysChart([('منل شوي', l.dark ? const Color(0xFF6FDC97) : const Color(0xFF1C8A4C), o.daysYes), ('په تمه', const Color(0xFFFFAE1A), o.daysWaiting)], days: _days),
+                    end: SizedBox(width: 150, child: Pick<int>(tall: 38, value: _days, of: const {7: ('اوونۍ', null), 30: ('میاشت', null)}, onPick: (x) => setState(() => _days = x))),
+                  ),
+                  o.yes.langs.isEmpty ? null : card('د منل شویو غږونو ژبې', Shares.tongues(l, o.yes)),
+                ),
+              ],
+              if (o != null && (o.news.isNotEmpty || o.hard.isNotEmpty)) ...[
+                const SizedBox(height: 16),
+                pair(
+                  o.news.isEmpty
+                      ? const SizedBox()
+                      : card(
+                          'وروستي خبرونه',
+                          Column(children: [
+                            for (final n in o.news.take(5))
+                              InkWell(
+                                borderRadius: BorderRadius.circular(16),
+                                onTap: () => _library(n.name, Search(who: n.who, sort: 'new')),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 7),
+                                  child: Row(children: [
+                                    Face(n.name, size: 40),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                        Text(n.name, style: l.label),
+                                        Text('${digits(n.clips)} ټوټې یې راولېږلې · ${howLong(n.hours)}', style: l.small),
+                                      ]),
+                                    ),
+                                    Text(whenWas(n.at), style: l.small),
+                                  ]),
+                                ),
+                              ),
+                          ]),
+                        ),
+                  o.hard.isEmpty ? null : card('سمّاع ته سختې کلمې', _Hard(o.hard, onWord: (w) => _library('«$w»', Search(words: w)))),
+                ),
               ],
             ];
           },
@@ -228,9 +272,46 @@ class _DeskState extends State<_Desk> with Asks<_Desk, _Now> {
       );
 }
 
-/// Who was invited has one page: what to do now, and what became of it.
+/// Words the model gets wrong most often.
+class _Hard extends StatelessWidget {
+  const _Hard(this.hard, {required this.onWord});
+  final List<({String word, String heard, String lang, int n})> hard;
+  final void Function(String) onWord;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = Look.of(context), most = hard.first.n;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      for (final h in hard.take(6))
+        InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => onWord(h.word),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Text(h.word, style: l.title),
+                const SizedBox(width: 10),
+                Expanded(child: Text(h.heard.isEmpty ? 'نه یې اوري' : 'لیکي: ${h.heard}', maxLines: 1, overflow: TextOverflow.ellipsis, style: l.small)),
+                Text('${digits(h.n)} ځله', style: l.small.copyWith(color: l.ink)),
+              ]),
+              const SizedBox(height: 5),
+              Meter(h.n / math.max(1, most), tall: 5, tone: Tone.rose),
+            ]),
+          ),
+        ),
+    ]);
+  }
+}
+
+// ---------------------------------------------------------------- who was invited
+/// What to do now, how the day goes, and every way from here.
 class WorkerHome extends StatefulWidget {
-  const WorkerHome({super.key});
+  const WorkerHome({super.key, required this.go, this.own = false});
+  final void Function(Place) go;
+
+  /// The owner's own work, not a home.
+  final bool own;
 
   @override
   State<WorkerHome> createState() => _WorkerHomeState();
@@ -238,46 +319,134 @@ class WorkerHome extends StatefulWidget {
 
 class _WorkerHomeState extends State<WorkerHome> {
   late final Teacher _teacher = Scope.of(context).teacher;
+  int _days = 7;
+  bool _was = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_teacher.me == null) unawaited(_teacher.refresh());
+    _teacher.addListener(_goal);
+    _was = _reached;
+  }
+
+  @override
+  void dispose() {
+    _teacher.removeListener(_goal);
+    super.dispose();
+  }
+
+  bool get _reached => switch (_teacher.me) { final m? => m.minutesToday >= m.daily, _ => true };
+
+  void _goal() {
+    if (_reached && !_was && mounted && !widget.own) party(context);
+    _was = _reached;
+  }
+
+  Future<void> _to(Widget page) async {
+    await openPage<void>(context, page);
+    unawaited(_teacher.refresh());
+  }
+
+  Widget _hero(Me? me) {
+    final open = me?.open.clips ?? 0, hello = _hello(me?.name);
+    if (me == null) return Hero2(above: hello, say: _teacher.trouble == null ? 'ستاسو ښوونځی پرانیستل کېږي…' : 'ښوونځي ته ونه رسېدو');
+    final ring = _HeroRing(me.minutesToday / math.max(1, me.daily), digits(me.minutesToday.round()), 'له ${digits(me.daily)} دقیقو');
+    if (open > 0) {
+      return Hero2(above: hello, say: '${digits(open)} ټوټې سمون ته په تمه دي', action: 'متن سم کړئ', icon: Icons.edit_note_rounded, onTap: () => _to(const CorrectPage()), side: ring);
+    }
+    if (_reached) return Hero2(above: hello, say: 'آفرین! نن مو هدف پوره کړ', more: 'که وخت لرئ، نور هم راوړئ.', action: 'غږ ثبت کړئ', icon: Icons.mic_rounded, onTap: () => _to(const RecordPage()), side: ring);
+    if (_teacher.can('read') && me.lines > 0) {
+      return Hero2(above: hello, say: '${digits(me.lines)} جملې د لوستلو لپاره چمتو دي', action: 'جملې ولولئ', icon: Icons.menu_book_rounded, onTap: () => _to(const ReadPage()), side: ring);
+    }
+    return Hero2(above: hello, say: 'سمّاع ستاسو غږ ته په تمه دی', action: 'غږ ثبت کړئ', icon: Icons.mic_rounded, onTap: () => _to(const RecordPage()), side: ring);
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: _teacher,
-        builder: (context, _) {
-          final me = _teacher.me;
-          final open = me?.open.clips ?? 0, no = me?.no.clips ?? 0;
-          Future<void> to(Widget page) async {
-            await openPage<void>(context, page);
-            unawaited(_teacher.refresh());
-          }
-
-          final top = Row(children: [
-            const Mark(size: 40, onBoard: true),
-            const SizedBox(width: 10),
-            Expanded(child: Text(me == null ? 'سلام' : 'سلام، ${me.name}', style: Look.title(16, color: Look.chalkDim))),
-            IconButton(tooltip: 'وتل', color: Look.chalkDim, onPressed: () => _leave(context, _teacher), icon: const Icon(Icons.logout_rounded)),
-          ]);
-          final inset = MediaQuery.paddingOf(context).top;
-          return Scaffold(
-            body: WorkBody(
-              above: open > 0
-                  ? Blackboard(
-                      top: inset,
-                      above: top,
-                      say: '${digits(open)} ټوټې ستاسو سمون ته په تمه دي',
-                      more: 'غږ واورئ، او د متن تېروتنې یې سمې کړئ.',
-                      action: KeyButton('متن سم کړئ', key: const Key('next'), icon: Icons.edit_note_rounded, tall: 56, onPressed: () => to(const CorrectPage())),
-                    )
-                  : Blackboard(
-                      top: inset,
-                      above: top,
-                      say: me == null ? 'ستاسو ښوونځی پرانیستل کېږي…' : 'سمّاع ستاسو غږ ته په تمه دی',
-                      more: me == null ? null : (no > 0 ? '${digits(no)} ټوټې مدیر بېرته لېږلې؛ لاندې یې وګورئ.' : 'څو دقیقې خبرې وکړئ، بیا یې متن سم کړئ.'),
-                      action: me == null
-                          ? null
-                          : KeyButton('غږ ثبت کړئ', key: const Key('next'), icon: Icons.mic_rounded, tall: 56, onPressed: () => to(const RecordPage())),
-                    ),
-            ),
-          );
-        },
+        listenable: Listenable.merge([_teacher, _teacher.keep.seen]),
+        builder: (context, _) => Loaded<Me>(
+          wide: 1000,
+          above: [_hero(_teacher.me), const SizedBox(height: 18)],
+          value: _teacher.me,
+          trouble: _teacher.trouble,
+          load: _teacher.refresh,
+          builder: (context, me) {
+            final l = Look.of(context), wide = MediaQuery.sizeOf(context).width >= 1100, seen = _teacher.keep.seen;
+            final done = me.waiting.clips + me.yes.clips + me.no.clips;
+            final days = Leaf(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 10, runSpacing: 6, children: [
+                  Text('د ورځو کار', style: l.title),
+                  if (me.streak > 1) Tag('${digits(me.streak)} ورځې پرله‌پسې', icon: Icons.local_fire_department_rounded, tone: Tone.coral),
+                ]),
+                const SizedBox(height: 14),
+                DaysChart([('لېږل شوي', l.key, me.days)], days: _days, tall: 130),
+                const SizedBox(height: 14),
+                Center(child: SizedBox(width: 190, child: Pick<int>(tall: 38, value: _days, of: const {7: ('اوونۍ', null), 30: ('میاشت', null)}, onPick: (x) => setState(() => _days = x)))),
+              ]),
+            );
+            final mine = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Tally(waiting: me.waiting, yes: me.yes, no: me.no, onTap: (state) => _to(LibraryPage('زما کار', start: Search(states: [state])))),
+              if (me.yes.langs.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Leaf(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Text('منل شوی غږ', style: l.title), const SizedBox(height: 14), Shares.tongues(l, me.yes)])),
+              ],
+            ]);
+            return [
+              if (!me.isOwner && me.notice.isNotEmpty && seen.value != me.notice)
+                Padding(padding: const EdgeInsets.only(bottom: 16), child: Notice('${me.owner}: ${me.notice}', tone: Tone.coral, icon: Icons.campaign_rounded, onClose: () => seen.value = me.notice)),
+              for (final s in _teacher.sending) Padding(padding: const EdgeInsets.only(bottom: 12), child: OnItsWay(s)),
+              if (me.no.clips > 0 && !me.isOwner)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Leaf(
+                    pad: EdgeInsets.zero,
+                    child: Row2(icon: Icons.reply_rounded, tone: Tone.rose, title: '${digits(me.no.clips)} ټوټې بېرته راغلې', text: 'دلیل یې وګورئ او سمې یې کړئ', onTap: () => _to(const LibraryPage('بېرته راغلې', start: Search(states: ['no'])))),
+                  ),
+                ),
+              Grid(least: 150, children: [
+                if (me.open.clips > 0) Tile(Icons.edit_note_rounded, Tone.violet, 'متن سم کړئ', 'واورئ او تېروتنې سمې کړئ', key: const Key('correct'), badge: me.open.clips, onTap: () => _to(const CorrectPage())),
+                Tile(Icons.mic_rounded, Tone.rose, 'غږ ثبت کړئ', 'خپلې خبرې، په خپله لهجه', key: const Key('record-open'), onTap: () => _to(const RecordPage())),
+                if (_teacher.can('read')) Tile(Icons.menu_book_rounded, Tone.amber, 'جملې ولولئ', me.lines > 0 ? '${digits(me.lines)} نوې جملې' : 'یا خپل متن راوړئ', key: const Key('read-open'), onTap: () => _to(const ReadPage())),
+                Tile(Icons.audio_file_rounded, Tone.sea, 'فایل راوړئ', 'مرکه، بیان، خبر یا ویډیو', key: const Key('files-open'), onTap: () => _to(const FilesPage())),
+                if (me.radio) Tile(Icons.radio_rounded, Tone.sky, 'د راډیو غږونه', 'لنډې ټوټې چې چمتو دي', key: const Key('radio'), onTap: () => bringRadio(context, _teacher)),
+                if (_teacher.can('try') && !me.isOwner) Tile(Icons.auto_awesome_rounded, Tone.orchid, 'سمّاع وازمویئ', 'خبرې وکړئ، دی یې لیکي', key: const Key('open-try'), onTap: () => _to(const TryPage())),
+                if (!me.isOwner) Tile(Icons.library_music_rounded, Tone.leaf, 'زما ټولې ټوټې', 'لټون او اورېدل', key: const Key('open-library'), onTap: () => widget.go(Place.library)),
+              ]),
+              if (done == 0) const _How() else const Part('زما کار'),
+              if (done > 0)
+                wide && me.days.isNotEmpty
+                    ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: days), const SizedBox(width: 16), Expanded(child: mine)])
+                    : Column(children: [mine, if (me.days.any((d) => d > 0)) ...[const SizedBox(height: 16), days]]),
+            ];
+          },
+        ),
       );
+}
+
+/// The three steps, for whoever is here the first time.
+class _How extends StatelessWidget {
+  const _How();
+
+  @override
+  Widget build(BuildContext context) {
+    final l = Look.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const Part('څنګه کار کوي؟'),
+      Leaf(
+        child: Column(children: [
+          for (final (i, (icon, tone, text)) in const [
+            (Icons.mic_rounded, Tone.rose, 'غږ ثبت کړئ یا یې راوړئ. سمّاع لومړی پخپله لیکي.'),
+            (Icons.edit_note_rounded, Tone.violet, 'تاسو غږ اورئ او تېروتنې یې سموئ.'),
+            (Icons.school_rounded, Tone.leaf, 'مدیر یې ګوري او مني، بیا یې سمّاع زده کوي.'),
+          ].indexed)
+            Padding(
+              padding: EdgeInsets.only(top: i == 0 ? 0 : 14),
+              child: Row(children: [Gem(icon, tone, size: 42), const SizedBox(width: 14), Expanded(child: Text(text, style: l.body))]),
+            ),
+        ]),
+      ),
+    ]);
+  }
 }

@@ -2,7 +2,7 @@ name: sammaa_school
 description: "People teach سمّاع, our own speech model: they record, correct, and its owner judges and orders the training (Android, Windows)."
 publish_to: 'none'
 
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: ^3.14.3
@@ -34,12 +34,23 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/fonts/OFL.txt
+  shaders:
+    - shaders/silk.frag
+    - shaders/orb.frag
   fonts:
-    # Noto Kufi Arabic for headings and buttons, Noto Naskh Arabic for what
-    # is read and written (both SIL Open Font License, see assets/fonts).
-    - family: Kufi
+    # IBM Plex Sans Arabic: Pashto, Dari, Arabic and Latin (SIL Open Font
+    # License, see assets/fonts/OFL.txt).
+    - family: Plex
       fonts:
-        - asset: assets/fonts/kufi.ttf
-    - family: Naskh
-      fonts:
-        - asset: assets/fonts/naskh.ttf
+        - asset: assets/fonts/plex-light.ttf
+          weight: 300
+        - asset: assets/fonts/plex-regular.ttf
+          weight: 400
+        - asset: assets/fonts/plex-medium.ttf
+          weight: 500
+        - asset: assets/fonts/plex-semibold.ttf
+          weight: 600
+        - asset: assets/fonts/plex-bold.ttf
+          weight: 700
