@@ -9,23 +9,15 @@ on up to eight channels at once, and be warned (with text, sound or video
 saved) when something you chose is said. Dart/Flutter: **Windows** is the main
 app; **Android** is for testing; the **web** build previews the interface.
 
-## حالت: v1.4 / Status
-
-### v1.4
-
-- **ښوونه:** نوې پاڼه، چې سمّاع ته زموږ خلک خپله ژبه ور زده کوي. ملګري په یوه بلنه (کوډ) ننوځي، غږ ثبتوي یا
-  فایل راوړي، سمّاع یې لومړی پخپله لیکي او دوی یې تېروتنې سموي. مدیر د هر چا کار اوري، مني یا ردوي یې، ګوري چې
-  چا څو ساعته او په کوم حالت کې غږ لېږلی، او ټول منل شوي کارونه په یوه روزنه کې یو ځای کوي.
-
-### v1.1–1.3
+## حالت: v1.1 / Status
 
 - **زموږ خپل موډل، سمّاع:** په تنظیماتو کې وټاکئ چې متن Gemini لیکي یا سمّاع. سمّاع زموږ په خپله روزل شوی موډل
-  دی ([asr/](asr/README.md)) او ستاسو په خپل Hugging Face Space کې چلېږي؛ اپ غږ د API په بڼه ورلېږي. د Google
+  دی ([جلا برانچ / its own branch](https://github.com/ElyasOmarcodes/TV-System/tree/claude/keen-planck-3471lt)) او ستاسو په خپل Hugging Face Space کې چلېږي؛ اپ غږ د API په بڼه ورلېږي. د Google
   کیلي نه غواړي. لا زده کړه کوي، نو تر Gemini زیاتې تېروتنې کوي.
 - **کلمې پر خپل ځای:** سمّاع د هرې کلمې شېبه وایي، نو کلمه کټ مټ له خپل غږ سره روښانه کېږي.
 
 In English: choose in Settings who writes, Gemini or سمّاع (sammaa), our own
-speech model ([asr/](asr/README.md)). It runs on your own Hugging Face Space and
+speech model ([جلا برانچ / its own branch](https://github.com/ElyasOmarcodes/TV-System/tree/claude/keen-planck-3471lt)). It runs on your own Hugging Face Space and
 the app sends it the sound over HTTP, with no Google key. It is still being
 trained and makes more mistakes than Gemini. It tells the time of every word, so
 each word lights up exactly with its sound.
@@ -120,11 +112,11 @@ Settings, press the test button, then "watch it on the national radio".
 
 **د سمّاع سره / With our own model:**
 
-1. موډل یو ځل په Hugging Face کې چالان کړئ: [asr/README.md](asr/README.md)، «Space» برخه.
+1. موډل یو ځل په Hugging Face کې چالان کړئ: [د سمّاع برانچ / the model's branch](https://github.com/ElyasOmarcodes/TV-System/tree/claude/keen-planck-3471lt/asr)، «Space» برخه.
 2. په https://huggingface.co/settings/tokens/new?tokenType=read کې د **Read** ډول ټوکن جوړ کړئ (هېڅکله د Write هغه مه ورکوئ).
 3. تنظیمات → «سمّاع» → ټوکن ولیکئ → «ونښلوئ او وازمویئ» → «په ملي راډیو کې یې وګورئ».
 
-Start the Space once ([asr/README.md](asr/README.md)), make a token of the type
+Start the Space once ([د سمّاع برانچ / the model's branch](https://github.com/ElyasOmarcodes/TV-System/tree/claude/keen-planck-3471lt/asr)), make a token of the type
 **Read** (never put a Write token into the app), choose سمّاع in Settings, paste
 the token and press the connect button. The app finds the Space by itself.
 

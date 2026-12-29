@@ -24,15 +24,6 @@ class Settings {
   /// "Read"). Stored only on this device.
   final server = ValueNotifier<String>('');
   final serverToken = ValueNotifier<String>('');
-
-  /// The class where people teach that model: its address, and the code
-  /// this person was invited with. Its owner has none: the token above is
-  /// theirs.
-  final teachServer = ValueNotifier<String>('');
-  final teachCode = ValueNotifier<String>('');
-
-  /// The owner's own notebook on Kaggle, where the training is started.
-  final teachNotebook = ValueNotifier<String>('');
   final engineMode = ValueNotifier<EngineMode>(EngineMode.auto);
   /// Who corrects the text of our own model.
   final textModel = ValueNotifier<TextModel>(TextModel.gemini);
@@ -93,9 +84,6 @@ class Settings {
     textModel.value = TextModel.values.asNameMap()[_p.getString('engine.text')] ?? TextModel.gemini;
     server.value = _p.getString('sammaa.server') ?? '';
     serverToken.value = _p.getString('sammaa.token') ?? '';
-    teachServer.value = _p.getString('teach.server') ?? '';
-    teachCode.value = _p.getString('teach.code') ?? '';
-    teachNotebook.value = _p.getString('teach.notebook') ?? '';
     engineMode.value = EngineMode.values.asNameMap()[_p.getString('engine.mode')] ?? EngineMode.auto;
     checkScope.value = CheckScope.values.asNameMap()[_p.getString('engine.check')] ?? CheckScope.all;
     skipSongs.value = _p.getBool('engine.skipSongs') ?? false;
@@ -144,9 +132,6 @@ class Settings {
     textModel.addListener(() => _p.setString('engine.text', textModel.value.name));
     server.addListener(() => _p.setString('sammaa.server', server.value.trim()));
     serverToken.addListener(() => _p.setString('sammaa.token', serverToken.value.trim()));
-    teachServer.addListener(() => _p.setString('teach.server', teachServer.value.trim()));
-    teachCode.addListener(() => _p.setString('teach.code', teachCode.value.trim()));
-    teachNotebook.addListener(() => _p.setString('teach.notebook', teachNotebook.value.trim()));
     engineMode.addListener(() => _p.setString('engine.mode', engineMode.value.name));
     checkScope.addListener(() => _p.setString('engine.check', checkScope.value.name));
     skipSongs.addListener(() => _p.setBool('engine.skipSongs', skipSongs.value));

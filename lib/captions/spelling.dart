@@ -15,7 +15,7 @@ import 'text_fix.dart';
 ///
 /// The word list says how Pashto words are written and which words follow
 /// each other (counted in 474 million words of Afghan web text, see
-/// asr/tools/collect_words.py). For every word the spellings that sound the
+/// tools/collect_words.py of the model's branch). For every word the spellings that sound the
 /// same are weighed against the words beside it. A word is replaced only
 /// on clear evidence; unknown names stay as they are.
 class PashtoSpeller {

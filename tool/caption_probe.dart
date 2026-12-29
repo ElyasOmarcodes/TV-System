@@ -4,7 +4,7 @@
 //   dart run tool/caption_probe.dart [--seconds 60] [--key KEY]
 //       [--mode auto|live|clips] [--server ADDRESS] id [id ...]
 //
-// --server captions with our own model (asr/space) instead of Gemini; the
+// --server captions with our own model instead of Gemini; the
 // token of a private Space comes from HF_TOKEN.
 //
 // An id may also be file:PATH[:LANGS] for a raw 16 kHz mono s16 recording,

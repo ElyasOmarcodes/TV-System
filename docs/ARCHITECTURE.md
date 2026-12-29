@@ -20,7 +20,7 @@
 | ۵۰–۶۵ | سپک اپ: درې پاڼې، چټک حالت، د کپشن پاڼې، د کیلي ځای او ازموینه | ✅ |
 | ۶۵–۷۵ | د یوې ریښتینې کیلي سره ازموینه؛ د ټوټو، پرامپټ، حدونو او ځنډ سمول | ✅ څلور چینلونه په یو وخت، شاوخوا ۰.۶ ث |
 | ۷۵–۸۵ | **د کپشن سرور:** همدا انجن (`dart compile exe`) هر چینل یو ځل په سرور کې متن کوي او ټولو کاروونکو ته یې لېږي. په اپ کې کیلي ته اړتیا نه پاتې کېږي (ephemeral tokens) | راتلونکی |
-| ۸۵–۹۵ | **خپل پښتو ماډل:** omniASR-CTC د پښتو پر غږ روزل کېږي، او په همدې انجن کې د یوه بل «engine» په توګه نښلي: [`asr/`](../asr/README.md) | کوډ او ډیټا چمتو؛ په GPU روزل پاتې |
+| ۸۵–۹۵ | **خپل پښتو ماډل:** omniASR-CTC د پښتو پر غږ روزل کېږي، او په همدې انجن کې د یوه بل «engine» په توګه نښلي: [its own branch](https://github.com/ElyasOmarcodes/TV-System/tree/claude/keen-planck-3471lt) | کوډ او ډیټا چمتو؛ په GPU روزل پاتې |
 | ۹۵–۱۰۰ | ژباړه، په ټولو لیکنو کې لټون، د کلیدي کلمو خبرتیا، د کیفیت اندازه (Ofcom ډوله) | راتلونکی |
 
 ## ۳. ولې Dart؟ (پرېکړه)
@@ -332,7 +332,7 @@ FLEURS په ۲۳۲ عادي جملو کې هېڅ ناسم مطابقت نه و. 
 
 ## ۱۶. v1.1: زموږ خپل موډل، سمّاع
 
-موډل په `asr/` کې روزل کېږي او ستاسو په خپل Hugging Face Space کې چلېږي (`asr/space`). اپ یوازې
+موډل په [خپل جلا برانچ](https://github.com/ElyasOmarcodes/TV-System/tree/claude/keen-planck-3471lt) کې روزل کېږي او ستاسو په خپل Hugging Face Space کې چلېږي. اپ یوازې
 د HTTP یوه پته پېژني: `POST /caption` کلپ (FLAC، شاوخوا ۵۵ kbit/s) ورکوي او کلمې له خپلو شېبو سره
 بېرته اخلي؛ `GET /about` د سرور چټکتیا وایي. ټوکن (د Read ډول) او پته یوازې په وسیله کې ساتل کېږي.
 
@@ -394,7 +394,7 @@ is a UI preview only (a browser cannot tap a stream's audio).
 | 50–65 | Lean app: 3 places, fast state, caption UI, key field and test | done |
 | 65–75 | Tuning with a real key: turns, prompt, thresholds, latency | done: four channels at once, about 0.6 s |
 | 75–85 | Caption server: the same engine (`dart compile exe`) captions each channel once and fans it out; no key in the app (ephemeral tokens) | next |
-| 85–95 | Own Pashto ASR (omniASR-CTC fine-tuned on Pashto), plugged in as one more engine: [`asr/`](../asr/README.md) | code and data ready; GPU training left |
+| 85–95 | Own Pashto ASR (omniASR-CTC fine-tuned on Pashto), plugged in as one more engine: [its own branch](https://github.com/ElyasOmarcodes/TV-System/tree/claude/keen-planck-3471lt) | code and data ready; GPU training left |
 | 95–100 | Translation, transcript search, keyword alerts, quality metrics | later |
 
 ## Why Dart
@@ -659,7 +659,7 @@ sheets, banner) blurs.
 
 ## v1.1: our own model, سمّاع (sammaa)
 
-The model is trained in `asr/` and runs on the user's own Hugging Face Space
+The model is trained on [its own branch](https://github.com/ElyasOmarcodes/TV-System/tree/claude/keen-planck-3471lt) and runs on the user's own Hugging Face Space
 (`asr/space`). The app knows only an HTTP address: `POST /caption` takes a clip
 (FLAC, about 55 kbit/s) and gives the words with their times; `GET /about` tells
 how fast the server is. The token (of the type Read) and the address stay on the
