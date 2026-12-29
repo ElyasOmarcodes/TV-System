@@ -329,7 +329,7 @@ def test_writing_down_radio_leaves_the_training_alone(session, monkeypatch):
 
     monkeypatch.setattr(S, "Program", Pretend)
     monkeypatch.setattr(S.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout="GPU 0: T4\nGPU 1: T4\n"))
-    monkeypatch.setattr(S.Session, "model", lambda self, base: pytest.fail("our own model must not write"))
+    monkeypatch.setattr(S.Session, "model", lambda self, base: ("ours", True))
     monkeypatch.setattr(S.Session, "mark", lambda self, at: pytest.fail("this is not a training"))
     monkeypatch.setattr(session.api, "repo_exists", lambda repo, repo_type: True, raising=False)
     monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(HfApi=lambda: session.api))
@@ -337,4 +337,4 @@ def test_writing_down_radio_leaves_the_training_alone(session, monkeypatch):
     monkeypatch.setenv("HF_TOKEN", "x")
     S.main(["hear"])
     assert set(asked) == {"radio1", "radio2"} and asked["radio2"][1] == dict(CUDA_VISIBLE_DEVICES="1")
-    assert asked["radio1"][0].model == S.BASE and asked["radio1"][0].into == "drafts" and 200 < asked["radio1"][0].minutes < 225  # with what comes after, under five hours
+    assert asked["radio1"][0].model == "ours" and asked["radio1"][0].into == "drafts" and 200 < asked["radio1"][0].minutes < 225  # with what comes after, under five hours

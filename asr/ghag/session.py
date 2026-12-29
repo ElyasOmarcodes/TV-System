@@ -515,7 +515,7 @@ def write_radio(s: Session, air: str, base: str, cards: int, minutes: int, into:
 
 
 def hear(s: Session):
-    """Only the writing down, by two models that are not ours, as drafts to be corrected before anything learns from them.
+    """Only the writing down, by our model and Whisper, as drafts to be corrected before anything learns from them.
 
     It changes no model, so it asks nobody whether one is being trained."""
     cards = subprocess.run("nvidia-smi -L", shell=True, capture_output=True, text=True).stdout.count("GPU ")
@@ -524,7 +524,10 @@ def hear(s: Session):
         raise SystemExit("دلته GPU نشته. ښي لور ته Accelerator → GPU T4 x2 وټاکئ او بیا یې وچلوئ.")
     if not (air := radio(s)):
         raise SystemExit("د راډیو ثبتونه ونه موندل شول.")
-    good = write_radio(s, air, BASE, cards, max(10, int(s.left() * 60) - 30), "drafts")
+    base, ours = s.model(BASE)
+    if not ours:
+        raise SystemExit("ستاسو روزل شوی موډل ونه موندل شو.")
+    good = write_radio(s, air, base, cards, max(10, int(s.left() * 60) - 30), "drafts")
     say("پای. د راډیو متنونه خوندي شول." if good else "پای، خو یوه برخه پاتې شوه. دا لاګ راولېږئ.")
 
 
