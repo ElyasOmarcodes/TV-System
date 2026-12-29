@@ -102,12 +102,22 @@ def fill(model, clips, offsets, langs, min_prob, silence_db, memory, others) -> 
     return out
 
 
+ODD = 7.5  # real Pashto is written with words more usual than this, Dari in the guise of Pashto is not
+
+
+def oddness(words: list[Word], memory) -> float:
+    from .words import usual
+
+    return usual([w.text for w in words], memory)
+
+
 def hear_once(model, clips: list[np.ndarray], offsets: list[float], langs=None, min_prob=MIN_PROB, silence_db=SILENCE_DB,
          memory=None, others=None) -> list[list[Word]]:
     """The words of each clip; none where there is only silence, noise or music.
 
     With ``memory`` (``words.memories()``) the languages are told apart, and Pashto and Dari written with its help.
     ``others`` is the model ours began as. Training ours for Pashto cost it some Arabic and English, so ``others`` writes these two.
+    It cost it the Dari of Kabul's streets as well, which ours writes as if it were Pashto; ``others`` is asked when Pashto words are odd.
     """
     out: list[list[Word]] = [[] for _ in clips]
     langs = tuple(langs or model.langs)
@@ -118,7 +128,7 @@ def hear_once(model, clips: list[np.ndarray], offsets: list[float], langs=None, 
         model = others
     logits, frames = model.logits([clips[i] for i in ask], langs)
     top = logits.softmax(-1).max(-1)
-    foreign, said = {}, {}
+    foreign, said, doubt = {}, {}, []
     for row, (i, n) in enumerate(zip(ask, frames)):
         frame = len(clips[i]) / SAMPLE_RATE / n
         words = words_from_ids(top.indices[row, :n].tolist(), top.values[row, :n].tolist(), frame,
@@ -135,6 +145,8 @@ def hear_once(model, clips: list[np.ndarray], offsets: list[float], langs=None, 
                 own = words if len(parts) == 1 else [w for w in words if at - 1e-6 <= w.start < end - 1e-6]
                 if lang in ("ps", "fa"):
                     own = recall(model, heard.part(a, b), own, frame, at, memory, lang)
+                    if lang == "ps" and others and {"ps", "fa"} <= set(langs) and len(own) > 2 and (odd := oddness(own, memory["ps"])) > ODD:
+                        doubt.append((i, k, a, b, frame, odd))
                 elif lang and others:
                     foreign.setdefault(lang, []).append((i, k, a, b, frame))
                 found.append(own)
@@ -145,6 +157,13 @@ def hear_once(model, clips: list[np.ndarray], offsets: list[float], langs=None, 
                      [offsets[i] + lo for (i, *_), (lo, _) in zip(many, spans)], (lang,), min_prob, silence_db)
         for (i, k, *_), words in zip(many, again):
             said[i][k] = words or said[i][k]
+    if doubt:
+        spans = [(max(0.0, a * frame - 0.1) if a else 0.0, b * frame) for _, _, a, b, frame, _ in doubt]
+        again = hear_once(others, [clips[i][int(lo * SAMPLE_RATE) : round(hi * SAMPLE_RATE)] for (i, *_), (lo, hi) in zip(doubt, spans)],
+                          [offsets[i] + lo for (i, *_), (lo, _) in zip(doubt, spans)], ("fa",), min_prob, silence_db, {"fa": memory["fa"]})
+        for (i, k, *_, odd), words in zip(doubt, again):
+            if len(words) > 2 and oddness(words, memory["fa"]) < odd + 1:
+                said[i][k] = words
     for i, found in said.items():
         out[i] = [w for words in found for w in words]
     return out

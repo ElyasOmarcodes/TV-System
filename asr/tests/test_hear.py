@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from fakes import FakeCtc, say
 from ghag.hear import hear, level, pieces, write
@@ -117,3 +118,19 @@ def test_a_speaker_the_model_left_out_is_heard_again():
     assert "".join(w.text for w in got).endswith("ځوان") and len(asked) == 2 and got[-1].end > 5 + 0.9 * len(x) / 16000
     assert [w.start for w in got] == sorted(w.start for w in got)
     assert holes(np.concatenate([one, np.zeros(48000, np.float32)]), hear(FakeCtc(), [one], [0.0])[0]) == []  # a pause is no hole
+
+
+@pytest.mark.parametrize("odd, dari, wins", [(9.0, 8.5, True), (9.0, 11.0, False), (6.5, 5.0, False)])
+def test_dari_in_the_guise_of_pashto_is_written_by_the_model_we_began_with(monkeypatch, odd, dari, wins):
+    from ghag import hear as H
+
+    monkeypatch.setattr(H, "turns", lambda heard, memory, langs: [(0, len(heard.logp), langs[0])])
+    monkeypatch.setattr(H, "speakers", lambda model, clips, *a: [[(0, len(x))] for x in clips])
+    monkeypatch.setattr(H, "recall", lambda model, heard, words, *a: words)
+    monkeypatch.setattr(H, "oddness", lambda words, memory: memory)
+    first, asked = FakeCtc(), []
+    first.logits = lambda clips, langs=None, real=first.logits: asked.append(langs) or real([say("نن ښه سلام")])
+    x = say("سلام ښه نن")
+    got = hear(FakeCtc(), [x], [3.0], memory={"ps": odd, "fa": dari}, others=first)[0]
+    assert " ".join(w.text for w in got) == ("نن ښه سلام" if wins else "سلام ښه نن") and got[0].start >= 3
+    assert asked == ([("fa",)] if odd > H.ODD else [])  # usual Pashto costs nothing more

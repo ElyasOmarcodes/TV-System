@@ -457,7 +457,7 @@ def gpu(s: Session):
     if air:
         # Two models write down what the stations said; only where they agree is it trained on.
         second = " ".join(f"--second {x}" for x in SECONDS)
-        wait([s.program(f"radio{k + 1}", f"{PY} -u -m ghag.radio hear --repo {air} --model {base} {second} --out {s.data}/radio --part {k + 1}/{cards} "
+        wait([s.program(f"radio{k + 1}", f"{PY} -u -m ghag.radio hear --repo {air} --model {base} --first {BASE} {second} --out {s.data}/radio --part {k + 1}/{cards} "
                                          f"--minutes {RADIO_MINUTES}", tries=2, env=dict(CUDA_VISIBLE_DEVICES=str(k))) for k in range(cards)],
              minutes=RADIO_MINUTES + 25)
         wait([s.program("radio", f"{PY} -m ghag.radio pack --repo {air} --out {s.data}/radio --packs {s.data}/radio-packs {held}", tries=2)], minutes=30)

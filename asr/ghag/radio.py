@@ -4,7 +4,8 @@
     python -m ghag.radio pack --repo NAME/ghag-radio --out data/radio --packs data/packs
 
 ``hear`` needs a graphics card. It cuts every recording at its pauses, leaves out music and noise, tells the
-languages apart and lets two different models write what was said. Both texts of every clip go to
+languages apart and lets two different models write what was said. Dari is written by the model ours began as
+(``--first``): ours has forgotten how Kabul speaks, and learns it again from this. Both texts of every clip go to
 ``heard/STATION/PIECE.jsonl`` beside the recordings, so no session writes them twice.
 
 ``pack`` needs none. It keeps the clips about which the two models agree, takes advertisements that come again and
@@ -33,7 +34,7 @@ from .text import clean, score_form
 
 LONGEST, SHORTEST = 14.0, 4.0  # seconds of a clip
 MIN_PROB = 0.6  # below this it is music, noise, or not understood at all
-MAX_CER = {"ps": 12.0, "fa": 10.0, "ar": 8.0, "en": 8.0}  # how far the two texts may be apart, in letters
+MAX_CER = {"ps": 12.0, "fa": 16.0, "ar": 8.0, "en": 8.0}  # how far the two texts may be apart, in letters; Whisper spells Dari badly
 SMALLEST = 500_000  # bytes: a recording of ten minutes that is smaller is silence
 
 
@@ -89,11 +90,31 @@ def listen(model, x: np.ndarray, memory: dict, batch_seconds: float = 120.0) -> 
     return sorted(out, key=lambda r: r["start"])
 
 
-def write_down(model, seconds: dict, x: np.ndarray, memory: dict, batch: int = 16) -> list[dict]:
+def dari(first, rows: list[dict], x: np.ndarray, memory: dict, batch: int = 12) -> None:
+    """Writes the Dari clips with ``first``, also those that ours took for Pashto."""
+    from .hear import ODD, letters_heard, remember
+    from .words import usual
+
+    cost = lambda text, lang: usual(text.split(), memory[lang]) if text.split() else 16.0
+    many = [(r, cost(r["text"], r["lang"])) for r in rows if r["lang"] in ("ps", "fa")]
+    many = sorted((q for q in many if q[0]["lang"] == "fa" or q[1] > ODD), key=lambda q: q[0]["end"] - q[0]["start"])
+    for k in range(0, len(many), batch):
+        part = many[k : k + batch]
+        logits, frames = first.logits([x[r["start"] : r["end"]] for r, _ in part], ("fa",))
+        for (r, odd), row, n in zip(part, logits, frames):
+            said = letters_heard(first, row[:n])
+            text = remember(said, memory, "fa")[0]
+            if len(text.split()) > 2 and (r["lang"] == "fa" or cost(text, "fa") < odd + 1):
+                r.update(lang="fa", text=text, said=said)
+
+
+def write_down(model, seconds: dict, x: np.ndarray, memory: dict, batch: int = 16, first=None) -> list[dict]:
     """``listen``, and beside each text the one a second model wrote. ``seconds``: language -> model, "others" for the rest."""
     from .hear import remember
 
     rows = listen(model, x, memory)
+    if first:
+        dari(first, rows, x, memory)
     for lang in sorted({r["lang"] for r in rows}):
         other = seconds.get(lang) or seconds.get("others")
         many = sorted((r for r in rows if r["lang"] == lang), key=lambda r: r["end"] - r["start"]) if other else []
@@ -177,7 +198,7 @@ def recordings(names: dict[str, int]) -> list[str]:
     return in_turn([n for n, size in names.items() if n.startswith("air/") and n.endswith(".ogg") and size >= SMALLEST])
 
 
-def hear_all(store, model, seconds, memory, out: Path, part=(1, 1), minutes=1e9, every=600.0) -> float:
+def hear_all(store, model, seconds, memory, out: Path, part=(1, 1), minutes=1e9, every=600.0, first=None) -> float:
     """Writes down one share of what nobody has written down yet. Returns the hours heard."""
     from .audio import read_audio
 
@@ -202,7 +223,7 @@ def hear_all(store, model, seconds, memory, out: Path, part=(1, 1), minutes=1e9,
             name, one = todo[k], ahead.popleft()
             try:
                 x = one.result()
-                rows = write_down(model, seconds, x, memory)
+                rows = write_down(model, seconds, x, memory, first=first)
             except Exception as e:  # one broken recording out of hundreds
                 print(f"WARNING: {name}: {type(e).__name__}: {str(e)[:200]}", flush=True)
                 continue
@@ -286,6 +307,7 @@ def main(argv=None):
         q.add_argument("--out", type=Path, required=True)
     h.add_argument("--model", required=True)
     h.add_argument("--second", action="append", required=True, help="LANG=kind:path; LANG may be others")
+    h.add_argument("--first", help="the model ours began as")
     h.add_argument("--part", default="1/1")
     h.add_argument("--minutes", type=float, default=1e9)
     k.add_argument("--packs", type=Path, required=True)
@@ -298,7 +320,7 @@ def main(argv=None):
         from .words import memories
 
         seconds = {s.split("=", 1)[0]: load(s.split("=", 1)[1]) for s in a.second}
-        hear_all(store, load(a.model), seconds, memories(), a.out, tuple(map(int, a.part.split("/"))), a.minutes)
+        hear_all(store, load(a.model), seconds, memories(), a.out, tuple(map(int, a.part.split("/"))), a.minutes, first=load(a.first) if a.first else None)
     else:
         from .packs import held_texts
 

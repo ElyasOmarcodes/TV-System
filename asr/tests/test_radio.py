@@ -27,7 +27,7 @@ def test_silent_recordings_are_left_out_and_some_are_held_for_the_test():
 
 
 def test_only_what_both_models_wrote_is_chosen():
-    kept, why = R.choose([row("سلام ښه نن"), row("سلام تاسو څنګه یاست", cer=30.0), row("سلام ښه", cer=0.0), row("سلام خوب است", lang="fa", cer=11.0)])
+    kept, why = R.choose([row("سلام ښه نن"), row("سلام تاسو څنګه یاست", cer=30.0), row("سلام ښه", cer=0.0), row("سلام خوب است", lang="fa", cer=17.0)])
     assert [r["text"] for r in kept] == ["سلام ښه نن"]
     assert why == {"two texts": 2, "few words": 1}
 
@@ -74,6 +74,30 @@ def test_speech_is_written_down_by_two_models_and_silence_is_not(pashto):
     assert r["text"] == "سلام ښه نن" and r["cer"] == 0 and r["second"] == "سلام ښه، نن." and r["start"] == 0 and "said" not in r
     json.dumps(r)
     assert R.write_down(FakeCtc(), {}, x, {}) == []  # nobody to ask
+
+
+def test_dari_that_ours_took_for_pashto_is_written_by_the_model_it_began_as(monkeypatch):
+    pytest.importorskip("torch")
+    from ghag.words import memories
+
+    import ghag.hear as H
+
+    said = SimpleNamespace()
+    monkeypatch.setattr(H, "letters_heard", lambda model, row: said)
+    monkeypatch.setattr(H, "remember", lambda heard, memory, lang: ("این سیاست در کوبا هم مطرح است", None))
+    asked = []
+
+    class First:
+        def logits(self, clips, langs):
+            asked.append((len(clips), langs))
+            return [np.zeros((4, 2))] * len(clips), [4] * len(clips)
+
+    pashto = row("که د دوی مقالې یې که د دوی شعرونه یې او نن هم ما دا ویل")
+    guise = row("عین سیاست وینزویلا د کوبا هم مطرح است د نوټر هم د اضافه کنم کې وزیر خارجه فعلي ترمپ")
+    fa = row("آخرت برای تو از اول بهتر است", lang="fa")
+    R.dari(First(), rows := [pashto, guise, fa, row("this is radio free europe", lang="en")], np.zeros(16000 * 5), memories())
+    assert asked == [(2, ("fa",))] and [r["lang"] for r in rows] == ["ps", "fa", "fa", "en"]
+    assert guise["text"] == fa["text"] == "این سیاست در کوبا هم مطرح است" and pashto["text"].startswith("که د دوی")
 
 
 class Shop:
