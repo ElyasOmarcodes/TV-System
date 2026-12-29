@@ -7,7 +7,7 @@ manifest rows, whose ``audio`` is an address inside the .bin
 (``audio.slice_of``). Packs are finished one by one and in parallel, so a
 training run may start on the first ones while the rest are still coming.
 
-Six public collections, all without a daily limit:
+Eight public collections, all without a daily limit:
 
 - ``cv26``: Common Voice 26 Pashto, the official split: 247,000 different
   sentences, 302 hours (kaggle.com/datasets/karimnaimy/pashto-common-voice-26-0-preprocessed).
@@ -22,6 +22,9 @@ Six public collections, all without a daily limit:
   its other parts are left alone, because a commercial service wrote their texts).
 - ``arcv``: Arabic of Common Voice 18 that more people approved than refused
   (huggingface.co/datasets/MohamedRashad/common-voice-18-arabic).
+- ``encv``: up to 1,800 hours of Common Voice 17 English in all accents of the world, checked by two listeners;
+  ``arcv17``: the 28,000 checked clips of its Arabic (huggingface.co/datasets/fixie-ai/common_voice_17_0;
+  its column ``continuation`` was written by a machine and is left alone).
 """
 
 from __future__ import annotations
@@ -49,6 +52,8 @@ LIBRI = [f"hf://openslr/librispeech_asr/clean/train.100/{i:04d}.parquet" for i i
 NEYSHEKAR = [f"hf://shekar-ai/Neyshekar/data/train-{i:05d}-of-00022.parquet" for i in range(22)]
 FACV = [f"hf://Peacockery/farsi-asr-corpus-v4/version=0/corpus=common_voice_25_0/split=train/language=fas_Arab/part-{i:05d}.parquet" for i in range(287)]
 ARCV = [f"hf://MohamedRashad/common-voice-18-arabic/data/other-{i:05d}-of-00003.parquet" for i in range(3)]
+ENCV = [f"hf://fixie-ai/common_voice_17_0/en/validated-{i:05d}-of-00138.parquet" for i in range(138)]
+ARCV17 = [f"hf://fixie-ai/common_voice_17_0/ar/train-{i:05d}-of-00008.parquet" for i in range(8)]
 CV24_PARTS = [f"chunk_refined_1m_v1_{c}/train-{i:05d}-of-00006.parquet" for i in range(6) for c in range(50)]
 WHISPER_TOKENIZER = "https://huggingface.co/openai/whisper-small/resolve/main/tokenizer.json"  # public, needs no token
 MIN_S, MAX_S = 0.8, 20.0
@@ -221,6 +226,9 @@ def make(job: dict) -> dict:
         if job["kind"] == "arcv":
             liked = sound_clips(src, ("audio", "sentence"), lambda r: r["up_votes"] > r["down_votes"], ("up_votes", "down_votes"))
             return write_pack(dst, liked, held, "ar", "arcv", "CC0-1.0")
+        if job["kind"] in ("encv", "arcv17"):
+            liked = sound_clips(src, ("audio", "sentence"), lambda r: r["up_votes"] > r["down_votes"], ("up_votes", "down_votes"))
+            return write_pack(dst, liked, held, job["kind"][:2], job["kind"], "CC0-1.0")
         return write_pack(dst, parquet_clips(src, job["tokenizer"]), held, "ps", "cv24", "CC0-1.0")
     finally:
         if mine:
@@ -309,6 +317,9 @@ def main(argv=None):
     p.add_argument("--facv", type=int, default=0, metavar="N", help="how many of its 287 files, 1.1 h each")
     p.add_argument("--facv-from", type=int, default=0, metavar="N")
     p.add_argument("--arcv", type=int, default=0, metavar="N", help="how many of its 3 files")
+    p.add_argument("--encv", type=int, default=0, metavar="N", help="how many of its 138 files, 18 h each")
+    p.add_argument("--encv-from", type=int, default=0, metavar="N")
+    p.add_argument("--arcv17", type=int, default=0, metavar="N", help="how many of its 8 files, 4 h each")
     p.add_argument("--room", type=float, default=5.0, metavar="GB", help="stop when the disk has no more than this left")
     p.add_argument("--most", type=float, metavar="GB", help="stop when the folder --within holds this much")
     p.add_argument("--within", type=Path, help="the folder counted for --most; by default the one of the packs")
@@ -338,6 +349,9 @@ def main(argv=None):
     jobs += [dict(kind="facv", src=FACV[k % len(FACV)], dst=str(a.out / f"facv-{k % len(FACV):03d}"), held=str(held))
              for k in range(a.facv_from, a.facv_from + min(a.facv, len(FACV)))]
     jobs += [dict(kind="arcv", src=x, dst=str(a.out / f"arcv-{i:03d}"), held=str(held)) for i, x in enumerate(ARCV[: a.arcv])]
+    jobs += [dict(kind="encv", src=ENCV[k % len(ENCV)], dst=str(a.out / f"encv-{k % len(ENCV):03d}"), held=str(held))
+             for k in range(a.encv_from, a.encv_from + min(a.encv, len(ENCV)))]
+    jobs += [dict(kind="arcv17", src=x, dst=str(a.out / f"arcv17-{i:03d}"), held=str(held)) for i, x in enumerate(ARCV17[: a.arcv17])]
     random.Random(0).shuffle(jobs)  # some of each from the start
     run(jobs, a.workers, a.room, a.rounds, most=(a.within or a.out, a.most) if a.most else None)
 

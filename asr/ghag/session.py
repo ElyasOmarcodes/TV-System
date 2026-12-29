@@ -369,9 +369,11 @@ def taught(s: Session) -> str | None:
     return s.bucket
 
 
-def persian(files: int) -> str:
-    """Other files of the large Persian collection in every session."""
-    return f"--neyshekar 11 --facv {files} --facv-from {files * int(time.time() // 43200) % 287} --arcv 3"
+def others(persian: int, english: int) -> str:
+    """Persian, Arabic and English of Mozilla's. Other files of the large collections in every session."""
+    at = int(time.time() // 43200)
+    return (f"--neyshekar 11 --facv {persian} --facv-from {persian * at % 287} --arcv 3 --arcv17 8 "
+            f"--encv {english} --encv-from {english * at % 138} --libri 3")
 
 
 def join(data: Path) -> dict[str, int]:
@@ -408,7 +410,7 @@ def tpu(s: Session):
     # Mozilla's sets and the models we save come later and need about 12 GB more.
     most = 100 if str(s.work).startswith("/dev/shm") else 28
     # Other speech in every session, as for the GPU, but from the other end.
-    much = f"--cv26 web --cv24 120 --cv24-from {(150 + 120 * int(time.time() // 43200)) % 300} --libri 8 {persian(80)}"
+    much = f"--cv26 web --cv24 120 --cv24-from {(150 + 120 * int(time.time() // 43200)) % 300} {others(80, 4)}"
     sets, beside = open_sets(s), []
 
     def then_packs():
@@ -463,7 +465,7 @@ def gpu(s: Session):
     at = CV24_FILES * int(time.time() // 43200) % 300 if ours else 0
     air = radio(s) if ours else None
     # With radio less is read aloud: of that our model has learnt what there is to learn.
-    much = f"--cv24 {25 if air else CV24_FILES} --cv24-from {at} --libri 8 {persian(40)}" if ours else f"--cv26 web --libri 4 {persian(20)}"
+    much = f"--cv24 {25 if air else CV24_FILES} --cv24-from {at} {others(60, 3)}" if ours else f"--cv26 web {others(20, 2)}"
     beside = [s.program("packs", f"{PY} -m ghag.packs --out {s.data}/packs {much} --workers 4 --room 12 --rounds 2 {held}", tries=2)]
     cut = [s.program(f"cut{k + 1}", f"{PY} -m ghag.align --model {SMALL_BASE} --part {k + 1}/{cards} --manifest {s.data}/train.jsonl "
                                     f"--manifest {s.data}/dev.jsonl --out {s.data}/cut-{k + 1} --clips {s.data}/cut", tries=2,
