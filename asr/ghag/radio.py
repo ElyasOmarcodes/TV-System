@@ -35,6 +35,7 @@ from .text import clean, score_form
 LONGEST, SHORTEST = 14.0, 4.0  # seconds of a clip
 MIN_PROB = 0.6  # below this it is music, noise, or not understood at all
 MAX_CER = {"ps": 10.0, "fa": 16.0, "ar": 8.0, "en": 8.0}  # how far the two texts may be apart, in letters; Whisper spells Dari badly
+DRAFTS = "drafts/"  # texts that somebody corrects first; ``pack`` never reads them
 SMALLEST = 500_000  # bytes: a recording of ten minutes that is smaller is silence
 
 
@@ -176,10 +177,10 @@ def fair(rows: list[dict], station_hours: float, lang_share: dict) -> list[dict]
 
 # ---------------------------------------------------------------- the store on Hugging Face
 class Store:
-    def __init__(self, repo: str, folder: Path):
+    def __init__(self, repo: str, folder: Path, into: str = "heard"):
         from huggingface_hub import HfApi
 
-        self.api, self.repo, self.folder = HfApi(), repo, Path(folder)
+        self.api, self.repo, self.folder, self.into = HfApi(), repo, Path(folder), into
 
     def names(self) -> dict[str, int]:
         """Every file and its size."""
@@ -189,7 +190,7 @@ class Store:
         return Path(self.api.hf_hub_download(self.repo, name, repo_type="dataset", local_dir=self.folder))
 
     def put(self, folder: Path):
-        self.api.upload_folder(repo_id=self.repo, repo_type="dataset", folder_path=folder, path_in_repo="heard", commit_message="what was said")
+        self.api.upload_folder(repo_id=self.repo, repo_type="dataset", folder_path=folder, path_in_repo=self.into, commit_message="what was said")
 
 
 def recordings(names: dict[str, int]) -> list[str]:
@@ -202,7 +203,8 @@ def hear_all(store, model, seconds, memory, out: Path, part=(1, 1), minutes=1e9,
 
     names, began, sent, hours = store.names(), time.time(), time.time(), 0.0
     # By name, not by place in the list: the other card may have sent some already when this one asks.
-    todo = [n for n in recordings(names) if heard_name(n) not in names and zlib.crc32(n[::-1].encode()) % part[1] == part[0] - 1]
+    done = lambda n: heard_name(n) in names or heard_name(n).replace("heard/", DRAFTS, 1) in names
+    todo = [n for n in recordings(names) if not done(n) and zlib.crc32(n[::-1].encode()) % part[1] == part[0] - 1]
     fresh, used = out / f"fresh-{part[0]}", 0
     print(f"{len(todo)} recordings to write down", flush=True)
     with ThreadPoolExecutor(2) as pool:
@@ -307,12 +309,13 @@ def main(argv=None):
     h.add_argument("--second", action="append", required=True, help="LANG=kind:path; LANG may be others")
     h.add_argument("--first", help="the model ours began as")
     h.add_argument("--part", default="1/1")
+    h.add_argument("--into", choices=("heard", "drafts"), default="heard", help="drafts: not to be trained on before somebody has corrected them")
     h.add_argument("--minutes", type=float, default=1e9)
     k.add_argument("--packs", type=Path, required=True)
     k.add_argument("--station-hours", type=float, default=20.0)
     k.add_argument("--held", action="append", default=[], help="manifests whose texts must not be trained on")
     a = p.parse_args(argv)
-    store = Store(a.repo, a.out / f"store-{a.cmd}-{os.getpid()}")
+    store = Store(a.repo, a.out / f"store-{a.cmd}-{os.getpid()}", getattr(a, "into", "heard"))
     if a.cmd == "hear":
         from .models import load
         from .words import memories
