@@ -4,8 +4,7 @@ from fastapi import Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from . import LANGS
-from .classroom import PART, Refused, Room
+from .classroom import CAN, PART, Refused, Room, spelled
 
 
 def door(app, room: Room):
@@ -25,20 +24,18 @@ def door(app, room: Room):
 
     @app.get("/about")
     def about():
-        return dict(name="sammaa-class", owner=room.owner_name)
+        return dict(name="sammaa-class", owner=room.owner_name, can=list(CAN))
 
     @app.get("/me")
-    def mine(me=Depends(me)):
-        return room.about(me)
+    def mine(tz: int = 0, me=Depends(me)):
+        return room.about(me, tz)
 
     @app.post("/sound")
     def sound(q: dict, me=Depends(me)):
-        langs = tuple(l for l in LANGS if l in (q.get("langs") or LANGS)) or LANGS
-        job = room.desk.take(me, str(q.get("name") or "غږ"), int(q.get("size") or 0), langs, "mic" if q.get("from") == "mic" else "file")
-        return dict(id=job["id"], part=PART)
+        return dict(id=room.take(me, q)["id"], part=PART)
 
     def state(job):
-        return {k: job[k] for k in ("id", "name", "state", "got", "size", "done", "clips", "error") if k in job}
+        return {k: job[k] for k in ("id", "name", "state", "got", "size", "done", "clips", "error", "heard", "words") if k in job}
 
     @app.put("/sound/{key}")
     async def part(key: str, at: int, request: Request, me=Depends(me)):
@@ -58,8 +55,10 @@ def door(app, room: Room):
         return room.more_radio(me, int(q.get("n") or 10), q.get("lang"))
 
     @app.get("/clips")
-    def clips(state: str = "open", who: str = "", first: int = 0, n: int = 50, me=Depends(me)):
-        return room.clips(me, who, tuple(s for s in state.split(",") if s in ("open", "waiting", "yes", "no")), max(0, first), n)
+    def clips(state: str = "open", who: str = "", first: int = 0, n: int = 50, q: str = "", lang: str = "", kind: str = "", about: str = "", sort: str = "",
+              me=Depends(me)):
+        states = tuple(s for s in state.split(",") if s in ("open", "waiting", "yes", "no"))
+        return room.clips(me, who, states, max(0, first), n, q[:100], lang, kind, about, sort)
 
     @app.get("/clip/{key}/sound")
     def hear(key: str, me=Depends(me)):
@@ -74,13 +73,48 @@ def door(app, room: Room):
         room.leave(me, key)
         return {}
 
+    @app.post("/clip/{key}/cut")
+    def shorten(key: str, q: dict, me=Depends(me)):
+        return room.cut(me, key, float(q.get("from") or 0), float(q.get("to") or 1e9))
+
+    @app.post("/spell")
+    def spell(q: dict, _=Depends(me)):
+        return dict(words=spelled(str(q.get("text") or "")[:2000], str(q.get("lang") or "ps")))
+
+    @app.get("/lines")
+    def lines(n: int = 20, lang: str = "", every: bool = False, me=Depends(me)):
+        if every:
+            room.only_owner(me)
+            return room.all_lines()
+        return room.some_lines(me, n, lang)
+
+    @app.post("/lines")
+    def add_lines(q: dict, _=Depends(owner)):
+        return room.add_lines(str(q.get("text") or "")[:400_000], str(q.get("lang") or "ps"))
+
+    @app.delete("/lines")
+    def drop_lines(q: dict, _=Depends(owner)):
+        return room.drop_lines(list(map(str, q.get("ids") or [])))
+
+    @app.post("/leave")
+    def leave_many(q: dict, _=Depends(owner)):
+        return room.leave_many(list(map(str, q.get("ids") or [])))
+
+    @app.get("/overview")
+    def overview(tz: int = 0, _=Depends(owner)):
+        return room.overview(tz) | dict(rules=room.all_rules())
+
+    @app.post("/class")
+    def rules(q: dict, _=Depends(owner)):
+        return room.set_rules(q)
+
     @app.post("/judge")
     def judge(q: dict, _=Depends(owner)):
         return room.judge(list(map(str, q.get("ids") or [])), q.get("who"), bool(q.get("yes")), str(q.get("note") or ""))
 
     @app.get("/people")
-    def people(_=Depends(owner)):
-        return room.all_people()
+    def people(tz: int = 0, _=Depends(owner)):
+        return room.all_people(tz)
 
     @app.post("/people")
     def add(q: dict, _=Depends(owner)):
@@ -88,7 +122,7 @@ def door(app, room: Room):
 
     @app.post("/people/{key}")
     def change(key: str, q: dict, _=Depends(owner)):
-        return room.change_person(key, q.get("on"), bool(q.get("new_code")))
+        return room.change_person(key, q.get("on"), bool(q.get("new_code")), q.get("name"), q.get("trust"))
 
     @app.delete("/people/{key}")
     def forget(key: str, _=Depends(owner)):

@@ -248,3 +248,103 @@ def test_one_in_twenty_is_for_the_tests():
 def test_what_the_owner_is_told():
     clips = [dict(seconds=1800, lang="ps", kind="mic", db=40, change=0.0), dict(seconds=1800, lang="fa", kind="radio", db=9, change=20.0)]
     assert told(clips) == dict(clips=2, hours=1.0, langs=dict(fa=0.5, ps=0.5), kinds=dict(mic=0.5, radio=0.5), clean=1, noisy=1, same=1, change=10.0)
+
+
+def after(web, who, x, **more):
+    """Sends a sound with something said about it, and waits."""
+    data = flac(x)
+    got = ask(web, who, "POST", "/sound", json=dict(name="غږ", size=len(data)) | more)
+    if got.status_code != 200:
+        return got.json()
+    key = got.json()["id"]
+    ask(web, who, "PUT", f"/sound/{key}?at=0", content=data)
+    for _ in range(200):
+        if (got := ask(web, who, "GET", f"/sound/{key}").json())["state"] in ("done", "failed"):
+            return got
+        time.sleep(0.02)
+    raise AssertionError(got)
+
+
+def test_sentences_that_are_read_aloud(web, room):
+    who, code = person(web)
+    said = ask(web, TOKEN, "POST", "/lines", json=dict(text="سلام دا زموږ ښوونځی دی. موږ دلته پښتو لیکو؟\nپه ۲۰ بجو راځه\nسلام دا زموږ ښوونځی دی", lang="ps")).json()
+    assert said == dict(added=2, had=0, bad=1)
+    assert ask(web, TOKEN, "POST", "/lines", json=dict(text="سلام، دا زموږ ښوونځی دی", lang="ps")).json()["had"] == 1
+    assert ask(web, code, "POST", "/lines", json=dict(text="سلام دا", lang="ps")).status_code == 403
+    todo = ask(web, code, "GET", "/lines").json()
+    assert todo["of"] == 2 and ask(web, code, "GET", "/me").json()["lines"] == 2
+    line = next(l for l in todo["lines"] if "ښوونځی" in l["text"])
+    room.desk.write = lambda x, langs, tick: words_of("سلام دا زموږ ښونځي دی")
+    got = after(web, code, voice(4), read=line["text"], line=line["id"], langs=["ps"])
+    assert got["state"] == "done" and got["heard"] == "سلام دا زموږ ښونځي دی"
+    clip = ask(web, code, "GET", "/clips?state=waiting").json()["clips"][0]
+    assert clip["text"] == line["text"] and clip["kind"] == "read" and 0 < clip["change"] < 30
+    assert ask(web, code, "GET", "/lines").json()["of"] == 1  # not the same one again
+    assert [l["read"] for l in ask(web, TOKEN, "GET", "/lines?every=true").json()["lines"] if l["id"] == line["id"]] == [1]
+    room.desk.write = lambda x, langs, tick: words_of("نن هوا ډېره ښه ده او لمر دی")
+    assert "بله خبره" in after(web, code, voice(4, 1), read=line["text"], line=line["id"], langs=["ps"])["error"]
+    assert "عددونه" in after(web, code, voice(4, 2), read="په ۲۰ بجو", langs=["ps"])["error"]
+    assert ask(web, TOKEN, "DELETE", "/lines", json=dict(ids=[line["id"]])).json()["lines"] == 1
+    # Every reading of one sentence is either learnt or in the tests, never both.
+    kept = [dict(kind="read", id=str(i), line="abc") for i in range(50)]
+    assert len({for_test(c) for c in kept}) == 1
+
+
+def test_a_text_that_belongs_to_the_whole_sound(web, room):
+    _, code = person(web)
+    whole = "سلام دا زموږ نوی ښوونځی دی موږ دلته هره ورځ پښتو لیکو"
+    assert after(web, code, voice(9), text=whole, langs=["ps"])["clips"] == 2
+    got = ask(web, code, "GET", "/clips").json()["clips"]
+    assert [c["text"] for c in got] == ["سلام دا زموږ نوی ښوونځی دی", "موږ دلته هره ورځ پښتو لیکو"] and got[0]["draft"] == "سلام دا زموږ ښوونځی دی"
+    # Of another text nothing is taken.
+    after(web, code, voice(9, 5), text="د کابل هوا نن ډېره توده وه او خلک بهر ول " * 3, langs=["ps"])
+    assert all("text" not in c for c in ask(web, code, "GET", "/clips").json()["clips"][2:])
+    assert classroom.shared_out("الف ب ج", [], "fa") == [] and classroom.shared_out("", ["یو دوه"], "ps") == [""]
+
+
+def test_trying_keeps_nothing(web, room):
+    _, code = person(web)
+    got = after(web, code, voice(4), **{"try": True})
+    assert got["state"] == "done" and got["words"][0] == ["سلام", 0.0, 0.4, 0.9] and got["clips"] == 0
+    assert not room.book.clips
+
+
+def test_finding_cutting_and_spelling(web, room):
+    _, code = person(web)
+    room.desk.write = lambda x, langs, tick: words_of("سلام دا زموږ ښوونځی دی") + [Word("موږ", 6, 6.4, 0.2), *words_of("دلته پښتو لیکو", 6.5)]
+    send(web, code, voice(9))
+    assert ask(web, code, "GET", "/clips?q=ښوونځي").json()["of"] == 1  # ي and ی are one letter to whoever looks for something
+    assert ask(web, TOKEN, "GET", "/clips?q=احمد").json()["of"] == 2 and ask(web, code, "GET", "/clips?lang=en").json()["of"] == 0
+    long = ask(web, code, "GET", "/clips?sort=long").json()["clips"]
+    assert long[0]["seconds"] >= long[1]["seconds"] and [c.get("doubt") for c in sorted(long, key=lambda c: c["draft"])] == [None, [0]]
+    less = ask(web, code, "POST", f"/clip/{long[0]['id']}/cut", json={"from": 0.5, "to": 2.0}).json()
+    assert less["seconds"] == 1.5 and ask(web, code, "POST", f"/clip/{long[0]['id']}/cut", json={"from": 1.0, "to": 1.2}).status_code == 400
+    words = ask(web, code, "POST", "/spell", json=dict(text="دا ډیر ښه کور دی، غغغزز", lang="ps")).json()["words"]
+    assert words == [dict(word="ډیر", better="ډېر"), dict(word="غغغزز")]
+    ids = [c["id"] for c in long]
+    assert ask(web, code, "POST", "/leave", json=dict(ids=ids)).status_code == 403
+    assert ask(web, TOKEN, "POST", "/leave", json=dict(ids=ids)).json()["clips"] == 2 and ask(web, code, "GET", "/clips").json()["of"] == 0
+
+
+def test_the_owner_sees_what_goes_on_and_decides_the_rules(web, room, tmp_path):
+    who, code = person(web)
+    assert ask(web, TOKEN, "POST", f"/people/{who}", json=dict(name="احمد شاه", trust=True)).json()["trust"] is True
+    send(web, code, voice(9))
+    a, b = ask(web, code, "GET", "/clips").json()["clips"]
+    done = ask(web, code, "POST", f"/clip/{a['id']}", json=dict(text="سلام دا زموږ پوهنتون دی", lang="ps")).json()
+    assert done["state"] == "yes"  # he is believed
+    ask(web, TOKEN, "POST", f"/people/{who}", json=dict(trust=False))
+    assert ask(web, code, "POST", f"/clip/{b['id']}", json=dict(text=b["draft"], lang="ps")).json()["state"] == "waiting"
+    seen = ask(web, TOKEN, "GET", "/overview?tz=270").json()
+    assert seen["yes"]["clips"] == seen["waiting"]["clips"] == 1 and seen["active"] == 1 and seen["people"] == 1
+    assert seen["days"]["yes"][-1] > 0 and len(seen["days"]["yes"]) == 30 and seen["news"][0]["clips"] == 2 and seen["news"][0]["name"] == "احمد شاه"
+    assert seen["hard"] == [dict(word="پوهنتون", lang="ps", n=1, heard="ښوونځی")]
+    assert ask(web, code, "GET", "/overview").status_code == ask(web, code, "POST", "/class", json={}).status_code == 403
+    now = ask(web, TOKEN, "POST", "/class", json=dict(goal=8, daily=20, notice="  سلام  ټولو ته ", radio=False)).json()
+    assert now == dict(goal=8.0, daily=20, notice="سلام ټولو ته", radio=False)
+    me = ask(web, code, "GET", "/me").json()
+    assert me["notice"] == "سلام ټولو ته" and me["daily"] == 20 and me["days"][-1] > 0 and "overview" in me["can"]
+    assert ask(web, TOKEN, "GET", "/training").json()["goal"] == 8.0
+    again = Book(tmp_path / "data")
+    again.open()
+    assert again.rule("daily") == 20 and again.people[who]["name"] == "احمد شاه"
