@@ -519,9 +519,9 @@ class _JudgePageState extends State<JudgePage> with _OneByOne {
                       Wrap(spacing: 6, runSpacing: 6, children: [
                         Tag(teachLangs[p.lang] ?? p.lang, icon: Icons.translate_rounded),
                         Tag(p.source, icon: Icons.graphic_eq_rounded, tooltip: p.title),
-                        p.db >= 30
-                            ? const Tag('پاک غږ', icon: Icons.volume_up_rounded, color: AppColors.ok)
-                            : Tag(p.db < 15 ? 'ډېر شور' : 'لږ شور', icon: Icons.grain_rounded, color: AppColors.warn),
+                        p.db < 15
+                            ? const Tag('شور لري', icon: Icons.grain_rounded, color: AppColors.warn)
+                            : const Tag('پاک غږ', icon: Icons.volume_up_rounded, color: AppColors.ok),
                         if (_said[p.id] case final yes?) Tag(yes ? 'منلې مو ده' : 'رد کړې مو ده', color: yes ? AppColors.ok : AppColors.live),
                       ]),
                     ]),
@@ -539,9 +539,11 @@ class _JudgePageState extends State<JudgePage> with _OneByOne {
                 padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
                 child: Row(children: [
                   Expanded(
+                    flex: 4,
                     child: OutlinedButton.icon(
                       key: const Key('judge-no'),
-                      style: OutlinedButton.styleFrom(foregroundColor: AppColors.live, minimumSize: const Size.fromHeight(56)),
+                      style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.live, minimumSize: const Size.fromHeight(56), padding: const EdgeInsets.symmetric(horizontal: 6)),
                       onPressed: _no,
                       icon: const Icon(Icons.close_rounded),
                       label: const Text('رد'),
@@ -549,16 +551,17 @@ class _JudgePageState extends State<JudgePage> with _OneByOne {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
+                    flex: 5,
                     child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(56)),
+                      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(56), padding: const EdgeInsets.symmetric(horizontal: 6)),
                       onPressed: _mend,
                       icon: const Icon(Icons.edit_rounded),
-                      label: const Text('سمول'),
+                      label: const Text('سمول', maxLines: 1, softWrap: false),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    flex: 2,
+                    flex: 7,
                     child: FilledButton.icon(
                       key: const Key('judge-yes'),
                       style: FilledButton.styleFrom(backgroundColor: AppColors.ok, foregroundColor: Colors.white, minimumSize: const Size.fromHeight(56)),

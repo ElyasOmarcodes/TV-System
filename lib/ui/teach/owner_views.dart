@@ -195,7 +195,7 @@ class _PeopleViewState extends State<PeopleView> with _Asks<PeopleView, List<Per
                   contentPadding: const EdgeInsetsDirectional.fromSTEB(12, 4, 12, 4),
                   leading: Opacity(opacity: p.on ? 1 : 0.4, child: _Face(p)),
                   title: Text(p.invite == null ? '${p.name} (تاسو)' : p.name, style: t.titleSmall),
-                  subtitle: Text(p.on ? 'منل شوي ${howLong(p.yes.hours)} · ${whenWas(p.last)}' : 'بند دی', style: t.bodySmall),
+                  subtitle: Text(!p.on ? 'بند دی' : [if (p.yes.clips > 0) 'منل شوي ${howLong(p.yes.hours)}', whenWas(p.last)].join(' · '), style: t.bodySmall),
                   trailing: p.waiting.clips > 0 ? Tag('${p.waiting.clips} په تمه', color: AppColors.warn) : const Icon(Icons.chevron_right_rounded),
                   onTap: () => open(PersonPage(p)),
                 ),
@@ -305,10 +305,13 @@ class _PersonPageState extends State<PersonPage> {
                 Card2(title: 'بلنه', icon: Icons.mail_outline_rounded, children: [
                   Text('دا ${_p.name} ته ولېږئ. بل چا ته یې مه ورکوئ.', style: t.bodySmall),
                   const SizedBox(height: 10),
-                  SelectableText(invite,
-                      textDirection: TextDirection.ltr,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontFamily: 'Manrope', fontSize: 17, height: 1.6, fontWeight: FontWeight.w800)),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: SelectableText(invite,
+                        maxLines: 1,
+                        textDirection: TextDirection.ltr,
+                        style: const TextStyle(fontFamily: 'Manrope', fontSize: 17, height: 1.6, fontWeight: FontWeight.w800)),
+                  ),
                   const SizedBox(height: 12),
                   Row(children: [
                     Expanded(
@@ -444,7 +447,7 @@ class _TrainingViewState extends State<TrainingView> with _Asks<TrainingView, Tr
     final part = v.goal == 0 ? 0.0 : (hours / v.goal).clamp(0.0, 1.0);
     return Card2(title: 'راتلونکې روزنه', icon: Icons.model_training_rounded, children: [
       Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        Text(howLong(hours), style: TextStyle(fontSize: 28, height: 1.3, fontWeight: FontWeight.w900, color: scheme.primary)),
+        Text(hours == 0 ? '0' : howLong(hours), style: TextStyle(fontSize: 28, height: 1.3, fontWeight: FontWeight.w900, color: scheme.primary)),
         const SizedBox(width: 8),
         Expanded(child: Padding(padding: const EdgeInsets.only(bottom: 5), child: Text('له ${v.goal.round()} ساعتونو چمتو دي', style: t.bodyMedium))),
       ]),

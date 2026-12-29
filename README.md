@@ -9,7 +9,15 @@ on up to eight channels at once, and be warned (with text, sound or video
 saved) when something you chose is said. Dart/Flutter: **Windows** is the main
 app; **Android** is for testing; the **web** build previews the interface.
 
-## حالت: v1.1 / Status
+## حالت: v1.4 / Status
+
+### v1.4
+
+- **ښوونه:** نوې پاڼه، چې سمّاع ته زموږ خلک خپله ژبه ور زده کوي. ملګري په یوه بلنه (کوډ) ننوځي، غږ ثبتوي یا
+  فایل راوړي، سمّاع یې لومړی پخپله لیکي او دوی یې تېروتنې سموي. مدیر د هر چا کار اوري، مني یا ردوي یې، ګوري چې
+  چا څو ساعته او په کوم حالت کې غږ لېږلی، او ټول منل شوي کارونه په یوه روزنه کې یو ځای کوي.
+
+### v1.1–1.3
 
 - **زموږ خپل موډل، سمّاع:** په تنظیماتو کې وټاکئ چې متن Gemini لیکي یا سمّاع. سمّاع زموږ په خپله روزل شوی موډل
   دی ([asr/](asr/README.md)) او ستاسو په خپل Hugging Face Space کې چلېږي؛ اپ غږ د API په بڼه ورلېږي. د Google

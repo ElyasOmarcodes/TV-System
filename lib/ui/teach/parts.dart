@@ -176,12 +176,11 @@ class Conditions extends StatelessWidget {
       for (final e in told.langs.entries) Tag('${teachLangs[e.key] ?? e.key}: ${howLong(e.value)}', icon: Icons.translate_rounded),
       for (final e in told.kinds.entries)
         if (from[e.key] case (final name, final icon)) Tag(name, icon: icon, tooltip: howLong(e.value)),
-      Tag('پاک غږ ${percent(told.clean, told.clips)}٪', icon: Icons.volume_up_rounded, color: AppColors.ok, tooltip: 'غږونه چې شور پکې نشته'),
-      if (noisy > 0) Tag('شور $noisy٪', icon: Icons.grain_rounded, color: noisy > 30 ? AppColors.live : AppColors.warn, tooltip: 'غږونه چې ډېر شور پکې دی'),
-      Tag('بې بدلونه $same٪',
-          icon: Icons.content_copy_rounded,
-          color: same > 80 && told.clips > 5 ? AppColors.warn : null,
-          tooltip: 'هغه ټوټې چې د موډل متن پکې نه دی بدل شوی. که ډېرې وي، ښایي غور پرې نه وي شوی.'),
+      noisy == 0
+          ? const Tag('پاک غږ', icon: Icons.volume_up_rounded, color: AppColors.ok)
+          : Tag('$noisy٪ شور لري', icon: Icons.grain_rounded, color: noisy > 30 ? AppColors.live : AppColors.warn),
+      // Whoever sends nearly everything as the model wrote it may not have listened.
+      if (same > 80 && told.clips > 5) Tag('$same٪ متن یې نه دی بدل کړی', icon: Icons.content_copy_rounded, color: AppColors.warn),
     ]);
   }
 }
