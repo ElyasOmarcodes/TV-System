@@ -35,3 +35,8 @@ def error_rates(refs: list[str], hyps: list[str], langs: list[str] | str) -> dic
         "clips": len(refs),
         "words": wn,
     }
+
+
+def disagreement(a: str, b: str, lang: str) -> float:
+    """CER of the two texts, 0 to 100 and above."""
+    return error_rates([a], [b], lang)["cer"]

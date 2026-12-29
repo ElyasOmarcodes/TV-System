@@ -16,6 +16,26 @@ def test_the_space_has_every_module_it_needs(tmp_path):
     assert str(folder) in got.stdout
 
 
+def test_the_class_has_every_module_it_needs(tmp_path):
+    folder = space.gather(tmp_path / "class", "class")
+    used = "from ghag import classroom, serving, radio; print(classroom.for_test(dict(kind='radio', piece='air/a/b.ogg')), classroom.tongue('سلام څنګه یې'), radio.__file__)"
+    got = subprocess.run([sys.executable, "-c", used], cwd=folder, capture_output=True, text=True)
+    assert got.returncode == 0, got.stderr
+    assert str(folder) in got.stdout and " ps " in got.stdout
+
+
+def test_the_class_is_made_once_and_keeps_what_it_has():
+    pytest.importorskip("huggingface_hub", "2.8")
+    there, sent = [], []
+    api = SimpleNamespace(create_bucket=lambda *a, **k: sent.append((a, k)), list_bucket_tree=lambda b: [SimpleNamespace(path=p) for p in there],
+                          batch_bucket_files=lambda b, add: there.extend(name for _, name in add), repo_exists=lambda *a, **k: False)
+    volumes = space.class_volumes(api, "u/run")
+    assert [(v.type, v.source, v.mount_path, v.read_only) for v in volumes] == [("bucket", "u/ghag-class", "/data", False), ("model", "u/run", "/ghag", True)]
+    assert sent[0][1]["private"] is True and there == ["class.json"]
+    space.class_volumes(api, "u/run")
+    assert there == ["class.json"]
+
+
 def test_another_space_of_the_user_is_left_alone():
     api = SimpleNamespace(list_repo_files=lambda *a, **k: ["app.py"])
     with pytest.raises(SystemExit, match="another Space"):

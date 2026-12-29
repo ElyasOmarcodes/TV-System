@@ -207,6 +207,11 @@ def test_every_program_understands_its_command(kind, ours, session, monkeypatch)
                 self.states = ["running", "running", "done"]
             else:
                 self.states = ["done"]
+            if name == "class":
+                (session.data / "class-packs").mkdir()
+                (session.data / "class-packs/class-p1-ps.jsonl").touch()
+                (session.data / "class").mkdir()
+                (session.data / "class/test.jsonl").write_text('{"text": "taught"}\n')
             if name == "radio":
                 (session.data / "radio-packs").mkdir()
                 (session.data / "radio-packs/radio-a.jsonl").touch()
@@ -227,12 +232,14 @@ def test_every_program_understands_its_command(kind, ours, session, monkeypatch)
     monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=lambda *a, **k: "like"))
     monkeypatch.setenv("MDC_API_KEY", "x")
     monkeypatch.setattr(session.api, "repo_exists", lambda repo, repo_type: repo == "user/ghag-radio", raising=False)
+    monkeypatch.setattr(session.api, "list_bucket_tree", lambda bucket, prefix, recursive: iter([1] if (bucket, prefix) == ("user/ghag-class", "orders") else []), raising=False)
     (session.data / "fleurs").mkdir(parents=True)
     (session.data / "fleurs/dev.jsonl").write_text(json.dumps(dict(text="ښه", split="dev", lang="ps", source="fleurs", audio="a", duration=1)))
     session.big = kind == "big"
     getattr(S, kind.replace("big", "tpu"))(session)
     if kind != "gpu":
-        assert set(asked) - {"base"} == {"fleurs", "omni", "cv22", "packs", "mozilla", "radio", "train1"}
+        assert set(asked) - {"base"} == {"fleurs", "omni", "cv22", "packs", "mozilla", "radio", "class", "train1"}
+        assert asked["class"].packs == asked["packs"].out  # which the TPU reads while it trains
         assert list(asked).index("packs") > max(list(asked).index(k) for k in ("fleurs", "omni", "cv22"))  # which hold the tests
         assert asked["packs"].most == 28 and asked["packs"].within == session.work
         cfg = asked["train1"]
@@ -241,7 +248,7 @@ def test_every_program_understands_its_command(kind, ours, session, monkeypatch)
         assert asked["mozilla"].sources == "" and asked["mozilla"].mozilla.count(",") == 3
     else:
         air = {"radio", "radio1", "radio2"} if ours else set()  # the open model does not know Pashto well enough to write it down
-        assert set(asked) - air == {"fleurs", "omni", "cv22", "mozilla", "packs", "probe", "cut1", "cut2", "train1", "test-letters", "test-words"}
+        assert set(asked) - air == {"fleurs", "omni", "cv22", "mozilla", "packs", "class", "probe", "cut1", "cut2", "train1", "test-letters", "test-words"}
         if ours:
             assert air < set(asked) and [asked[k].part for k in ("radio1", "radio2")] == ["1/2", "2/2"]
             assert asked["radio1"].minutes == 100 and len(asked["radio1"].second) == 2 and len(asked["radio"].held) == 2
@@ -249,7 +256,11 @@ def test_every_program_understands_its_command(kind, ours, session, monkeypatch)
         assert asked["train1"].batch_seconds == 36 and asked["train1"].accumulate == 8 and asked["train1"].base.endswith("base")
         assert [asked[k].part for k in ("cut1", "cut2")] == ["1/2", "2/2"] and asked["test-words"].memory
         assert (asked["packs"].cv26, asked["packs"].cv24) == ((None, 25) if ours else ("web", 0))
-        assert sum("/cut-1/" in p for p in asked["train1"].train) == 3
+        assert sum("/cut-1/" in p for p in asked["train1"].train) == sum("/class-packs/" in p for p in asked["train1"].train) == 3
+        assert '"taught"' in (session.data / "test.jsonl").read_text()
+    assert asked["class"].bucket == "user/ghag-class" and len(asked["class"].held) >= 1
+    S.tell_class(session)
+    assert asked["class-end"].log == session.out / "log.jsonl" and asked["class-end"].out == asked["class"].out
     assert len(small_sets(set(asked["mozilla"].mozilla.split(",")))) == (2 if kind == "gpu" else 4)  # Mozilla's free plan: seven a day
 
 

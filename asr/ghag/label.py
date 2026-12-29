@@ -25,14 +25,9 @@ from .audio import clip_name, read_audio
 from .data import AUDIO
 from .evaluate import read_manifest
 from .live import LiveCaptioner
-from .metrics import error_rates
+from .metrics import disagreement
 from .models import load
 from .text import clean
-
-
-def disagreement(a: str, b: str, lang: str) -> float:
-    """CER of the two texts, 0 to 100 and above."""
-    return error_rates([a], [b], lang)["cer"]
 
 
 def check(model, rows, batch_seconds=60.0):

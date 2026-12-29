@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from . import SAMPLE_RATE
-from .label import disagreement
+from .metrics import disagreement
 from .text import clean, score_form
 
 LONGEST, SHORTEST = 14.0, 4.0  # seconds of a clip

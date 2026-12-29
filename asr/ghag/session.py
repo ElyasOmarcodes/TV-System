@@ -35,6 +35,7 @@ MARK = "logs/training.json"  # who trains the model now
 STALE = 45 * 60  # a machine that has not said so for this long was ended
 CV24_FILES = 80  # some 300 hours: what two T4s hear of Pashto in one session, beside the rest
 RADIO = "ghag-radio"  # the private recordings of ``record.py``
+CLASS = "ghag-class"  # what people taught in the app, see ``classroom.py``
 RADIO_MINUTES = 100  # how long the graphics cards may write down radio in one session
 SECONDS = ("ps=whisper:nassimjp/whisper-v1-pashto-turbo", "others=whisper:openai/whisper-large-v3-turbo")  # they must agree with ours, see ``radio.py``
 SMALL_BASE = "hf-audio/omniasr-ctc-300m-v2"
@@ -163,6 +164,7 @@ class Session:
         self.repo = own_repo(api, REPOS["big" if big else kind])
         self.sent, self.sender, self.lock = 0.0, None, threading.Lock()
         self.over = threading.Event()
+        self.bucket: str | None = None  # of the class
 
     # ------------------------------------------------------------ one at a time
     def claim(self):
@@ -357,6 +359,16 @@ def radio(s: Session) -> str | None:
         return None
 
 
+def taught(s: Session) -> str | None:
+    """The bucket of the class, when its owner has ordered a training."""
+    bucket = f"{s.repo.split('/')[0]}/{CLASS}"
+    try:
+        s.bucket = bucket if any(s.api.list_bucket_tree(bucket, "orders", recursive=True)) else None
+    except Exception as e:  # there is no class yet
+        say(f"no lessons: {type(e).__name__}: {str(e)[:120]}")
+    return s.bucket
+
+
 def persian(files: int) -> str:
     """Other files of the large Persian collection in every session."""
     return f"--neyshekar 11 --facv {files} --facv-from {files * int(time.time() // 43200) % 287} --arcv 3"
@@ -409,6 +421,10 @@ def tpu(s: Session):
         if air := radio(s):  # what the graphics cards wrote down
             held = " ".join(f"--held {p}" for k in ("dev", "test") for p in sorted(s.data.glob(f"*/{k}.jsonl")))
             beside.append(s.program("radio", f"{PY} -m ghag.radio pack --repo {air} --out {s.data}/radio --packs {packs} {held}", tries=2))
+        if bucket := taught(s):
+            held = " ".join(f"--held {p}" for k in ("dev", "test") for p in sorted(s.data.glob(f"*/{k}.jsonl")))
+            beside.append(s.program("class", f"{PY} -m ghag.lessons pack --bucket {bucket} --out {s.work}/class --packs {packs} "
+                                             f"--test {s.data}/class/test.jsonl {held}", tries=3))
         beside.append(s.program("packs", f"{PY} -m ghag.packs --out {packs} {much} --room 15 --within {s.work} --most {most} "
                                          f"--workers {min(10, cores)}", tries=4))
 
@@ -452,8 +468,14 @@ def gpu(s: Session):
     cut = [s.program(f"cut{k + 1}", f"{PY} -m ghag.align --model {SMALL_BASE} --part {k + 1}/{cards} --manifest {s.data}/train.jsonl "
                                     f"--manifest {s.data}/dev.jsonl --out {s.data}/cut-{k + 1} --clips {s.data}/cut", tries=2,
                      env=dict(CUDA_VISIBLE_DEVICES=str(k))) for k in range(cards)]
+    if bucket := taught(s):
+        beside.append(s.program("class", f"{PY} -m ghag.lessons pack --bucket {bucket} --out {s.work}/class --packs {s.data}/class-packs "
+                                         f"--test {s.data}/class/test.jsonl {held}", tries=3))
     if not wait([*cut, *beside], minutes=75):
         say("WARNING: going on with what is there")
+    if (own := s.data / "class/test.jsonl").exists():
+        with open(s.data / "test.jsonl", "a", encoding="utf-8") as f:
+            f.write(own.read_text(encoding="utf-8"))
     if air:
         # Two models write down what the stations said; only where they agree is it trained on.
         second = " ".join(f"--second {x}" for x in SECONDS)
@@ -465,8 +487,9 @@ def gpu(s: Session):
     def command(attempt, again):
         dev = f"{s.data}/dev-cut.jsonl"
         Path(dev).write_text("".join(Path(p).read_text(encoding="utf-8") for p in sorted(glob.glob(f"{s.data}/cut-*/dev.jsonl"))), encoding="utf-8")
-        # Conversations, interviews and broadcasts are few beside the sentences read aloud, so they are heard three times, each time in another scene.
-        train = (3 * (sorted(glob.glob(f"{s.data}/cut-*/train.jsonl")) + sorted(glob.glob(f"{s.data}/radio-packs/*.jsonl")))
+        # Conversations, broadcasts and what people taught are few beside the sentences read aloud, so they are heard three times, each time in another scene.
+        train = (3 * (sorted(glob.glob(f"{s.data}/cut-*/train.jsonl")) + sorted(glob.glob(f"{s.data}/radio-packs/*.jsonl"))
+                      + sorted(glob.glob(f"{s.data}/class-packs/*.jsonl")))
                  + sorted(glob.glob(f"{s.data}/packs/*.jsonl")))
         lot = max(8, int(seconds * 0.75 ** (attempt - 1)))
         lr = (2e-5 if ours else 3e-5) * (0.5 if again else 1)
@@ -506,6 +529,12 @@ def joined_report(out: Path) -> dict:
     return {k: dict(score=dev_score({a: dict(wer=b) for a, b in v.items()}), **v) for k, v in got.items()}
 
 
+def tell_class(s: Session):
+    """The app shows the owner what came of the order."""
+    if s.bucket:
+        wait([s.program("class-end", f"{PY} -m ghag.lessons done --bucket {s.bucket} --out {s.work}/class --log {s.out}/log.jsonl", tries=3)], minutes=10)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("kind", choices=("tpu", "gpu"))
@@ -525,6 +554,7 @@ def main(argv=None):
         (tpu if a.kind == "tpu" else gpu)(s)
     finally:
         s.finish()
+        tell_class(s)
         s.release()
 
 
