@@ -14,7 +14,7 @@ the owner gave to somebody. A code opens only that person's own work.
     POST   /radio                   {n, lang}: pieces of radio to correct
     GET    /lines                   sentences to read aloud
     GET    /clips  /clip/ID/sound   the clips, and what they sound like; q, lang, kind, about, sort
-    POST   /clip/ID                 {text, lang}: this is what was said    DELETE: leave it out
+    POST   /clip/ID                 {text, lang}: this is what was said, <ar>…</ar> around another language;    DELETE: leave it out
     POST   /clip/ID/cut             {from, to}: only these seconds of it
     POST   /spell                   {text, lang}: which words are written in an unusual way
     POST   /judge                   {ids | who, yes, note}                 owner
@@ -71,7 +71,7 @@ LONGEST_READ = 20.0  # seconds of a sentence that was read aloud
 MOST_LINES = 5000
 DAILY_MINUTES = 10  # what somebody could do in a day
 # What this server can do beyond the beginning: an app that is newer than the server hides the rest.
-CAN = ("find", "leave", "overview", "class", "lines", "read", "text", "try", "cut", "spell", "trust")
+CAN = ("find", "leave", "overview", "class", "lines", "read", "text", "try", "cut", "spell", "trust", "mix")
 LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # none that look alike
 
 

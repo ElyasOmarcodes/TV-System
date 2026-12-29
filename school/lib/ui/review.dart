@@ -200,6 +200,16 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
     if (to >= pieces!.length && _said.isNotEmpty) party(context);
   }
 
+  /// The next one nothing was said of; those that were passed over come last.
+  int get _after {
+    final all = pieces!;
+    for (var k = 1; k <= all.length; k++) {
+      final i = (at + k) % all.length;
+      if (!_said.containsKey(all[i].id)) return i;
+    }
+    return all.length;
+  }
+
   String _why = '';
 
   /// Before the card flies: a no needs its reason.
@@ -224,7 +234,7 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
       });
       toast(context, '$e', icon: Icons.error_outline_rounded);
     }));
-    _go(at + 1);
+    _go(_after);
   }
 
   Future<void> _mend() async {
@@ -233,8 +243,9 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
     unawaited(sound.stop());
     final done = await openPage<bool>(context, CorrectPage(only: p));
     if (done == true && mounted) {
+      if (teacher.mended case final now? when now.id == p.id) pieces![at] = p.now(now);
       _said[p.id] = true;
-      _go(at + 1);
+      _go(_after);
     }
   }
 
@@ -272,11 +283,9 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
         autofocus: true,
         child: Stage(
           widget.person?.name ?? 'کتنه',
-          under: p == null ? null : '${digits(at + 1)} له ${digits(pieces!.length)}',
           tone: Tone.coral,
           wide: 640,
           actions: [
-            if (at > 0) Dot(Icons.undo_rounded, tip: 'مخکینۍ ټوټه', onTap: () => _go(at - 1)),
             if (p != null)
               PopupMenuButton<bool>(
                 tooltip: 'نور',
@@ -304,7 +313,22 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
               ? _empty()
               : Column(children: [
                   const TopRoom(),
-                  Padding(padding: const EdgeInsets.fromLTRB(18, 2, 18, 12), child: Meter(at / pieces!.length, tall: 6, tone: Tone.coral)),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+                    child: Row(children: [
+                      Dot(Icons.chevron_left_rounded, key: const Key('before'), tip: 'مخکینۍ ټوټه', size: 44, onTap: at > 0 ? () => _go(at - 1) : null),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(children: [
+                          Text('ټوټه ${digits(at + 1)} له ${digits(pieces!.length)}', style: l.label),
+                          const SizedBox(height: 5),
+                          Meter(_said.length / pieces!.length, tall: 6, tone: Tone.coral),
+                        ]),
+                      ),
+                      const SizedBox(width: 14),
+                      Dot(Icons.chevron_right_rounded, key: const Key('after'), tip: 'بله ټوټه', size: 44, onTap: at + 1 < pieces!.length ? () => _go(at + 1) : null),
+                    ]),
+                  ),
                   Expanded(
                     child: Deck(
                       key: _deck,
@@ -339,7 +363,7 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
         listen,
         Notice(trouble, again: hear),
         const SizedBox(height: 14),
-        Marked(p.text ?? p.draft, p.draft, lang: p.lang),
+        Marked(p.raw ?? p.draft, p.draft, lang: p.lang),
         const SizedBox(height: 6),
         if (p.change == 0)
           Text('کارکوونکي د سمّاع متن نه دی بدل کړی.', style: l.small)
@@ -363,7 +387,13 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
         Tone.leaf,
         widget.person == null ? 'ټول کار مو وکوت' : 'د ${widget.person!.name} کار مو ټول وکوت',
         text: '${digits(yes)} ومنل شوې، ${digits(_said.length - yes)} رد شوې.',
-        action: Cta('بېرته', kind: Kind.plain, onTap: () => Navigator.of(context).pop()),
+        action: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (pieces!.isNotEmpty) ...[
+            Cta('وروستۍ ټوټه بیا وګورئ', key: const Key('again'), icon: Icons.undo_rounded, kind: Kind.soft, onTap: () => _go(pieces!.length - 1)),
+            const SizedBox(height: 10),
+          ],
+          Cta('بېرته', kind: Kind.plain, onTap: () => Navigator.of(context).pop()),
+        ]),
       ),
     );
   }

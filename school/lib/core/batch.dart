@@ -34,6 +34,13 @@ class Batch {
     return i < 0 ? null : i + 1;
   }
 
+  /// All of them as they were spoken; from a server that does not tell the
+  /// numbers, those that are done come first.
+  List<Piece> get all {
+    final all = [...done, ...open];
+    return all.every((p) => p.place > 0) ? (all..sort((x, y) => x.place.compareTo(y.place))) : all;
+  }
+
   int get of => open.followedBy(done).fold(open.length, (a, p) => p.places > a ? p.places : a);
 }
 

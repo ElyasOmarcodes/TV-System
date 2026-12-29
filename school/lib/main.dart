@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'core/keep.dart';
 import 'core/teacher.dart';
+import 'ui/arrows.dart';
 import 'ui/door.dart';
 import 'ui/look.dart';
 import 'ui/scope.dart';
@@ -64,7 +65,7 @@ class School extends StatelessWidget {
             // The size the device has, times what was chosen here.
             builder: (context, child) {
               final m = MediaQuery.of(context), k = teacher.keep.letters.value;
-              return MediaQuery(data: m.copyWith(textScaler: k == 1 ? m.textScaler : TextScaler.linear(m.textScaler.scale(16) / 16 * k)), child: child!);
+              return MediaQuery(data: m.copyWith(textScaler: k == 1 ? m.textScaler : TextScaler.linear(m.textScaler.scale(16) / 16 * k)), child: Arrows(child: child!));
             },
             home: const Door(),
           ),

@@ -361,3 +361,21 @@ def test_a_piece_keeps_its_number_in_the_file(web, room):
     assert ask(web, code, "POST", f"/clip/{got[1]['id']}", json=dict(text="سلام دا زموږ ښوونځی دی", lang="ps")).status_code == 200
     assert [c["place"] for c in ask(web, code, "GET", "/clips?state=open").json()["clips"]] == [3, 4, 1, 1]
     assert ask(web, code, "GET", "/clips?state=waiting").json()["clips"][0]["place"] == 2
+
+
+def test_two_languages_in_one_text(web, room):
+    from ghag.text import clean, reject_reason, runs
+
+    said = "هغه وویل: <ar>إنّ الله مع الصابرين</ar>، او بیا <en>thank you</en>!"
+    assert [l for l, _ in runs(said, "ps")] == ["ps", "ar", "ps", "en", "ps"]
+    assert clean(said, "ps") == "هغه وویل إن الله مع الصابرين او بیا thank you"
+    assert reject_reason(said, "ps") is None
+    assert reject_reason("هغه وویل thank you", "ps") == "latin"
+    assert reject_reason("دا <ar>سورة ٢</ar> ده", "ps") == "digits"
+    assert reject_reason("<ar> ، </ar>", "ps") == "empty"
+    assert clean("<b>سلام</b> </ar>", "ps") == "سلام"
+    who, code = person(web)
+    room.book.add(who, [(voice(5), dict(kind="file", title="a.mp3", lang="ps", draft="هغه وویل ان الله مع الصابرین"))])
+    key = ask(web, code, "GET", "/clips?state=open").json()["clips"][0]["id"]
+    got = ask(web, code, "POST", f"/clip/{key}", json=dict(text=said, lang="ps")).json()
+    assert got["text"] == said and got["lang"] == "ps"

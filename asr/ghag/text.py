@@ -67,6 +67,19 @@ _LATIN = re.compile(r"[a-z]", re.I)
 _ARABIC_LETTER = re.compile(r"[\u0620-\u064a\u066e-\u06d3\u06fa-\u06ff\u0750-\u077f]")
 _SPACE = re.compile(r"\s+")
 
+# Another language inside a text: "دا وايي <ar>بسم الله</ar> او بیا" (the school's app writes this).
+_RUN = re.compile(r"<(ps|fa|ar|en)>(.*?)</\1>", re.S)
+
+
+def runs(text: str, lang: str) -> list[tuple[str, str]]:
+    """The text in pieces of one language each; what stands between no marks is in ``lang``."""
+    out, at = [], 0
+    for m in _RUN.finditer(text):
+        out += [(lang, text[at : m.start()]), (m[1], m[2])]
+        at = m.end()
+    return [(l, t) for l, t in out + [(lang, text[at:])] if t.strip()]
+
+
 # Letters only Pashto uses. Their presence is a strong sign of Pashto text.
 PASHTO_ONLY = frozenset("ټډړږښڅځڼګېۍ")
 
@@ -91,7 +104,9 @@ def respell(text: str) -> str:
 
 
 def clean(text: str, lang: str) -> str:
-    """Canonical lower-case label without punctuation or tags."""
+    """Canonical lower-case label without punctuation or tags, each language with its own letters."""
+    if _RUN.search(text):
+        return " ".join(filter(None, (clean(t, l) for l, t in runs(text, lang))))
     text = _TAG.sub(" ", text)
     if lang != "en":
         # NFC composes ي + ٔ into ئ before marks go.
@@ -111,6 +126,8 @@ def reject_reason(text: str, lang: str) -> str | None:
 
     Digits are the main case: "۲۰۲۴" does not say which words were spoken.
     """
+    if _RUN.search(text):
+        return next((why for l, t in runs(text, lang) if (why := reject_reason(t, l)) not in (None, "empty")), None if clean(text, lang) else "empty")
     bare = _TAG.sub(" ", text)
     if _DIGIT.search(unicodedata.normalize("NFKC", bare)):
         return "digits"

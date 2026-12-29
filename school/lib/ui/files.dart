@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/batch.dart';
 import '../core/class_room.dart';
+import '../core/mixed.dart';
 import '../core/teacher.dart';
 import 'kit.dart';
 import 'look.dart';
@@ -122,11 +123,7 @@ class _PiecesPageState extends State<PiecesPage> {
   }
 
   /// By their numbers where the server knows them, else what is left first.
-  List<Piece> _inOrder(Batch b) {
-    final all = [...b.open, ...b.done];
-    if (all.every((p) => p.place > 0)) all.sort((x, y) => x.place.compareTo(y.place));
-    return all;
-  }
+  List<Piece> _inOrder(Batch b) => b.all.every((p) => p.place > 0) ? b.all : [...b.open, ...b.done];
 
   Widget _head(Look l, Batch b) {
     final wide = _wide!.contains(b.key), all = b.open.length + b.done.length;
@@ -184,7 +181,7 @@ class _PiecesPageState extends State<PiecesPage> {
               const SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Text(_teacher.drafts[p.id] ?? p.text ?? p.draft, maxLines: 2, overflow: TextOverflow.ellipsis, textDirection: way(p.lang), style: l.body),
+                  Text(plain(_teacher.drafts[p.id]?.text ?? p.text ?? p.draft), maxLines: 2, overflow: TextOverflow.ellipsis, textDirection: way(p.lang), style: l.body),
                   Text(['${digits(p.seconds.round())} ثانیې', if (begun) 'نیمه پاتې', if (!open) name].join(' · '), style: l.small.copyWith(color: open ? (begun ? l.wait : null) : tone.word(l))),
                 ]),
               ),

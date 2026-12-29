@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import 'hub.dart';
+import 'mixed.dart';
 
 /// The languages of the model, as people call them.
 const languages = {'ps': 'پښتو', 'fa': 'دري / فارسي', 'ar': 'عربي', 'en': 'انګلیسي'};
@@ -133,14 +134,16 @@ class Me {
 /// A few seconds of sound and its text.
 class Piece {
   Piece(Map<String, dynamic> j)
-      : id = '${j['id']}',
+      : _said = j,
+        id = '${j['id']}',
         who = '${j['who']}',
         name = '${j['name'] ?? ''}',
         state = '${j['state']}',
         seconds = _d(j['seconds']),
         lang = '${j['lang']}',
         draft = '${j['draft'] ?? ''}',
-        text = j['text'] as String?,
+        raw = j['text'] as String?,
+        text = j['text'] == null ? null : plain('${j['text']}'),
         kind = '${j['kind']}',
         title = '${j['title'] ?? ''}',
         note = j['note'] as String?,
@@ -152,6 +155,12 @@ class Piece {
         places = _i(j['places']),
         doubt = {for (final i in j['doubt'] as List? ?? const []) _i(i)},
         learnt = j['order'] != null;
+
+  final Map<String, dynamic> _said;
+
+  /// The same piece after the server changed it; an answer to a change does not
+  /// tell everything again.
+  Piece now(Piece p) => Piece({..._said, ...p._said});
 
   final String id;
   final String who;
@@ -165,6 +174,9 @@ class Piece {
   /// What the model wrote, and what a person made of it.
   final String draft;
   final String? text;
+
+  /// [text] with the marks of other languages in it, see `mixed.dart`.
+  final String? raw;
   final String kind;
   final String title;
   final String? note;

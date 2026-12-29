@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/batch.dart';
 import '../core/class_room.dart';
 import '../core/clip_sound.dart';
+import '../core/mixed.dart';
 import '../core/teacher.dart';
 import 'files.dart';
 import 'kit.dart';
@@ -17,6 +18,9 @@ import 'scope.dart';
 import 'words.dart';
 
 TextDirection way(String lang) => lang == 'en' ? TextDirection.ltr : TextDirection.rtl;
+
+/// The colour of a language where several are in one text.
+Tone tongueTone(String lang) => switch (lang) { 'ar' => Tone.leaf, 'fa' => Tone.coral, 'en' => Tone.sky, _ => Tone.violet };
 
 (IconData, Tone) sourceMark(String kind) => switch (kind) {
       'mic' => (Icons.mic_rounded, Tone.rose),
@@ -44,7 +48,7 @@ class Marks extends StatelessWidget {
     final (name, mark, colour) = stateMark(p.state);
     return Wrap(spacing: 6, runSpacing: 6, children: [
       if (state) Tag(name, icon: mark, tone: colour),
-      Tag(languages[p.lang] ?? p.lang, icon: Icons.translate_rounded),
+      Tag(languagesIn(p.raw ?? '', p.lang).map((l) => languages[l] ?? l).join(' + '), icon: Icons.translate_rounded),
       Tag(p.source, icon: icon, tone: tone),
       if (p.db >= 30) const Tag('پاک غږ', icon: Icons.graphic_eq_rounded, tone: Tone.leaf) else if (p.db < 15) const Tag('شور لري', icon: Icons.grain_rounded, tone: Tone.rose),
       if (p.learnt) const Tag('په روزنه کې', icon: Icons.school_rounded, tone: Tone.violet),
@@ -63,11 +67,19 @@ class Marked extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = Look.of(context), space = RegExp(r'\s+');
-    final words = text.split(space), mark = changed(draft.split(space), words);
+    final runs = [
+      for (final r in runsOf(text, lang))
+        for (final w in r.text.trim().split(space))
+          if (w.isNotEmpty) (w, r.lang),
+    ];
+    final mark = changed(draft.split(space), [for (final (w, _) in runs) w]);
     final on = TextStyle(background: Paint()..color = l.marker);
     return Text.rich(
       TextSpan(children: [
-        for (final (i, w) in words.indexed) ...[TextSpan(text: w, style: mark[i] ? on : null), const TextSpan(text: ' ')],
+        for (final (i, (w, tongue)) in runs.indexed) ...[
+          TextSpan(text: w, style: (mark[i] ? on : const TextStyle()).copyWith(color: tongue == lang ? null : tongueTone(tongue).word(l))),
+          const TextSpan(text: ' '),
+        ],
       ]),
       textDirection: way(lang),
       style: style ?? l.script,
@@ -219,7 +231,7 @@ class _PieceSheetState extends State<_PieceSheet> with OneByOne {
         listen,
         const SizedBox(height: 10),
         Notice(trouble, again: hear),
-        SelectionArea(child: Marked(p.text ?? p.draft, p.draft, lang: p.lang)),
+        SelectionArea(child: Marked(p.raw ?? p.draft, p.draft, lang: p.lang)),
         if (p.text != null && p.text != p.draft) ...[
           const SizedBox(height: 4),
           Text('سمّاع لیکلي وو: ${p.draft}', textDirection: way(p.lang), style: l.small.copyWith(fontSize: 14.5)),
@@ -294,24 +306,100 @@ class Paper extends TextEditingController {
     notifyListeners();
   }
 
+  /// The language of every letter; null: that of the piece.
+  List<String?> _of = [];
+  TextStyle? Function(String lang)? paint;
+
+  /// Takes a text with the marks of other languages in it.
+  void load(String marked, String lang) {
+    final runs = runsOf(marked, lang);
+    text = plain(marked);
+    _of = [for (final r in runs) for (var i = 0; i < r.text.length; i++) r.lang == lang ? null : r.lang];
+    notifyListeners();
+  }
+
+  /// The text with the marks in it, as it goes to the server.
+  String written(String lang) => marked(text, _of, lang);
+
+  /// Only what is in the language of the piece.
+  String get own => String.fromCharCodes([for (final (i, c) in text.codeUnits.indexed) _of[i] == null ? c : 32]);
+
+  bool get mixed => _of.any((l) => l != null);
+
+  String? at(int i) => i < _of.length ? _of[i] : null;
+
+  /// From [from] to [to] something else is spoken; null: the language of the piece.
+  void speak(int from, int to, String? lang) {
+    for (var i = from; i < to; i++) {
+      _of[i] = lang;
+    }
+    // A space belongs to the words around it, if they agree.
+    for (var i = 0; i < _of.length; i++) {
+      if (text[i].trim().isNotEmpty) continue;
+      var j = i;
+      while (j < _of.length && text[j].trim().isEmpty) {
+        j++;
+      }
+      final before = i == 0 ? null : _of[i - 1], after = j == _of.length ? null : _of[j];
+      for (; i < j; i++) {
+        _of[i] = before == after ? before : null;
+      }
+    }
+    notifyListeners();
+  }
+
+  /// The languages stay with their letters while the text is written.
+  @override
+  set value(TextEditingValue now) {
+    final a = text, b = now.text;
+    if (a != b) {
+      var i = 0, j = 0;
+      while (i < a.length && i < b.length && a[i] == b[i]) {
+        i++;
+      }
+      while (j < a.length - i && j < b.length - i && a[a.length - 1 - j] == b[b.length - 1 - j]) {
+        j++;
+      }
+      final before = i == 0 ? null : _of[i - 1], after = j == 0 ? null : _of[a.length - j];
+      final between = b.substring(i, b.length - j);
+      // Inside another language, or a word of it that goes on.
+      final same = before != null && (before == after || (a[i - 1].trim().isNotEmpty && between.isNotEmpty && between[0].trim().isNotEmpty));
+      _of = [..._of.take(i), for (var k = 0; k < between.length; k++) same ? before : null, ..._of.skip(a.length - j)];
+    }
+    super.value = now;
+  }
+
   static final _word = RegExp(r'[^\s،؛؟!.,:«»()"]+');
 
   @override
   TextSpan buildTextSpan({required BuildContext context, TextStyle? style, required bool withComposing}) {
-    if (doubt.isEmpty && odd.isEmpty) return super.buildTextSpan(context: context, style: style, withComposing: withComposing);
+    if (doubt.isEmpty && odd.isEmpty && !mixed) return super.buildTextSpan(context: context, style: style, withComposing: withComposing);
     final spans = <TextSpan>[];
     var from = 0;
+    void add(int a, int b, TextStyle? s) {
+      while (a < b) {
+        var j = a;
+        while (j < b && _of[j] == _of[a]) {
+          j++;
+        }
+        final tongue = _of[a] == null ? null : paint?.call(_of[a]!);
+        spans.add(TextSpan(text: text.substring(a, j), style: tongue?.merge(s) ?? s));
+        a = j;
+      }
+    }
+
     for (final m in _word.allMatches(text)) {
       final w = m[0]!, bad = odd.contains(w), unsure = doubt.contains(w);
       if (!bad && !unsure) continue;
-      if (m.start > from) spans.add(TextSpan(text: text.substring(from, m.start)));
-      spans.add(TextSpan(
-        text: w,
-        style: TextStyle(decoration: TextDecoration.underline, decorationColor: bad ? oddColor : doubtColor, decorationStyle: bad ? TextDecorationStyle.wavy : TextDecorationStyle.dotted, decorationThickness: bad ? 1.6 : 2.4),
-      ));
+      add(from, m.start, null);
+      add(
+        m.start,
+        m.end,
+        TextStyle(decoration: TextDecoration.underline, decorationColor: bad ? oddColor : doubtColor, decorationStyle: bad ? TextDecorationStyle.wavy : TextDecorationStyle.dotted, decorationThickness: bad ? 1.6 : 2.4),
+      );
       from = m.end;
     }
-    if (from < text.length) spans.add(TextSpan(text: text.substring(from)));
+    add(from, text.length, null);
     return TextSpan(style: style, children: spans);
   }
 
@@ -322,18 +410,24 @@ class Paper extends TextEditingController {
   }
 
   void swap(String word, String better) {
-    final now = text.replaceAllMapped(_word, (m) => m[0] == word ? better : m[0]!);
-    value = TextEditingValue(text: now, selection: TextSelection.collapsed(offset: now.length));
+    // One after another, from the end, so that the languages keep their places.
+    for (final m in _word.allMatches(text).toList().reversed) {
+      if (m[0] == word) value = TextEditingValue(text: text.replaceRange(m.start, m.end, better), selection: TextSelection.collapsed(offset: m.start + better.length));
+    }
   }
 }
 
 /// Letters many keyboards do not have.
 const _letters = {
-  'ps': ['ښ', 'ږ', 'ځ', 'څ', 'ټ', 'ډ', 'ړ', 'ڼ', 'ګ', 'ې', 'ۍ', 'ئ', 'ي', 'ی', '،', '؟', '۔'],
-  'fa': ['پ', 'چ', 'ژ', 'گ', 'ک', 'ی', 'ئ', 'آ', '،', '؟', '؛'],
-  'ar': ['ة', 'ى', 'أ', 'إ', 'آ', 'ؤ', 'ئ', 'ء', '،', '؟', '؛'],
-  'en': ["'", ',', '.', '?'],
+  'ps': ['ښ', 'ږ', 'ځ', 'څ', 'ټ', 'ډ', 'ړ', 'ڼ', 'ګ', 'ې', 'ۍ', 'ئ', 'ي', 'ی'],
+  'fa': ['پ', 'چ', 'ژ', 'گ', 'ک', 'ی', 'ئ', 'آ'],
+  'ar': ['ة', 'ى', 'أ', 'إ', 'آ', 'ؤ', 'ئ', 'ء'],
+  'en': ["'"],
 };
+
+/// Marks of the sentence.
+const _signs = ['،', '؟', '!', '.', '؛', ':', '«', '»'];
+const _signsEn = [',', '?', '!', '.', ';', ':', '"'];
 
 /// Writes down what is heard, clip after clip. With [only] it is one clip, to
 /// be mended.
@@ -399,10 +493,13 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
     });
     try {
       final got = await teacher.toCorrect();
+      // Those of the same files that were sent before: one may go back to them.
+      final done = got.isEmpty ? const <Piece>[] : (await teacher.room.clips(const ['waiting', 'yes', 'no'], who: teacher.myself, n: 200)).clips;
       if (!mounted) return;
       setState(() {
-        _order([for (final p in got) if (p.id != _left?.id) p]);
-        at = math.max(0, pieces!.indexWhere((p) => p.id == widget.from));
+        _order([for (final p in got) if (p.id != _left?.id) p], [for (final p in done) if (p.kind != 'read') p]);
+        final from = pieces!.indexWhere((p) => p.id == widget.from), first = pieces!.indexWhere(_open);
+        at = from >= 0 ? from : (first >= 0 ? first : pieces!.length);
       });
       _show();
     } on ClassError catch (e) {
@@ -413,11 +510,17 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
   /// Which file a piece belongs to.
   var _file = <String, Batch>{};
 
-  void _order(List<Piece> all) {
-    final files = batches(all);
-    pieces = [for (final b in files) ...b.open];
-    _file = {for (final b in files) for (final p in b.open) p.id: b};
+  void _order(List<Piece> open, List<Piece> done) {
+    final files = [for (final b in batches(open, done)) if (b.open.isNotEmpty) b];
+    pieces = [for (final b in files) ...b.all];
+    _file = {for (final b in files) for (final p in b.all) p.id: b};
   }
+
+  /// Sent from this page. They stay where they were, and can be seen again.
+  final _sent = <String>{};
+
+  bool _open(Piece p) => p.state == 'open' && !_sent.contains(p.id);
+  int get _still => pieces!.where(_open).length;
 
   /// To another piece; this one stays as it is, and so does what was written.
   void _to(int i) {
@@ -430,7 +533,12 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
   void _note() {
     final p = piece;
     if (p == null || widget.only != null) return;
-    _text.text == (p.text ?? p.draft) ? teacher.drafts.remove(p.id) : teacher.drafts[p.id] = _text.text;
+    final now = _text.written(_lang);
+    if (now == (p.raw ?? p.draft) && _lang == p.lang) {
+      if (!teacher.writing.containsKey(p.id)) teacher.drafts.remove(p.id);
+    } else {
+      teacher.drafts[p.id] = (text: now, lang: _lang);
+    }
   }
 
   Future<void> _list() async {
@@ -445,14 +553,18 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
       return _show();
     }
     // It came in while this page was open.
-    setState(() => _order([to, ...pieces!]));
-    at = pieces!.indexWhere((p) => p.id == to.id);
+    setState(() {
+      pieces!.add(to);
+      _file[to.id] = batches([to]).first;
+      at = pieces!.length - 1;
+    });
     _show();
   }
 
   void _show() {
     final p = piece;
-    if (p != null) _lang = p.lang;
+    final begun = p == null ? null : teacher.drafts[p.id];
+    if (p != null) _lang = begun?.lang ?? p.lang;
     _odd = const [];
     _spelt = '';
     _cutting = false;
@@ -460,7 +572,7 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
     _text
       ..doubt = {if (p != null) for (final i in p.doubt) if (i < words.length) words[i]}
       ..odd = const {}
-      ..text = p == null ? '' : teacher.drafts[p.id] ?? p.text ?? p.draft;
+      ..load(p == null ? '' : begun?.text ?? p.raw ?? p.draft, _lang);
     trouble = null;
     unawaited(hear());
     if (mounted) setState(() {});
@@ -473,10 +585,10 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
   }
 
   Future<void> _spell() async {
-    final text = _spelt = _text.text;
-    if (text.trim().isEmpty) return;
+    final text = _spelt = _text.text, own = _text.own;
+    if (own.trim().isEmpty) return;
     try {
-      final odd = await teacher.room.spell(text, _lang);
+      final odd = await teacher.room.spell(own, _lang);
       if (!mounted || _text.text != text) return;
       setState(() => _odd = odd);
       _text.mark(odd: {for (final o in odd) o.word});
@@ -485,12 +597,18 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
 
   void _next() {
     if (widget.only != null) return Navigator.of(context).pop(true);
-    final p = pieces!.removeAt(at);
-    _sounds.forget(p);
-    teacher.drafts.remove(p.id);
-    if (at >= pieces!.length) at = 0; // those that were passed over
+    // The next one that is open; then those that were passed over.
+    final all = pieces!, from = at;
+    at = all.length;
+    for (var k = 0; k < all.length; k++) {
+      final i = (from + k) % all.length;
+      if (_open(all[i])) {
+        at = i;
+        break;
+      }
+    }
     _show();
-    if (pieces!.isEmpty && _done > 0) party(context);
+    if (at == all.length && _done > 0) party(context);
   }
 
   Future<void> _send() async {
@@ -502,7 +620,7 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
       trouble = null;
     });
     try {
-      await teacher.room.write(p.id, _text.text, _lang);
+      teacher.mended = await teacher.room.write(p.id, _text.written(_lang), _lang);
       if (!mounted) return;
       HapticFeedback.lightImpact();
       _busy = false;
@@ -523,29 +641,31 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
   /// The next piece is there at once; this one goes to the server meanwhile,
   /// and comes back only if something is wrong with it.
   void _sendOn(Piece p) {
-    final text = _text.text, lang = _lang, place = at;
+    final text = _text.written(_lang), lang = _lang;
+    if (!_open(p) && text == (p.raw ?? p.draft) && lang == p.lang) return _next(); // it is there already
     if (text.trim().isEmpty || _numbers.hasMatch(text)) {
       setState(() => trouble = text.trim().isEmpty ? 'لومړی متن ولیکئ.' : 'عددونه په کلمو ولیکئ.');
       return;
     }
     HapticFeedback.lightImpact();
-    _done++;
+    if (_sent.add(p.id) && p.state == 'open') _done++;
     final room = teacher.room, of = teacher; // also when this page is left
+    of.drafts[p.id] = (text: text, lang: lang);
     of.writing[p.id] = () async {
       try {
-        await room.write(p.id, text, lang);
-        of.drafts.remove(p.id);
+        final now = await room.write(p.id, text, lang);
+        if (of.drafts[p.id] == (text: text, lang: lang)) of.drafts.remove(p.id);
+        final i = pieces!.indexWhere((o) => o.id == p.id);
+        if (i >= 0) pieces![i] = p.now(now);
+        if (mounted) setState(() {});
       } on ClassError catch (e) {
-        of.drafts[p.id] = text;
+        of.drafts[p.id] = (text: text, lang: lang);
         if (!mounted) return;
-        _note();
-        _done--;
-        pieces!.insert(at = math.min(place, pieces!.length), p);
+        if (piece?.id != p.id) _note();
+        if (_sent.remove(p.id) && p.state == 'open') _done--;
+        at = pieces!.indexWhere((o) => o.id == p.id);
         _show();
-        setState(() {
-          _lang = lang;
-          trouble = e.message;
-        });
+        setState(() => trouble = e.message);
       } finally {
         unawaited(of.writing.remove(p.id));
         if (!mounted) unawaited(of.refresh()); // the numbers on the first page
@@ -566,6 +686,9 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
       return Navigator.of(context).pop(true);
     }
     toast(context, 'دا ټوټه پاکه شوه.', action: 'بېرته یې راوله', onAction: _bringBack);
+    pieces!.removeAt(at);
+    _sounds.forget(p);
+    teacher.drafts.remove(p.id);
     _next();
   }
 
@@ -596,12 +719,9 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
     setState(() => _busy = false);
     if (!ok || now == null) return;
     _sounds.forget(p);
-    final text = _text.text;
-    pieces![at] = now!;
-    if (_file[p.id] case final b?) b.open[b.open.indexWhere((o) => o.id == p.id)] = now!;
+    pieces![at] = p.now(now!);
     _cutting = false;
     unawaited(hear());
-    _text.text = text;
   }
 
   @override
@@ -609,7 +729,9 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
     final l = Look.of(context), p = piece;
     _text
       ..doubtColor = l.dark ? Tone.amber.light : Tone.amber.deep
-      ..oddColor = l.no;
+      ..oddColor = l.no
+      ..paint = (lang) => TextStyle(color: tongueTone(lang).word(l), backgroundColor: tongueTone(lang).veil(l));
+    final settled = p != null && p.state == 'yes' && !(teacher.me?.isOwner ?? false);
     final keys = MediaQuery.sizeOf(context).width >= 760;
     return CallbackShortcuts(
       bindings: {
@@ -621,7 +743,7 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
       child: Focus(
         autofocus: true,
         child: Stage(
-          widget.only != null || p == null ? 'متن سمول' : '${digits(pieces!.length)} ټوټې پاتې',
+          widget.only != null || p == null ? 'متن سمول' : '${digits(_still)} ټوټې پاتې',
           under: _done > 0 ? 'نن مو ${digits(_done)} ولېږلې' : null,
           tone: Tone.violet,
           actions: [
@@ -645,9 +767,9 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
                     ])
                   : Column(mainAxisSize: MainAxisSize.min, children: [
                       Row(children: [
-                        Expanded(flex: 2, child: Cta('پاکه یې کړئ', key: const Key('clip-skip'), icon: Icons.delete_outline_rounded, kind: Kind.plain, onTap: _busy ? null : _leave)),
+                        Expanded(flex: 2, child: Cta('پاکه یې کړئ', key: const Key('clip-skip'), icon: Icons.delete_outline_rounded, kind: Kind.plain, onTap: _busy || settled ? null : _leave)),
                         const SizedBox(width: 10),
-                        Expanded(flex: 4, child: Cta('سم دی، ولېږئ', key: const Key('clip-send'), icon: Icons.check_rounded, busy: _busy, onTap: _send)),
+                        Expanded(flex: 4, child: Cta('سم دی، ولېږئ', key: const Key('clip-send'), icon: Icons.check_rounded, busy: _busy, onTap: settled ? null : _send)),
                       ]),
                       if (keys) ...[const SizedBox(height: 8), Text('Ctrl + Space غږ  ·  Ctrl + Enter لېږل', textDirection: TextDirection.ltr, style: l.small)],
                     ]),
@@ -677,6 +799,13 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
         ),
       ),
       if (p.note != null) Padding(padding: const EdgeInsets.only(top: 14), child: Notice('مدیر ویلي: ${p.note}', tone: Tone.amber, icon: Icons.chat_bubble_outline_rounded)),
+      if (widget.only == null && !_open(p))
+        Padding(
+          padding: const EdgeInsets.only(top: 14),
+          child: Notice(p.state == 'yes' && !(teacher.me?.isOwner ?? false) ? 'دا ټوټه مدیر منلې ده؛ نور نه بدلېږي.' : 'دا ټوټه مو لېږلې ده. که غلطي پکې وي، سمه یې کړئ او بیا یې ولېږئ.', tone: Tone.leaf, icon: Icons.check_circle_rounded),
+        ),
+      // Above the text, where it is seen while one writes.
+      if (trouble != null) Padding(padding: const EdgeInsets.only(top: 14), child: Notice(trouble, again: _sounds.has(p) ? null : hear)),
       const SizedBox(height: 14),
       Leaf(
         pad: const EdgeInsets.fromLTRB(14, 14, 14, 10),
@@ -686,6 +815,7 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
             _spelt = '';
             _changed();
           }),
+          if (_brushes.length > 1) _several(l),
           const SizedBox(height: 10),
           TextField(
             key: const Key('clip-text'),
@@ -708,32 +838,13 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
               contentPadding: const EdgeInsets.fromLTRB(6, 6, 6, 10),
             ),
           ),
-          SizedBox(
-            height: 46,
-            child: ListView(scrollDirection: Axis.horizontal, children: [
-              for (final s in _letters[_lang]!)
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 6),
-                  child: Press(
-                    label: s,
-                    deep: 0.1,
-                    onTap: () => _text.put(s),
-                    child: Container(
-                      width: 42,
-                      margin: const EdgeInsets.symmetric(vertical: 2),
-                      alignment: Alignment.center,
-                      decoration: ShapeDecoration(color: l.sunk, shape: Look.round(15)),
-                      child: ExcludeSemantics(child: Text(s, textScaler: TextScaler.noScaling, style: l.title.copyWith(fontSize: 18, height: 1.4))),
-                    ),
-                  ),
-                ),
-            ]),
-          ),
+          _keys(l, _letters[_lang]!, l.sunk),
+          _keys(l, _lang == 'en' ? _signsEn : _signs, Tone.amber.veil(l)),
           Row(children: [
             Expanded(child: Text('عددونه په کلمو: «شل»، نه «۲۰»', style: l.small)),
             if (_text.text != p.draft)
               TextButton.icon(
-                onPressed: () => setState(() => _text.text = p.draft),
+                onPressed: () => setState(() => _text.load(p.draft, _lang)),
                 icon: const Icon(Icons.undo_rounded, size: 18),
                 label: const Text('د سمّاع متن'),
               ),
@@ -764,8 +875,113 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
       ],
       if (p.doubt.isNotEmpty && _text.doubt.any(_text.text.contains))
         Padding(padding: const EdgeInsets.only(top: 14), child: Notice('ټکي لرونکې کلمې سمّاع ته روښانه نه وې. هغه ښه واورئ.', tone: Tone.amber, icon: Icons.lightbulb_outline_rounded)),
-      Padding(padding: const EdgeInsets.only(top: 14), child: Notice(trouble, again: _sounds.has(p) ? null : hear)),
     ]);
+  }
+
+  /// Small keys for what many keyboards do not have. The field stays open.
+  Widget _keys(Look l, List<String> all, Color ground) => TextFieldTapRegion(
+        child: SizedBox(
+          height: 46,
+          child: ListView(scrollDirection: Axis.horizontal, children: [
+            for (final s in all)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 6),
+                child: Press(
+                  label: s,
+                  deep: 0.1,
+                  onTap: () => _text.put(s),
+                  child: Container(
+                    width: 42,
+                    margin: const EdgeInsets.symmetric(vertical: 2),
+                    alignment: Alignment.center,
+                    decoration: ShapeDecoration(color: ground, shape: Look.round(15)),
+                    child: ExcludeSemantics(child: Text(s, textScaler: TextScaler.noScaling, style: l.title.copyWith(fontSize: 18, height: 1.4))),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+      );
+
+  /// The languages a part of the text can be in. An older server takes no
+  /// English letters inside another language.
+  List<String> get _brushes => teacher.can('mix') ? languages.keys.toList() : (_lang == 'en' ? const [] : const ['ps', 'fa', 'ar']);
+
+  /// More than one language in this piece: for the words that are chosen, or
+  /// word by word on a page of its own.
+  Widget _several(Look l) => ListenableBuilder(
+        listenable: _text,
+        builder: (context, _) {
+          final s = _text.selection, some = s.isValid && !s.isCollapsed;
+          return TextFieldTapRegion(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: some
+                  ? Wrap(spacing: 7, runSpacing: 7, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                      Text('دا ټاکلې برخه:', style: l.small),
+                      for (final b in _brushes)
+                        Chip2(tongues()[b]!.$1, key: Key('part-$b'), tone: tongueTone(b), on: (_text.at(s.start) ?? _lang) == b, onTap: () => _text.speak(s.start, s.end, b == _lang ? null : b)),
+                    ])
+                  : Row(children: [
+                      Expanded(
+                        child: _text.mixed
+                            ? Wrap(spacing: 6, runSpacing: 6, children: [for (final t in languagesIn(_text.written(_lang), _lang)) Tag(tongues()[t]!.$1, tone: tongueTone(t))])
+                            : Text('په منځ کې بله ژبه هم شته؟', style: l.small),
+                      ),
+                      TextButton.icon(key: const Key('mix'), onPressed: _mix, icon: const Icon(Icons.brush_rounded, size: 18), label: const Text('ګډې ژبې')),
+                    ]),
+            ),
+          );
+        },
+      );
+
+  Future<void> _mix() async {
+    _focus.unfocus();
+    final words = RegExp(r'\S+').allMatches(_text.text).toList();
+    if (words.isEmpty) return;
+    var brush = _brushes.firstWhere((b) => b != _lang && b == 'ar', orElse: () => _brushes.firstWhere((b) => b != _lang));
+    var last = -1;
+    await choose<void>(
+      context,
+      title: 'هره کلمه په کومه ژبه ده؟',
+      text: 'لومړی ژبه وټاکئ، بیا د هغې پر کلمو ټک کړئ. د ډېرو کلمو لپاره پر لومړۍ ټک کړئ، او وروستۍ اوږده ونیسئ.',
+      of: (context) => [
+        StatefulBuilder(builder: (context, again) {
+          final l = Look.of(context);
+          void speak(int a, int b, String lang) => again(() => _text.speak(words[a].start, words[b].end, lang == _lang ? null : lang));
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
+              for (final b in _brushes) Chip2(tongues()[b]!.$1, key: Key('brush-$b'), icon: Icons.brush_rounded, tone: tongueTone(b), on: b == brush, onTap: () => again(() => brush = b)),
+            ]),
+            const SizedBox(height: 16),
+            Directionality(
+              textDirection: way(_lang),
+              child: Wrap(spacing: 7, runSpacing: 8, children: [
+                for (final (i, w) in words.indexed)
+                  Builder(builder: (context) {
+                    final tongue = _text.at(w.start) ?? _lang, tone = tongueTone(tongue);
+                    return GestureDetector(
+                      key: Key('word-$i'),
+                      onTap: () {
+                        speak(i, i, tongue == brush ? _lang : brush);
+                        last = i;
+                      },
+                      onLongPress: () => last < 0 ? speak(i, i, brush) : speak(math.min(i, last), math.max(i, last), brush),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                        decoration: ShapeDecoration(color: tongue == _lang ? l.sunk : tone.veil(l), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: tongue == _lang ? l.line : tone.word(l)))),
+                        child: Text(w[0]!, style: l.body.copyWith(fontSize: 18, color: tongue == _lang ? l.ink : tone.word(l))),
+                      ),
+                    );
+                  }),
+              ]),
+            ),
+          ]);
+        }),
+        Cta('سمه ده', key: const Key('mix-ok'), icon: Icons.check_rounded, onTap: () => Navigator.pop(context)),
+      ],
+    );
+    if (mounted) setState(() {});
   }
 
   /// Where one is: the file, the number in it, and the ways to its neighbours.
@@ -803,7 +1019,17 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
         _done > 0 ? Tone.amber : Tone.violet,
         _done > 0 ? 'مننه! ټولې ټوټې مو سمې کړې' : 'اوس د سمولو څه نشته',
         text: _done > 0 ? '${digits(_done)} ټوټې مدیر ته ولاړې. هغه یې ګوري او مني یې.' : 'غږ ثبت کړئ، فایل راوړئ، یا د راډیو غږونه وغواړئ.',
-        action: Cta('بېرته', kind: Kind.plain, onTap: () => Navigator.of(context).pop(true)),
+        action: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (pieces!.isNotEmpty) ...[
+            Cta('وروستۍ ټوټه بیا وګورئ', key: const Key('again'), icon: Icons.undo_rounded, kind: Kind.soft, onTap: () {
+              final last = pieces!.lastIndexWhere((p) => _sent.contains(p.id));
+              at = last < 0 ? pieces!.length - 1 : last;
+              _show();
+            }),
+            const SizedBox(height: 10),
+          ],
+          Cta('بېرته', kind: Kind.plain, onTap: () => Navigator.of(context).pop(true)),
+        ]),
       ),
     );
   }

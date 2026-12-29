@@ -14,11 +14,13 @@ import 'package:sammaa_school/core/batch.dart';
 import 'package:sammaa_school/core/class_room.dart';
 import 'package:sammaa_school/core/flac.dart';
 import 'package:sammaa_school/core/keep.dart';
+import 'package:sammaa_school/core/mixed.dart';
 import 'package:sammaa_school/core/teacher.dart';
 import 'package:sammaa_school/core/voice.dart';
 import 'package:sammaa_school/core/wave.dart';
 import 'package:sammaa_school/main.dart';
 import 'package:sammaa_school/ui/look.dart';
+import 'package:sammaa_school/ui/pieces.dart';
 import 'package:sammaa_school/ui/words.dart';
 
 const code = 'ABCDE-FGHJK';
@@ -432,6 +434,158 @@ void main() {
     await t.pump(const Duration(seconds: 5));
   });
 
+  test('a text with several languages keeps its marks', () {
+    const said = 'هغه وویل <ar>بسم الله</ar> او بیا';
+    expect(plain(said), 'هغه وویل بسم الله او بیا');
+    expect(languagesIn(said, 'ps'), ['ps', 'ar']);
+    final paper = Paper()..load(said, 'ps');
+    expect(paper.text, plain(said));
+    expect(paper.written('ps'), said);
+    expect(paper.own.contains('الله'), isFalse);
+    // Written before it, inside it, at its end, and behind it.
+    paper.value = TextEditingValue(text: paper.text.replaceFirst('هغه', 'هغه بیا'));
+    paper.value = TextEditingValue(text: paper.text.replaceFirst('بسم الله', 'بسم ټول الله'));
+    paper.value = TextEditingValue(text: paper.text.replaceFirst('الله', 'اللهم'));
+    paper.value = TextEditingValue(text: paper.text.replaceFirst('اللهم ', 'اللهم، '));
+    expect(paper.written('ps'), 'هغه بیا وویل <ar>بسم ټول اللهم،</ar> او بیا');
+    paper.swap('بیا', 'وروسته');
+    expect(paper.written('ps'), 'هغه وروسته وویل <ar>بسم ټول اللهم،</ar> او وروسته');
+    paper.speak(0, paper.text.length, null);
+    expect(paper.written('ps'), paper.text);
+    paper.dispose();
+  });
+
+  testWidgets('one goes back to what was sent, and mends it', (t) async {
+    final c = FakeClass();
+    await show(t, await teacher(c, prefs: joined));
+    await t.tap(find.byKey(const Key('next')));
+    await settle(t);
+    final field = find.byKey(const Key('clip-text'));
+    await t.enterText(field, 'لومړی متن');
+    await t.tap(find.byKey(const Key('clip-send')));
+    await settle(t);
+    expect(c.clips[0]['text'], 'لومړی متن');
+    expect(find.text('۲ ټوټې پاتې'), findsOneWidget);
+    await t.tap(find.byKey(const Key('before')));
+    await settle(t);
+    expect(t.widget<TextField>(field).controller!.text, 'لومړی متن');
+    expect(find.textContaining('مو لېږلې ده'), findsOneWidget);
+    await t.enterText(field, 'لومړی متن، سم شوی.');
+    await t.tap(find.byKey(const Key('clip-send')));
+    await settle(t);
+    expect(c.clips[0]['text'], 'لومړی متن، سم شوی.');
+    expect(find.text('۲ ټوټې پاتې'), findsOneWidget);
+    for (var i = 0; i < 2; i++) {
+      await t.tap(find.byKey(const Key('clip-send')));
+      await settle(t);
+    }
+    await t.pump(const Duration(seconds: 3));
+    await t.tap(find.byKey(const Key('again')));
+    await settle(t);
+    expect(find.byKey(const Key('clip-text')), findsOneWidget);
+    await t.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('words of another language are marked, by touch and by selection', (t) async {
+    final c = FakeClass(can: const ['find', 'spell', 'mix']);
+    await show(t, await teacher(c, prefs: joined));
+    await t.tap(find.byKey(const Key('next')));
+    await settle(t);
+    final field = find.byKey(const Key('clip-text'));
+    await t.enterText(field, 'هغه وویل بسم الله الرحمن او thanks بیا');
+    await settle(t);
+    await reach(t, find.byKey(const Key('mix')));
+    await t.tap(find.byKey(const Key('mix')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('word-2')));
+    await t.pump();
+    await t.longPress(find.byKey(const Key('word-4')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('mix-ok')));
+    await settle(t);
+    await t.drag(find.byType(Scrollable).first, const Offset(0, 300));
+    await settle(t);
+    final paper = t.widget<TextField>(field).controller! as Paper;
+    paper.selection = TextSelection(baseOffset: paper.text.indexOf('thanks'), extentOffset: paper.text.indexOf('thanks') + 6);
+    await t.pump();
+    await t.tap(find.byKey(const Key('part-en')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('clip-send')));
+    await settle(t);
+    expect(c.clips[0]['text'], 'هغه وویل <ar>بسم الله الرحمن</ar> او <en>thanks</en> بیا');
+    await t.tap(find.byKey(const Key('before')));
+    await settle(t);
+    expect((t.widget<TextField>(field).controller! as Paper).written('ps'), c.clips[0]['text']);
+  });
+
+  testWidgets('the arrow keys go where they point', (t) async {
+    final c = FakeClass();
+    await show(t, await teacher(c, prefs: joined));
+    await t.tap(find.byKey(const Key('next')));
+    await settle(t);
+    final field = find.byKey(const Key('clip-text'));
+    await t.tap(field);
+    await t.enterText(field, 'سلام نړۍ');
+    final paper = t.widget<TextField>(field).controller!..selection = const TextSelection.collapsed(offset: 3);
+    await t.pump();
+    double x() {
+      final e = t.state<EditableTextState>(find.descendant(of: field, matching: find.byType(EditableText))).renderEditable;
+      return e.getLocalRectForCaret(paper.selection.extent).left;
+    }
+
+    final from = x();
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await t.pump();
+    expect(paper.selection.baseOffset, 4);
+    expect(x(), lessThan(from));
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await t.pump();
+    expect(paper.selection.baseOffset, 2);
+    expect(x(), greaterThan(from));
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    expect((paper.selection.baseOffset, paper.selection.extentOffset), (2, 3));
+    // English runs the other way.
+    await reach(t, find.text('انګلیسي').first);
+    await t.tap(find.text('انګلیسي').first);
+    await settle(t);
+    await t.tap(field);
+    paper.selection = const TextSelection.collapsed(offset: 3);
+    await t.pump();
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    expect(paper.selection.baseOffset, 2);
+  });
+
+  testWidgets('the owner goes back to a piece that was accepted', (t) async {
+    final c = FakeClass(owner: true);
+    for (final x in c.clips) {
+      x['state'] = 'waiting';
+      x['text'] = 'متن ${x['id']}';
+    }
+    await show(t, await teacher(c, prefs: asOwner));
+    await t.tap(find.byKey(const Key('next')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('hear-p1')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('judge-yes')));
+    await settle(t);
+    expect(c.clips[0]['state'], 'yes');
+    expect(find.text('ټوټه ۲ له ۳'), findsOneWidget);
+    await t.tap(find.byKey(const Key('before')));
+    await settle(t);
+    expect(find.text('ټوټه ۱ له ۳'), findsOneWidget);
+    expect(find.text('دا مو مخکې منلې ده.'), findsOneWidget);
+    await t.tap(find.byKey(const Key('after')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('after')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('judge-yes')));
+    await settle(t);
+    expect(find.text('ټوټه ۲ له ۳'), findsOneWidget); // the one that was passed over
+  });
+
   testWidgets('the owner judges, orders the training, and takes it back', (t) async {
     final c = FakeClass(owner: true);
     for (final x in c.clips) {
@@ -453,7 +607,7 @@ void main() {
     await settle(t);
     await t.tap(find.byKey(const Key('hear-p1')));
     await settle(t);
-    expect(find.text('۱ له ۳'), findsOneWidget);
+    expect(find.text('ټوټه ۱ له ۳'), findsOneWidget);
     await t.tap(find.byKey(const Key('judge-yes')));
     await settle(t);
     await t.tap(find.byKey(const Key('judge-no')));
@@ -655,6 +809,7 @@ void main() {
     await t.enterText(field, 'په کور کښي');
     await t.pump(const Duration(milliseconds: 800));
     await settle(t);
+    await reach(t, find.text('ښه املا'));
     expect(find.text('ښه املا'), findsOneWidget);
     await reach(t, find.textContaining('کې', findRichText: true).last, last: true);
     await t.tap(find.textContaining('کې', findRichText: true).last);

@@ -81,7 +81,10 @@ class Teacher extends ChangeNotifier {
 
   /// Texts that were begun and not sent, by clip: one may look at another
   /// clip and come back.
-  final drafts = <String, String>{};
+  final drafts = <String, ({String text, String lang})>{};
+
+  /// The piece that was mended last.
+  Piece? mended;
 
   /// Corrections on their way to the server.
   final writing = <String, Future<void>>{};
