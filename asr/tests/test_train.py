@@ -108,6 +108,39 @@ def test_a_whole_training_in_two_processes(small, tmp_path):
     assert not (tmp_path / "out/last").exists()
 
 
+def test_the_mean_of_the_weights_is_measured_and_kept(small, tmp_path):
+    from safetensors.torch import load_file
+
+    small("-m", "torch.distributed.run", "--nproc_per_node", "2", "--master_port", "0", "--rdzv_backend", "c10d", "--rdzv_endpoint", "localhost:0",
+          "-m", "ghag.train", "--config", "config.json", "--set", "mean=10", "--set", "max_steps=40", "--set", "eval_every=20", "--set", "mixes=[1.0, 0.5]")
+    log = [json.loads(l) for l in open(tmp_path / "out/log.jsonl")]
+    losses, checks = [l["loss"] for l in log if "loss" in l], [l for l in log if "score" in l]
+    assert losses[-1] < 0.7 * losses[0]  # it goes on from where it was, not from what was measured
+    assert [set(l["others"]) for l in checks[1:]] == [{"1.0", "0.5"}] * 2 and all(l["score"] == min(l["others"].values()) for l in checks)
+    base, best = load_file(tmp_path / "base/model.safetensors"), load_file(tmp_path / "out/best/model.safetensors")
+    assert base.keys() == best.keys() and any((base[k].float() - best[k].float()).abs().max() > 1e-3 for k in base)
+
+
+def test_blending_gives_back_what_learns():
+    torch = pytest.importorskip("torch")
+    from ghag.train import Blend
+
+    p = [torch.nn.Parameter(torch.zeros(3))]
+    b = Blend(p, 20)
+    for step in range(1, 401):
+        with torch.no_grad():
+            p[0] += 0.01
+        b.look(step)
+    assert 3.7 < b.mean[0][0] < 3.95  # behind the 4.0 of now
+    was = b.learning()
+    b.put(0.5)
+    assert torch.allclose(p[0], b.mean[0] / 2)
+    b.put(0.0)
+    assert torch.equal(p[0], torch.zeros(3))
+    b.back(was)
+    assert torch.allclose(p[0], torch.full((3,), 4.0))
+
+
 def test_it_finds_the_largest_batch_first(small):
     assert small("-m", "ghag.train", "--config", "config.json", "--probe").split()[-1] == "12"
     assert small("-m", "ghag.train", "--config", "config.json", "--probe", "--set", "freeze_layers=1").split()[-1] == "12"

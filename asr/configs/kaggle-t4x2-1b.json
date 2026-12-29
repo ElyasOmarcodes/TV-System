@@ -13,5 +13,6 @@
   "join": 0.12,
   "eval_every": 350,
   "save_every": 0,
-  "dev_clips": 240
+  "dev_clips": 240,
+  "mean": 400
 }

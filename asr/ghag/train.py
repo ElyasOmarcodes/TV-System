@@ -67,6 +67,10 @@ class TrainConfig:
     workers: int = 2
     eval_every: int = 1000
     save_every: int = 500  # 0: no last/, only best/
+    # The mean of the weights over so many steps is what is measured and kept, also blended with the model the
+    # session began with: what the other languages lose comes back sooner than what Pashto has won. 0: as they are.
+    mean: float = 0.0
+    mixes: list = field(default_factory=lambda: [1.0, 0.7, 0.4])
     dev_clips: int = 300  # per language, shared equally by its sources
     log_every: int = 25
     seed: int = 13
@@ -344,6 +348,53 @@ def evaluate(model, processor, rows, device, batch_seconds):
     return out
 
 
+class Blend:
+    """The mean of the weights over the last steps, and those of the beginning, in the computer's own memory."""
+
+    EVERY = 10  # steps between two looks: each brings four gigabytes over from the card
+
+    def __init__(self, params: list, steps: float):
+        import torch
+
+        self.torch, self.params, self.keep, self.seen = torch, params, 1 - 1 / max(steps, 1), 0
+        with torch.no_grad():
+            self.mean = [p.detach().float().cpu().clone() for p in params]
+            self.first = [m.half() for m in self.mean]  # as it lies in best/, so nothing is lost
+
+    @staticmethod
+    def fits(params: list) -> bool:
+        """Three copies: the mean, the beginning in half, and what learns while the others are measured."""
+        try:
+            free = next(int(l.split()[1]) * 1024 for l in open("/proc/meminfo") if l.startswith("MemAvailable"))
+        except (OSError, StopIteration):
+            return True
+        return free > sum(p.numel() for p in params) * 10 + 4e9
+
+    def look(self, step: int):
+        if step % self.EVERY:
+            return
+        self.seen += 1
+        # The first steps lie near the beginning; they must not weigh for long.
+        keep = min(self.keep**self.EVERY, self.seen / (self.seen + 9))
+        with self.torch.no_grad():
+            for m, p in zip(self.mean, self.params):
+                m.lerp_(p.detach().float().cpu(), 1 - keep)
+
+    def put(self, share: float):
+        """So much of the mean, the rest from the beginning."""
+        with self.torch.no_grad():
+            for p, m, f in zip(self.params, self.mean, self.first):
+                p.copy_(self.torch.lerp(f.float(), m, share))
+
+    def learning(self) -> list:
+        return [p.detach().cpu().clone() for p in self.params]
+
+    def back(self, learning: list):
+        with self.torch.no_grad():
+            for p, w in zip(self.params, learning):
+                p.copy_(w)
+
+
 def replace_dir(tmp: Path, dst: Path):
     """Swaps a finished checkpoint in, so a kill never leaves half of one."""
     old = dst.with_name(dst.name + ".old")
@@ -425,21 +476,41 @@ def train(cfg: TrainConfig) -> dict:
             replace_dir(tmp, dst)
         acc.wait_for_everyone()
 
+    # Only the first process measures, and only it keeps the mean.
+    blend = None
+    if cfg.mean and not resume and acc.is_main_process:
+        blend = Blend(params, cfg.mean) if Blend.fits(params) else print("not enough memory for the mean of the weights", flush=True)
+
     def check():
-        metrics = None
+        found, learning, said = {}, None, None
         if acc.is_main_process:
-            metrics = evaluate(acc.unwrap_model(model), processor, dev, acc.device, cfg.batch_seconds)
-        box = [metrics]
+            measure = lambda: evaluate(acc.unwrap_model(model), processor, dev, acc.device, cfg.batch_seconds)
+            if blend and state["step"]:
+                learning = blend.learning()
+                for a in cfg.mixes:
+                    blend.put(a)
+                    found[a] = measure()
+            else:
+                found[1.0] = measure()
+            start = state.get("start") or found[1.0]
+            scores = {a: fair_score(m, start) for a, m in found.items()}
+            mix = min(scores, key=scores.get)
+            said = dict(metrics=found[mix], score=scores[mix], mix=mix, others=scores)
+        box = [said]
         if acc.num_processes > 1:
             torch.distributed.broadcast_object_list(box, 0)
-        metrics = box[0]
+        said = box[0]
+        metrics, score = said["metrics"], said["score"]
         state["start"] = state.get("start") or metrics
-        score = fair_score(metrics, state["start"])
-        log(dev=metrics, score=score, pashto=dev_score(metrics))
+        log(dev=metrics, score=score, pashto=dev_score(metrics), **(dict(mix=said["mix"], others=said["others"]) if cfg.mean else {}))
         if state["best"] is None or score < state["best"]:
             state["best"] = score
             if state["step"]:  # the untouched base is on the Hub already
+                if learning:
+                    blend.put(said["mix"])
                 save(best, False)
+        if learning:
+            blend.back(learning)
         return metrics
 
     if state["step"] == 0:
@@ -478,6 +549,8 @@ def train(cfg: TrainConfig) -> dict:
             if not acc.sync_gradients:
                 continue
             state["step"] += 1
+            if blend:
+                blend.look(state["step"])
             if state["step"] % cfg.log_every == 0:
                 log(loss=round(torch.stack(losses).mean().item(), 4) if losses else None, lr=opt.param_groups[0]["lr"],
                     sec_per_step=round((time.time() - t0) / cfg.log_every, 2))
