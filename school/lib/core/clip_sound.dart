@@ -79,20 +79,25 @@ class ClipSound extends ChangeNotifier {
     _tell(() => at = 0);
     if (!enabled) return _tell(() => playing = play);
     final media = await Media.memory(sound, type: type);
+    await _start(media, play, turn);
+  }
+
+  /// The person may have gone on, or left the page, before each step.
+  Future<void> _start(Media media, bool play, int turn) async {
     if (turn != _turn || _gone) return;
     await _player.open(media, play: play);
+    if (turn != _turn || _gone) return;
     await _player.setRate(_speed);
   }
 
   /// A file of this device, or of the browser.
   Future<void> openFile(String path, {bool play = true}) async {
-    _turn++;
+    final turn = ++_turn;
     _ended = false;
     only = null;
     _tell(() => at = 0);
     if (!enabled) return _tell(() => playing = play);
-    await _player.open(Media(path), play: play);
-    await _player.setRate(_speed);
+    await _start(Media(path), play, turn);
   }
 
   Future<void> toggle() async {
@@ -103,7 +108,7 @@ class ClipSound extends ChangeNotifier {
       _ended = false;
       await _player.seek(_length * (only?.$1 ?? 0));
     }
-    await _player.play();
+    if (!_gone) await _player.play();
   }
 
   /// To a place in the clip, 0 to 1.
@@ -112,7 +117,7 @@ class ClipSound extends ChangeNotifier {
     if (!enabled || _p == null) return;
     _ended = false;
     await _player.seek(_length * at);
-    await _player.play();
+    if (!_gone) await _player.play();
   }
 
   /// Some seconds back or on.
