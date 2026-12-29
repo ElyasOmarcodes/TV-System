@@ -4,7 +4,7 @@
 
 - ``ghag/ps_spelling.tsv``: one spelling for every word, for labels, captions and scores
 - ``ghag/ps_words.bin``: which words exist, and which follow each other (``ghag/words.py``)
-- ``../assets/ps_lexicon.bin``: the same for the app, smaller (``lib/captions/spelling.dart``)
+- ``data/ps_lexicon.bin``: the same for the radio app, smaller (``assets/`` and ``lib/captions/spelling.dart`` of its branch)
 
 The text is FineWeb-2, HPLT 2.0, CC-100 and Wikipedia; only pages that tell the letters
 ی ي ې ۍ ئ apart are counted, 474 million words without repeated lines. Only words and
@@ -291,9 +291,10 @@ def main(argv=None):
     threes, three = grams(files, 3, THREE, 8)
     print(f"{one[FIRST:].sum() / 1e6:.0f} million words in {one[EDGE] / 1e6:.1f} million lines", flush=True)
     here = lambda usual: a.out / usual.name if a.out else usual
+    (HERE / "data").mkdir(exist_ok=True)
     here(HERE / "ghag/ps_spelling.tsv").write_text("".join(f"{w}\t{r}\n" for w, r in sorted(rules.items())), encoding="utf-8")
     print(write(here(HERE / "ghag/ps_words.bin"), words, one, pairs, pair, threes, three))
-    print(app_lexicon(here(HERE.parent / "assets/ps_lexicon.bin"), words, one, pairs, pair))
+    print(app_lexicon(here(HERE / "data/ps_lexicon.bin"), words, one, pairs, pair))
 
 
 if __name__ == "__main__":

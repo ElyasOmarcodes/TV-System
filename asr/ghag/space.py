@@ -39,7 +39,7 @@ def gather(folder: Path, kind: str = "space") -> Path:
     (folder / "ghag").mkdir(exist_ok=True)
     for name in CLASS_FILES if kind == "class" else FILES:
         shutil.copy(HERE / name, folder / "ghag")
-    channels = HERE.parents[1] / "catalog/channels.json"
+    channels = HERE.parent / "catalog/channels.json"
     if kind == "space" and channels.exists():
         shutil.copy(channels, folder)
     return folder

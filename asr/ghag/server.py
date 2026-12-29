@@ -10,7 +10,7 @@ Server -> client, JSON text:
     {"type": "final",   "text", "start", "end"}
     {"type": "error",   "message"}
 
-These match InterimText / FinalText in lib/captions/engines/engine.dart.
+These match InterimText / FinalText of the radio app (lib/captions/engines/engine.dart on its branch).
 Set GHAG_TOKEN to require ``?token=...`` in the address.
 """
 

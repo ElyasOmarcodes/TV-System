@@ -14,6 +14,6 @@ short_description: Where people teach a Pashto speech model
 
 # د سمّاع ښوونځی
 
-د «غږلیک» اپ د «ښوونه» پاڼه له دې سرور سره خبرې کوي. بې د مدیر له کوډه یې څوک نه شي کارولی. غږونه او متنونه د مدیر په شخصي ځای کې دي، نه دلته.
+د «سمّاع ښوونځی» پروګرام له دې سرور سره خبرې کوي. بې د مدیر له کوډه یې څوک نه شي کارولی. غږونه او متنونه د مدیر په شخصي ځای کې دي، نه دلته.
 
 Made by `asr/ghag/space.py` in the TV-System repository; change it there, not here.

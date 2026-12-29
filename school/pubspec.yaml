@@ -1,0 +1,45 @@
+name: sammaa_school
+description: "People teach سمّاع, our own speech model: they record, correct, and its owner judges and orders the training (Android, Windows)."
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  material_ui: ^1.1.0
+  # Only for the Pashto fallback of the Cupertino strings (already a
+  # dependency of material_ui).
+  cupertino_ui: ^1.1.0
+  # Plays the clips; only the sound half of libmpv.
+  media_kit: ^1.2.6
+  media_kit_libs_audio: ^1.0.7
+  record: ^7.2.0
+  wakelock_plus: ^1.8.2
+  file_selector: ^1.1.0
+  shared_preferences: ^2.5.6
+  path_provider: ^2.1.7
+  http: ^1.7.0
+  url_launcher: ^6.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  fonts:
+    # Noto Kufi Arabic for headings and buttons, Noto Naskh Arabic for what
+    # is read and written (both SIL Open Font License, see assets/fonts).
+    - family: Kufi
+      fonts:
+        - asset: assets/fonts/kufi.ttf
+    - family: Naskh
+      fonts:
+        - asset: assets/fonts/naskh.ttf

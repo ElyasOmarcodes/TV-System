@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-CHANNELS = Path(__file__).resolve().parents[2] / "catalog/channels.json"
+CHANNELS = Path(__file__).resolve().parents[1] / "catalog/channels.json"
 # On air when we looked, with more talk than music; first those that speak Pashto only.
 STATIONS = ("radio-bbc-pashto radio-azadi-pashto radio-mashaal radio-wardak radio-bbc-afghan radio-shariat radio-rta radio-rta-edu "
             "radio-afintl radio-jawanan radio-kunduz radio-begum radio-ariana tv-rta tv-rta-news tv-afintl tv-amu tv-eslah "
