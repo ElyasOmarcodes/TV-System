@@ -34,7 +34,7 @@ from .text import clean, score_form
 
 LONGEST, SHORTEST = 14.0, 4.0  # seconds of a clip
 MIN_PROB = 0.6  # below this it is music, noise, or not understood at all
-MAX_CER = {"ps": 12.0, "fa": 16.0, "ar": 8.0, "en": 8.0}  # how far the two texts may be apart, in letters; Whisper spells Dari badly
+MAX_CER = {"ps": 10.0, "fa": 16.0, "ar": 8.0, "en": 8.0}  # how far the two texts may be apart, in letters; Whisper spells Dari badly
 SMALLEST = 500_000  # bytes: a recording of ten minutes that is smaller is silence
 
 

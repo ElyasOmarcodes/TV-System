@@ -36,7 +36,7 @@ STALE = 45 * 60  # a machine that has not said so for this long was ended
 CV24_FILES = 80  # some 300 hours: what two T4s hear of Pashto in one session, beside the rest
 RADIO = "ghag-radio"  # the private recordings of ``record.py``
 RADIO_MINUTES = 100  # how long the graphics cards may write down radio in one session
-SECONDS = ("ps=whisper:uzair0/Katib-ASR", "others=whisper:openai/whisper-large-v3-turbo")  # they must agree with ours, see ``radio.py``
+SECONDS = ("ps=whisper:nassimjp/whisper-v1-pashto-turbo", "others=whisper:openai/whisper-large-v3-turbo")  # they must agree with ours, see ``radio.py``
 SMALL_BASE = "hf-audio/omniasr-ctc-300m-v2"
 NOISE = ("Loading weights", "it/s]", "Fetching ", "UserWarning", "warnings.warn", "FutureWarning", "Warning: You are sending")
 
