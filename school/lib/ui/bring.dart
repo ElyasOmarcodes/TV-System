@@ -10,6 +10,7 @@ import '../core/class_room.dart';
 import '../core/clip_sound.dart';
 import '../core/teacher.dart';
 import '../core/voice.dart';
+import 'files.dart';
 import 'kit.dart';
 import 'look.dart';
 import 'motion.dart';
@@ -222,7 +223,7 @@ Future<void> bring(BuildContext context, Teacher teacher) async {
             ]),
           );
       return [
-        if (open > 0) way(Icons.edit_note_rounded, Tone.violet, 'متن سم کړئ', '${digits(open)} ټوټې په تمه دي', () => const CorrectPage()),
+        if (open > 0) way(Icons.edit_note_rounded, Tone.violet, 'متن سم کړئ', '${digits(open)} ټوټې په تمه دي', () => const PiecesPage()),
         way(Icons.mic_rounded, Tone.rose, 'غږ ثبت کړئ', 'خپلې خبرې، په خپله لهجه', () => const RecordPage(), key: const Key('record-open')),
         if (teacher.can('read')) way(Icons.menu_book_rounded, Tone.amber, 'جملې ولولئ', 'لیکلې جملې په لوړ غږ', () => const ReadPage(), key: const Key('read-open')),
         way(Icons.audio_file_rounded, Tone.sea, 'فایل راوړئ', 'مرکه، بیان، خبر یا ویډیو', () => const FilesPage(), key: const Key('files-open')),
@@ -261,6 +262,7 @@ class OnItsWay extends StatelessWidget {
     return Leaf(
       round: 24,
       pad: const EdgeInsetsDirectional.fromSTEB(14, 11, 8, 11),
+      onTap: s.state == SendState.done && s.read == null ? () => openPage<void>(context, const PiecesPage()).then((_) => teacher.refresh()) : null,
       child: Row(children: [
         Icon(icon, size: 28, color: tone.word(l)),
         const SizedBox(width: 12),
@@ -781,7 +783,7 @@ class _TryBodyState extends State<TryBody> with _Records {
     if (!teacher.can('try')) return const Alone(Unknown());
     final words = _words;
     return ListenableBuilder(
-      listenable: Listenable.merge([voice, player]),
+      listenable: Listenable.merge([voice, player, player.where]),
       builder: (context, _) {
         final on = voice.state == VoiceState.on;
         return Pages([

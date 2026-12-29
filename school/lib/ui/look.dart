@@ -62,13 +62,16 @@ class Accent {
 /// How everything looks: soft white cards on a tinted ground, one strong
 /// colour for each thing, IBM Plex for every word.
 class Look extends ThemeExtension<Look> {
-  const Look({required this.dark, required this.accent, required this.motion});
+  const Look({required this.dark, required this.accent, required this.motion, this.flow = false});
 
   final bool dark;
   final Accent accent;
 
   /// Things move and flow.
   final bool motion;
+
+  /// The silk flows on and on.
+  final bool flow;
 
   static Look of(BuildContext context) => Theme.of(context).extension<Look>()!;
 
@@ -124,7 +127,7 @@ class Look extends ThemeExtension<Look> {
   static ShapeBorder round(double r, {BorderSide side = BorderSide.none}) => _Round(borderRadius: BorderRadius.circular(r), side: side);
 
   static ThemeData theme(Keep keep, {required bool dark, required bool still}) {
-    final l = Look(dark: dark, accent: Accent.all[keep.accent.value.clamp(0, Accent.all.length - 1)], motion: keep.motion.value && !still);
+    final l = Look(dark: dark, accent: Accent.all[keep.accent.value.clamp(0, Accent.all.length - 1)], motion: keep.motion.value && !still, flow: keep.flow.value && keep.motion.value && !still);
     final scheme = ColorScheme.fromSeed(seedColor: l.accent.key, brightness: dark ? Brightness.dark : Brightness.light)
         .copyWith(primary: l.key, onPrimary: l.onKey, surface: l.card, onSurface: l.ink, onSurfaceVariant: l.dim, error: l.no, outline: l.line, outlineVariant: l.line);
     InputBorder edge(Color c, double w) => OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide(color: c, width: w));
@@ -192,45 +195,53 @@ class Look extends ThemeExtension<Look> {
   Look lerp(Look? other, double t) => t < 0.5 || other == null ? this : other;
 
   @override
-  bool operator ==(Object other) => other is Look && other.dark == dark && other.accent == accent && other.motion == motion;
+  bool operator ==(Object other) => other is Look && other.dark == dark && other.accent == accent && other.motion == motion && other.flow == flow;
 
   @override
-  int get hashCode => Object.hash(dark, accent, motion);
+  int get hashCode => Object.hash(dark, accent, motion, flow);
 }
 
-/// A new page floats in from the side it leads to; the old one steps back.
 /// Drawn as a path: CanvasKit moves a shader together with a superellipse, and
 /// the colours would begin at another place.
+///
+/// A shadow is that of a plain round corner: nobody sees the difference, and
+/// the device has a short way to blur it. The blur of a free path costs many
+/// times as much, again in every picture while something scrolls.
 class _Round extends RoundedSuperellipseBorder {
   const _Round({super.side, super.borderRadius});
 
   @override
-  bool get preferPaintInterior => false;
+  bool get preferPaintInterior => true;
+
+  @override
+  void paintInterior(Canvas canvas, Rect rect, Paint paint, {TextDirection? textDirection}) {
+    if (paint.maskFilter != null) {
+      canvas.drawRRect(borderRadius.resolve(textDirection).toRRect(rect), paint);
+    } else if (paint.shader != null) {
+      canvas.drawPath(getOuterPath(rect, textDirection: textDirection), paint);
+    } else {
+      super.paintInterior(canvas, rect, paint, textDirection: textDirection);
+    }
+  }
 }
 
+/// A new page comes in from the side it leads to, over the old one, which
+/// stands still: only one page has to be drawn anew.
 class _Soft extends PageTransitionsBuilder {
   const _Soft();
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 420);
+  Duration get transitionDuration => const Duration(milliseconds: 300);
 
   @override
   Widget buildTransitions<T>(PageRoute<T> route, BuildContext context, Animation<double> animation, Animation<double> secondary, Widget child) {
     if (!Look.of(context).motion) return child;
-    final come = CurvedAnimation(parent: animation, curve: Curves.easeOutQuint, reverseCurve: Curves.easeInCubic);
-    final go = CurvedAnimation(parent: secondary, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
     return FadeTransition(
-      opacity: Tween(begin: 1.0, end: 0.0).animate(CurvedAnimation(parent: secondary, curve: const Interval(0, 0.6))),
-      child: ScaleTransition(
-        scale: Tween(begin: 1.0, end: 0.965).animate(go),
-        child: FadeTransition(
-          opacity: CurvedAnimation(parent: animation, curve: const Interval(0, 0.5, curve: Curves.easeOut)),
-          child: SlideTransition(
-            position: Tween(begin: const Offset(0.09, 0), end: Offset.zero).animate(come),
-            textDirection: Directionality.of(context),
-            child: child,
-          ),
-        ),
+      opacity: CurvedAnimation(parent: animation, curve: const Interval(0, 0.5, curve: Curves.easeOut)),
+      child: SlideTransition(
+        position: Tween(begin: const Offset(0.09, 0), end: Offset.zero).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic)),
+        textDirection: Directionality.of(context),
+        child: child,
       ),
     );
   }

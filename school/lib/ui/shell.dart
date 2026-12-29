@@ -14,7 +14,7 @@ import 'look.dart';
 import 'mark.dart';
 import 'motion.dart';
 import 'people.dart';
-import 'pieces.dart';
+import 'files.dart';
 import 'review.dart';
 import 'scope.dart';
 import 'settings.dart';
@@ -64,7 +64,7 @@ class _ShellState extends State<Shell> {
 
   void _go(Place p) {
     if (p == Place.correct) {
-      unawaited(openPage<void>(context, const CorrectPage()).then((_) => _teacher.refresh()));
+      unawaited(openPage<void>(context, const PiecesPage()).then((_) => _teacher.refresh()));
       return;
     }
     if (_wide || _tabs.contains(p)) {
@@ -82,10 +82,9 @@ class _ShellState extends State<Shell> {
     // From a wide window back to a small one.
     final place = wide || _tabs.contains(_place) ? _place : Place.home;
     final room = AnimatedSwitcher(
-      duration: Duration(milliseconds: Look.of(context).motion ? 300 : 0),
+      duration: Duration(milliseconds: Look.of(context).motion ? 180 : 0),
+      reverseDuration: Duration.zero, // the old room is gone at once: one page to draw, not two
       switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
-      transitionBuilder: (child, t) => FadeTransition(opacity: t, child: ScaleTransition(scale: Tween(begin: 0.985, end: 1.0).animate(t), child: child)),
       child: KeyedSubtree(key: ValueKey(place), child: _body(place, _go)),
     );
     final head = _Head(place, owner: widget.owner, wide: wide, settings: () => _go(Place.settings));

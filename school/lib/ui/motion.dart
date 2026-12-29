@@ -19,8 +19,9 @@ class Rise extends StatefulWidget {
 }
 
 class _RiseState extends State<Rise> with SingleTickerProviderStateMixin {
-  late final _c = AnimationController(vsync: this, duration: Duration(milliseconds: 520 + 55 * math.min(widget.i, 9)));
-  late final _t = CurvedAnimation(parent: _c, curve: Interval(math.min(widget.i, 9) * 55 / _c.duration!.inMilliseconds, 1, curve: Curves.easeOutQuint));
+  late final _c = AnimationController(vsync: this, duration: Duration(milliseconds: 320 + 40 * math.min(widget.i, _many)));
+  late final _t = CurvedAnimation(parent: _c, curve: Interval(math.min(widget.i, _many) * 40 / _c.duration!.inMilliseconds, 1, curve: Curves.easeOutCubic));
+  static const _many = 6;
   bool _begun = false;
 
   @override
@@ -28,7 +29,7 @@ class _RiseState extends State<Rise> with SingleTickerProviderStateMixin {
     super.didChangeDependencies();
     if (_begun) return;
     _begun = true;
-    Look.of(context).motion ? _c.forward() : _c.value = 1;
+    Look.of(context).motion && widget.i <= _many ? _c.forward() : _c.value = 1;
   }
 
   @override
@@ -42,12 +43,8 @@ class _RiseState extends State<Rise> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) => AnimatedBuilder(
         animation: _t,
         child: widget.child,
-        builder: (context, child) => _t.value == 1
-            ? child!
-            : Opacity(
-                opacity: _t.value.clamp(0.0, 1.0),
-                child: Transform.translate(offset: Offset(0, 26 * (1 - _t.value)), child: Transform.scale(scale: 0.97 + 0.03 * _t.value, child: child)),
-              ),
+        // Moved, not faded: to fade, each card would be drawn apart and laid over.
+        builder: (context, child) => Transform.translate(offset: Offset(0, 22 * (1 - _t.value)), child: child),
       );
 }
 
@@ -155,7 +152,7 @@ class Swap extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AnimatedSwitcher(
-        duration: Duration(milliseconds: Look.of(context).motion ? 320 : 0),
+        duration: Duration(milliseconds: Look.of(context).motion ? 220 : 0),
         switchInCurve: Curves.easeOutCubic,
         switchOutCurve: Curves.easeInCubic,
         layoutBuilder: (now, before) => Stack(alignment: align, children: [...before, ?now]),
@@ -181,8 +178,9 @@ class Grow extends StatelessWidget {
 // ---------------------------------------------------------------- light and colour
 Future<ui.FragmentProgram>? _silk, _orb;
 
-/// Draws a shader again and again, about thirty times a second: silk need not
-/// be faster, and the battery is spared.
+/// Draws a shader again and again while it is [awake], about thirty times a
+/// second. Everything on the page is drawn with it each time, so what rests
+/// must not move.
 abstract class _Flow extends StatefulWidget {
   const _Flow({super.key});
 }
@@ -192,8 +190,10 @@ abstract class _FlowState<T extends _Flow> extends State<T> with SingleTickerPro
   final time = ValueNotifier<double>(0);
   late final Ticker _ticker = createTicker(_tick);
   Duration _last = Duration.zero;
+  double _from = 0;
 
   Future<ui.FragmentProgram> get program;
+  bool awake(Look l);
 
   @override
   void initState() {
@@ -206,15 +206,29 @@ abstract class _FlowState<T extends _Flow> extends State<T> with SingleTickerPro
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final on = Look.of(context).motion;
-    if (on && !_ticker.isActive) _ticker.start();
+    _turn();
+  }
+
+  @override
+  void didUpdateWidget(T old) {
+    super.didUpdateWidget(old);
+    _turn();
+  }
+
+  void _turn() {
+    final on = awake(Look.of(context));
+    if (on && !_ticker.isActive) {
+      _from = time.value;
+      _last = Duration.zero;
+      _ticker.start();
+    }
     if (!on && _ticker.isActive) _ticker.stop();
   }
 
   void _tick(Duration t) {
     if ((t - _last).inMilliseconds < 30) return;
     _last = t;
-    time.value = t.inMilliseconds / 1000;
+    time.value = _from + t.inMilliseconds / 1000;
   }
 
   @override
@@ -242,11 +256,79 @@ class _SilkState extends _FlowState<Silk> {
   Future<ui.FragmentProgram> get program => _silk ??= ui.FragmentProgram.fromAsset('shaders/silk.frag');
 
   @override
+  bool awake(Look l) => l.flow;
+
+  @override
   Widget build(BuildContext context) {
     final shape = widget.shape;
+    if (!awake(Look.of(context))) {
+      return CustomPaint(painter: _StillSilk(shader, widget.colors, shape, Directionality.of(context), () => mounted ? setState(() {}) : null), child: widget.child);
+    }
     final paint = RepaintBoundary(child: CustomPaint(painter: _SilkPainter(shader, time, widget.colors), isComplex: true, child: widget.child));
     return shape == null ? paint : ClipPath(clipper: ShapeBorderClipper(shape: shape, textDirection: Directionality.of(context)), child: paint);
   }
+}
+
+void _silkInto(Canvas canvas, Size size, ui.FragmentShader? shader, List<Color> colors, double time) {
+  final p = Paint();
+  if (shader case final s?) {
+    s
+      ..setFloat(0, size.width)
+      ..setFloat(1, size.height)
+      ..setFloat(2, time + 7);
+    for (final (i, c) in colors.indexed) {
+      _color(s, 3 + 4 * i, c);
+    }
+    p.shader = s;
+  } else {
+    p.shader = ui.Gradient.linear(size.topRight(Offset.zero), size.bottomLeft(Offset.zero), colors, const [0, 0.4, 0.75, 1]);
+  }
+  canvas.drawRect(Offset.zero & size, p);
+}
+
+/// Silk that rests: the shader paints one small picture, and from then on only
+/// that picture is shown.
+class _StillSilk extends CustomPainter {
+  _StillSilk(this.shader, this.colors, this.shape, this.way, this.ready) : _have = _pictures.length;
+  final ui.FragmentShader? shader;
+  final List<Color> colors;
+  final ShapeBorder? shape;
+  final TextDirection way;
+  final VoidCallback ready;
+  final int _have;
+
+  static final _pictures = <(int, int, int), ui.Image?>{};
+
+  ui.Image? _picture(Size size, ui.FragmentShader s) {
+    final k = math.min(1.0, 420 / size.longestSide), w = (size.width * k).ceil(), h = (size.height * k).ceil();
+    final key = (w, h, Object.hashAll(colors));
+    if (_pictures.containsKey(key)) return _pictures[key];
+    if (_pictures.length > 24) _pictures.clear(); // a window that is being drawn larger
+    _pictures[key] = null;
+    final r = ui.PictureRecorder();
+    _silkInto(Canvas(r), Size(w.toDouble(), h.toDouble()), s, colors, 0);
+    final drawn = r.endRecording();
+    drawn.toImage(w, h).then((i) {
+      _pictures[key] = i;
+      ready();
+    }, onError: (Object e) {
+      debugPrint('silk: $e');
+    }).whenComplete(drawn.dispose);
+    return null;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final box = Offset.zero & size, i = shader == null ? null : _picture(size, shader!), p = Paint();
+    p.shader = i == null
+        ? ui.Gradient.linear(size.topRight(Offset.zero), size.bottomLeft(Offset.zero), colors, const [0, 0.4, 0.75, 1])
+        : ui.ImageShader(i, TileMode.clamp, TileMode.clamp, (Matrix4.diagonal3Values(size.width / i.width, size.height / i.height, 1)).storage, filterQuality: FilterQuality.medium);
+    shape == null ? canvas.drawRect(box, p) : canvas.drawPath(shape!.getOuterPath(box, textDirection: way), p);
+  }
+
+  @override
+  bool shouldRepaint(_StillSilk old) => old.shader != shader || old.colors != colors || old.shape != shape || old._have != _pictures.length;
 }
 
 void _color(ui.FragmentShader s, int at, Color c) => s
@@ -262,23 +344,7 @@ class _SilkPainter extends CustomPainter {
   final List<Color> colors;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final p = Paint();
-    if (shader case final s?) {
-      s
-        ..setFloat(0, size.width)
-        ..setFloat(1, size.height)
-        ..setFloat(2, time.value + 7);
-      for (final (i, c) in colors.indexed) {
-        _color(s, 3 + 4 * i, c);
-      }
-      p.shader = s;
-    } else {
-      p.shader = ui.Gradient.linear(size.topRight(Offset.zero), size.bottomLeft(Offset.zero), colors, const [0, 0.4, 0.75, 1]);
-    }
-    canvas.drawRect(Offset.zero & size, p);
-  }
+  void paint(Canvas canvas, Size size) => size.isEmpty ? null : _silkInto(canvas, size, shader, colors, time.value);
 
   @override
   bool shouldRepaint(_SilkPainter old) => old.shader != shader || old.colors != colors;
@@ -299,6 +365,10 @@ class Orb extends _Flow {
 class _OrbState extends _FlowState<Orb> {
   @override
   Future<ui.FragmentProgram> get program => _orb ??= ui.FragmentProgram.fromAsset('shaders/orb.frag');
+
+  /// It moves while it listens.
+  @override
+  bool awake(Look l) => l.motion && (l.flow || widget.level > 0);
 
   @override
   Widget build(BuildContext context) => SizedBox.square(

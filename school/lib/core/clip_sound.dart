@@ -25,7 +25,9 @@ class ClipSound extends ChangeNotifier {
   (double, double)? only;
 
   /// Where it is, 0 to 1.
-  double at = 0;
+  final where = ValueNotifier<double>(0);
+  double get at => where.value;
+  set at(double v) => _gone ? null : where.value = v;
   Duration _length = Duration.zero;
   Duration get length => _length;
 
@@ -48,7 +50,7 @@ class ClipSound extends ChangeNotifier {
   void _moved(Duration d) {
     if (_length <= Duration.zero || _ended) return;
     final now = (d.inMilliseconds / _length.inMilliseconds).clamp(0.0, 1.0);
-    _tell(() => at = now);
+    at = now; // only the picture of the sound follows this, not the whole page
     if (only case (_, final b) when playing && now >= b) _finished();
   }
 
@@ -146,6 +148,7 @@ class ClipSound extends ChangeNotifier {
       unawaited(s.cancel());
     }
     unawaited(_p?.dispose());
+    where.dispose();
     super.dispose();
   }
 }

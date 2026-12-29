@@ -8,7 +8,7 @@ class Keep {
       v.value = _p.getString(key) ?? v.value;
       v.addListener(() => _p.setString(key, v.value));
     }
-    for (final (key, v) in [('motion', motion), ('autoplay', autoplay), ('loop', loop)]) {
+    for (final (key, v) in [('motion', motion), ('flow', flow), ('autoplay', autoplay), ('loop', loop)]) {
       v.value = _p.getBool(key) ?? v.value;
       v.addListener(() => _p.setBool(key, v.value));
     }
@@ -45,6 +45,10 @@ class Keep {
   /// Things move and flow.
   final motion = ValueNotifier<bool>(true);
 
+  /// The colours of the silk flow without end. That makes the device work, so
+  /// it is off until somebody wants it.
+  final flow = ValueNotifier<bool>(false);
+
   /// How large the letters are; 1 as the device has them.
   final letters = ValueNotifier<double>(1);
 
@@ -57,5 +61,5 @@ class Keep {
   final seen = ValueNotifier<String>('');
 
   /// What changes how everything looks.
-  Listenable get looks => Listenable.merge([light, accent, motion, letters]);
+  Listenable get looks => Listenable.merge([light, accent, motion, flow, letters]);
 }

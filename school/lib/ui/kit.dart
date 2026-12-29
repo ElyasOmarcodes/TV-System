@@ -970,13 +970,12 @@ class _UnderState extends State<Under> {
         child: IgnorePointer(
           child: ValueListenableBuilder<double>(
             valueListenable: _gone,
-            builder: (context, v, child) => v == 0 ? const SizedBox() : Opacity(opacity: v, child: child),
-            child: DecoratedBox(
+            builder: (context, v, _) => DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [page, page.withValues(alpha: 0.94), page.withValues(alpha: 0)],
+                  colors: [page.withValues(alpha: v), page.withValues(alpha: 0.94 * v), page.withValues(alpha: 0)],
                   stops: const [0, 0.62, 1],
                 ),
               ),

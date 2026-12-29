@@ -147,6 +147,9 @@ class Piece {
         db = _i(j['db']),
         change = _d(j['change']),
         sent = _t(j['sent']) ?? _t(j['made']),
+        made = _t(j['made']),
+        place = _i(j['place']),
+        places = _i(j['places']),
         doubt = {for (final i in j['doubt'] as List? ?? const []) _i(i)},
         learnt = j['order'] != null;
 
@@ -171,6 +174,12 @@ class Piece {
   final double change;
 
   final DateTime? sent;
+
+  /// When its file came in, its number in that file, and how many there are;
+  /// 0: the server does not say.
+  final DateTime? made;
+  final int place;
+  final int places;
 
   /// Places of the words in [draft] the model was not sure of.
   final Set<int> doubt;
@@ -496,6 +505,16 @@ class ClassRoom {
   Future<({List<Piece> clips, int of})> clips(List<String> states, {String? who, int first = 0, int n = 50}) async {
     final j = await _json('GET', '/clips', query: {'state': states.join(','), 'who': ?who, 'first': '$first', 'n': '$n'});
     return (clips: [for (final c in (j['clips'] as List).cast<Map<String, dynamic>>()) Piece(c)], of: _i(j['of']));
+  }
+
+  /// All that [who] still has to correct, however many.
+  Future<List<Piece>> open({String? who}) async {
+    final all = <String, Piece>{};
+    while (true) {
+      final got = await clips(const ['open'], who: who, first: all.length, n: 200), before = all.length;
+      all.addAll({for (final p in got.clips) p.id: p});
+      if (all.length >= got.of || all.length == before) return all.values.toList();
+    }
   }
 
   Future<({List<Piece> clips, int of, double hours})> find(Search s, {int first = 0, int n = 40}) async {

@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sammaa_school/core/batch.dart';
 import 'package:sammaa_school/core/class_room.dart';
 import 'package:sammaa_school/core/flac.dart';
 import 'package:sammaa_school/core/keep.dart';
@@ -80,7 +81,7 @@ class FakeClass {
         });
       case ('GET', '/clips'):
         final s = search = r.url.queryParameters;
-        final of = [for (final c in clips) if (s['state']!.split(',').contains(c['state']) && '${c['text'] ?? c['draft']}'.contains(s['q'] ?? '')) c];
+        final of = [for (final c in clips) if (s['state']!.split(',').contains(c['state']) && '${c['text'] ?? c['draft']}'.contains(s['q'] ?? '')) c].skip(int.parse(s['first'] ?? '0')).toList();
         return say({'clips': of, 'of': of.length, 'hours': of.length * 4 / 3600});
       case ('GET', '/overview'):
         return say({
@@ -373,6 +374,64 @@ void main() {
     await t.pump(const Duration(seconds: 8));
   });
 
+  test('pieces that came together stay together, the newest file first', () {
+    Piece p(String id, String title, int made, {String kind = 'file', int place = 0, String state = 'open'}) =>
+        Piece({'id': id, 'who': 'o', 'state': state, 'kind': kind, 'title': title, 'made': made, 'place': place, 'places': place == 0 ? 0 : 9});
+    final all = batches([p('a', 'x.mp3', 1000), p('b', 'x.mp3', 1001), p('c', 'y.mp3', 5000), p('d', 'x.mp3', 9000), p('r', 'BBC', 700, kind: 'radio'), p('s', 'RTA', 701, kind: 'radio')],
+        [p('e', 'y.mp3', 5000, place: 7, state: 'yes')]);
+    expect([for (final b in all) [for (final o in b.open) o.id].join()], ['d', 'c', 'ab', 'rs']);
+    expect(all[1].done.single.id, 'e');
+    expect(all[2].numberOf(all[2].open[1]), 2);
+    expect(all[1].numberOf(all[1].done.single), 7);
+    expect(all[1].of, 9);
+  });
+
+  testWidgets('any piece of any file is opened from the list; what was begun stays', (t) async {
+    final c = FakeClass(owner: true);
+    c.clips.clear();
+    for (final (file, made, n) in [('پخوانی.mp3', 1000, 3), ('نوی.mp3', 9000, 41)]) {
+      for (var i = 1; i <= n; i++) {
+        c.clips.add({'id': '$made-$i', 'who': 'owner', 'state': 'open', 'seconds': 4.0, 'lang': 'ps', 'draft': 'متن ${digits(i)}'.replaceAll(RegExp('[۰-۹]'), 'څه'), 'kind': 'file', 'title': file, 'made': made, 'place': i, 'places': n, 'db': 32});
+      }
+    }
+    await show(t, await teacher(c, prefs: asOwner));
+    await reach(t, find.byKey(const Key('bring')));
+    await t.tap(find.byKey(const Key('bring')));
+    await settle(t);
+    await t.tap(find.text('متن سم کړئ').last);
+    await settle(t);
+    expect(find.text('ټولې ټوټې'), findsOneWidget);
+    expect(find.text('نوی.mp3'), findsOneWidget);
+    expect(find.text('۴۱ ټوټې · ۴۱ پاتې', findRichText: true).evaluate().length + find.textContaining('۴۱ پاتې').evaluate().length, greaterThan(0));
+    await reach(t, find.byKey(const Key('piece-9000-41')));
+    await t.tap(find.byKey(const Key('piece-9000-41')));
+    await settle(t);
+    expect(find.text('ټوټه ۴۱ له ۴۱'), findsOneWidget);
+    expect(c.search['who'], 'owner'); // not the open work of others
+
+    // Back by one: what was written waits.
+    await t.enterText(find.byKey(const Key('clip-text')), 'نیم متن');
+    await t.tap(find.byKey(const Key('before')));
+    await settle(t);
+    expect(find.text('ټوټه ۴۰ له ۴۱'), findsOneWidget);
+    await t.tap(find.byKey(const Key('after')));
+    await settle(t);
+    expect(find.text('نیم متن'), findsOneWidget);
+    await t.tap(find.byKey(const Key('clip-send')));
+    await settle(t);
+    expect(c.clips.last['text'], 'نیم متن');
+    expect(c.clips.where((x) => x['state'] == 'open'), hasLength(43)); // the forty before it were left alone
+    // The other file comes after this one.
+    expect(find.text('ټوټه ۱ له ۳'), findsOneWidget);
+
+    await t.tap(find.byKey(const Key('list')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('piece-1000-2')));
+    await settle(t);
+    expect(find.text('ټوټه ۲ له ۳'), findsOneWidget);
+    await t.pump(const Duration(seconds: 5));
+  });
+
   testWidgets('the owner judges, orders the training, and takes it back', (t) async {
     final c = FakeClass(owner: true);
     for (final x in c.clips) {
@@ -597,6 +656,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 800));
     await settle(t);
     expect(find.text('ښه املا'), findsOneWidget);
+    await reach(t, find.textContaining('کې', findRichText: true).last, last: true);
     await t.tap(find.textContaining('کې', findRichText: true).last);
     await settle(t);
     expect(text(), 'په کور کې');

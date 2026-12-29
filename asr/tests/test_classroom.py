@@ -348,3 +348,16 @@ def test_the_owner_sees_what_goes_on_and_decides_the_rules(web, room, tmp_path):
     again = Book(tmp_path / "data")
     again.open()
     assert again.rule("daily") == 20 and again.people[who]["name"] == "احمد شاه"
+
+
+def test_a_piece_keeps_its_number_in_the_file(web, room):
+    who, code = person(web)
+    about = lambda title, made: dict(kind="file", title=title, lang="ps", draft="سلام", made=made)
+    room.book.add(who, [(voice(3, i), about("a.mp3", 1000)) for i in range(4)] + [(voice(3, 9), about("b.mp3", 1000))])
+    room.book.add(who, [(voice(3, 20), about("a.mp3", 5000))])  # the same name on another day
+    got = ask(web, code, "GET", "/clips?state=open").json()["clips"]
+    assert [(c["place"], c["places"]) for c in got] == [(1, 4), (2, 4), (3, 4), (4, 4), (1, 1), (1, 1)]
+    assert ask(web, code, "DELETE", f"/clip/{got[0]['id']}").status_code == 200
+    assert ask(web, code, "POST", f"/clip/{got[1]['id']}", json=dict(text="سلام دا زموږ ښوونځی دی", lang="ps")).status_code == 200
+    assert [c["place"] for c in ask(web, code, "GET", "/clips?state=open").json()["clips"]] == [3, 4, 1, 1]
+    assert ask(web, code, "GET", "/clips?state=waiting").json()["clips"][0]["place"] == 2

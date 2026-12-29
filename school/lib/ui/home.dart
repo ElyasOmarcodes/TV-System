@@ -7,6 +7,7 @@ import '../core/class_room.dart';
 import '../core/teacher.dart';
 import 'bring.dart';
 import 'charts.dart';
+import 'files.dart';
 import 'kit.dart';
 import 'library.dart';
 import 'look.dart';
@@ -406,7 +407,7 @@ class _WorkerHomeState extends State<WorkerHome> {
                   ),
                 ),
               Grid(least: 150, children: [
-                if (me.open.clips > 0) Tile(Icons.edit_note_rounded, Tone.violet, 'متن سم کړئ', 'واورئ او تېروتنې سمې کړئ', key: const Key('correct'), badge: me.open.clips, onTap: () => _to(const CorrectPage())),
+                if (me.open.clips > 0) Tile(Icons.edit_note_rounded, Tone.violet, 'متن سم کړئ', 'د هر فایل ټوټې، په لېست کې', key: const Key('correct'), badge: me.open.clips, onTap: () => _to(const PiecesPage())),
                 Tile(Icons.mic_rounded, Tone.rose, 'غږ ثبت کړئ', 'خپلې خبرې، په خپله لهجه', key: const Key('record-open'), onTap: () => _to(const RecordPage())),
                 if (_teacher.can('read')) Tile(Icons.menu_book_rounded, Tone.amber, 'جملې ولولئ', me.lines > 0 ? '${digits(me.lines)} نوې جملې' : 'یا خپل متن راوړئ', key: const Key('read-open'), onTap: () => _to(const ReadPage())),
                 Tile(Icons.audio_file_rounded, Tone.sea, 'فایل راوړئ', 'مرکه، بیان، خبر یا ویډیو', key: const Key('files-open'), onTap: () => _to(const FilesPage())),

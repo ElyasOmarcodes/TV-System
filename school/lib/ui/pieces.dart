@@ -1,11 +1,14 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/batch.dart';
 import '../core/class_room.dart';
 import '../core/clip_sound.dart';
 import '../core/teacher.dart';
+import 'files.dart';
 import 'kit.dart';
 import 'look.dart';
 import 'motion.dart';
@@ -335,9 +338,12 @@ const _letters = {
 /// Writes down what is heard, clip after clip. With [only] it is one clip, to
 /// be mended.
 class CorrectPage extends StatefulWidget {
-  const CorrectPage({super.key, this.only});
+  const CorrectPage({super.key, this.only, this.from});
 
   final Piece? only;
+
+  /// The piece that is shown first; the others are before and after it.
+  final String? from;
 
   @override
   State<CorrectPage> createState() => _CorrectPageState();
@@ -347,12 +353,12 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
   final _text = Paper();
   final _focus = FocusNode();
   String _lang = 'ps';
-  int _of = 0;
   int _done = 0;
   bool _busy = false;
 
   /// Left out, but for a moment it can be brought back.
   Piece? _left;
+  int _leftAt = 0;
   Timer? _leaving;
 
   /// The ends are being drawn in.
@@ -370,7 +376,6 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
     _cut.addListener(() => sound.only = _cut.value);
     if (widget.only case final p?) {
       pieces = [p];
-      _of = 1;
       WidgetsBinding.instance.addPostFrameCallback((_) => _show());
     } else {
       _load();
@@ -393,17 +398,56 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
       trouble = null;
     });
     try {
-      final got = await teacher.room.clips(const ['open']);
+      final got = await teacher.toCorrect();
       if (!mounted) return;
       setState(() {
-        pieces = [for (final p in got.clips) if (p.id != _left?.id) p];
-        _of = got.of - (_left == null ? 0 : 1);
-        at = 0;
+        _order([for (final p in got) if (p.id != _left?.id) p]);
+        at = math.max(0, pieces!.indexWhere((p) => p.id == widget.from));
       });
       _show();
     } on ClassError catch (e) {
       if (mounted) setState(() => trouble = e.message);
     }
+  }
+
+  /// Which file a piece belongs to.
+  var _file = <String, Batch>{};
+
+  void _order(List<Piece> all) {
+    final files = batches(all);
+    pieces = [for (final b in files) ...b.open];
+    _file = {for (final b in files) for (final p in b.open) p.id: b};
+  }
+
+  /// To another piece; this one stays as it is, and so does what was written.
+  void _to(int i) {
+    if (pieces == null || i < 0 || i >= pieces!.length || i == at || _busy) return;
+    _note();
+    at = i;
+    _show();
+  }
+
+  void _note() {
+    final p = piece;
+    if (p == null || widget.only != null) return;
+    _text.text == (p.text ?? p.draft) ? teacher.drafts.remove(p.id) : teacher.drafts[p.id] = _text.text;
+  }
+
+  Future<void> _list() async {
+    _note();
+    unawaited(sound.stop());
+    final to = await openPage<Piece>(context, PiecesPage(at: piece));
+    if (!mounted || to == null) return;
+    final i = pieces!.indexWhere((p) => p.id == to.id);
+    if (i == at) return;
+    if (i >= 0) {
+      at = i;
+      return _show();
+    }
+    // It came in while this page was open.
+    setState(() => _order([to, ...pieces!]));
+    at = pieces!.indexWhere((p) => p.id == to.id);
+    _show();
   }
 
   void _show() {
@@ -416,7 +460,7 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
     _text
       ..doubt = {if (p != null) for (final i in p.doubt) if (i < words.length) words[i]}
       ..odd = const {}
-      ..text = p == null ? '' : p.text ?? p.draft;
+      ..text = p == null ? '' : teacher.drafts[p.id] ?? p.text ?? p.draft;
     trouble = null;
     unawaited(hear());
     if (mounted) setState(() {});
@@ -441,20 +485,18 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
 
   void _next() {
     if (widget.only != null) return Navigator.of(context).pop(true);
-    _sounds.forget(pieces![at]);
-    pieces!.removeAt(at);
-    _of--;
-    if (pieces!.isEmpty && _of > 0) {
-      _load();
-    } else {
-      _show();
-      if (pieces!.isEmpty && _done > 0) party(context);
-    }
+    final p = pieces!.removeAt(at);
+    _sounds.forget(p);
+    teacher.drafts.remove(p.id);
+    if (at >= pieces!.length) at = 0; // those that were passed over
+    _show();
+    if (pieces!.isEmpty && _done > 0) party(context);
   }
 
   Future<void> _send() async {
     final p = piece;
     if (p == null || _busy) return;
+    if (widget.only == null) return _sendOn(p);
     setState(() {
       _busy = true;
       trouble = null;
@@ -476,17 +518,54 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
     }
   }
 
+  static final _numbers = RegExp('[0-9۰-۹٠-٩]');
+
+  /// The next piece is there at once; this one goes to the server meanwhile,
+  /// and comes back only if something is wrong with it.
+  void _sendOn(Piece p) {
+    final text = _text.text, lang = _lang, place = at;
+    if (text.trim().isEmpty || _numbers.hasMatch(text)) {
+      setState(() => trouble = text.trim().isEmpty ? 'لومړی متن ولیکئ.' : 'عددونه په کلمو ولیکئ.');
+      return;
+    }
+    HapticFeedback.lightImpact();
+    _done++;
+    final room = teacher.room, of = teacher; // also when this page is left
+    of.writing[p.id] = () async {
+      try {
+        await room.write(p.id, text, lang);
+        of.drafts.remove(p.id);
+      } on ClassError catch (e) {
+        of.drafts[p.id] = text;
+        if (!mounted) return;
+        _note();
+        _done--;
+        pieces!.insert(at = math.min(place, pieces!.length), p);
+        _show();
+        setState(() {
+          _lang = lang;
+          trouble = e.message;
+        });
+      } finally {
+        unawaited(of.writing.remove(p.id));
+        if (!mounted) unawaited(of.refresh()); // the numbers on the first page
+      }
+    }();
+    _next();
+  }
+
   void _leave() {
     final p = piece;
     if (p == null || _busy) return;
     _leaveNow();
     _left = p;
+    _leftAt = at;
     _leaving = Timer(const Duration(seconds: 5), _leaveNow);
     if (widget.only != null) {
       _leaveNow();
       return Navigator.of(context).pop(true);
     }
-    toast(context, 'دا ټوټه پرېښودل شوه.', action: 'بېرته یې راوله', onAction: _bringBack);
+    toast(context, 'دا ټوټه پاکه شوه.', action: 'بېرته یې راوله', onAction: _bringBack);
     _next();
   }
 
@@ -495,8 +574,8 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
     if (p == null || !mounted) return;
     _leaving?.cancel();
     _left = null;
-    (pieces ??= []).insert(at = 0, p);
-    _of++;
+    _note();
+    (pieces ??= []).insert(at = math.min(_leftAt, pieces!.length), p);
     _show();
   }
 
@@ -519,6 +598,7 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
     _sounds.forget(p);
     final text = _text.text;
     pieces![at] = now!;
+    if (_file[p.id] case final b?) b.open[b.open.indexWhere((o) => o.id == p.id)] = now!;
     _cutting = false;
     unawaited(hear());
     _text.text = text;
@@ -541,10 +621,11 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
       child: Focus(
         autofocus: true,
         child: Stage(
-          widget.only != null || p == null ? 'متن سمول' : '${digits(_of)} ټوټې پاتې',
+          widget.only != null || p == null ? 'متن سمول' : '${digits(pieces!.length)} ټوټې پاتې',
           under: _done > 0 ? 'نن مو ${digits(_done)} ولېږلې' : null,
           tone: Tone.violet,
           actions: [
+            if (p != null && widget.only == null) Dot(Icons.format_list_numbered_rounded, key: const Key('list'), tip: 'ټولې ټوټې', onTap: _list),
             if (p != null && teacher.can('cut') && !_cutting)
               Dot(Icons.content_cut_rounded, tip: 'غږ لنډ کړئ', onTap: () {
                 _cut.value = (0, 1);
@@ -564,7 +645,7 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
                     ])
                   : Column(mainAxisSize: MainAxisSize.min, children: [
                       Row(children: [
-                        Expanded(flex: 2, child: Cta('پرېږدئ', key: const Key('clip-skip'), icon: Icons.delete_outline_rounded, kind: Kind.plain, onTap: _busy ? null : _leave)),
+                        Expanded(flex: 2, child: Cta('پاکه یې کړئ', key: const Key('clip-skip'), icon: Icons.delete_outline_rounded, kind: Kind.plain, onTap: _busy ? null : _leave)),
                         const SizedBox(width: 10),
                         Expanded(flex: 4, child: Cta('سم دی، ولېږئ', key: const Key('clip-send'), icon: Icons.check_rounded, busy: _busy, onTap: _send)),
                       ]),
@@ -580,6 +661,7 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
     final l = Look.of(context);
     final better = [for (final o in _odd) if (o.better != null) o], unknown = [for (final o in _odd) if (o.better == null) o.word];
     return Pages([
+      if (widget.only == null && !_cutting) _place(l, p),
       Swap(
         key: const Key('sound'),
         Leaf(
@@ -684,6 +766,32 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
         Padding(padding: const EdgeInsets.only(top: 14), child: Notice('ټکي لرونکې کلمې سمّاع ته روښانه نه وې. هغه ښه واورئ.', tone: Tone.amber, icon: Icons.lightbulb_outline_rounded)),
       Padding(padding: const EdgeInsets.only(top: 14), child: Notice(trouble, again: _sounds.has(p) ? null : hear)),
     ]);
+  }
+
+  /// Where one is: the file, the number in it, and the ways to its neighbours.
+  Widget _place(Look l, Piece p) {
+    final b = _file[p.id], n = b?.numberOf(p), of = b == null ? 0 : (p.places > 0 ? p.places : b.open.length);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(children: [
+        Dot(Icons.chevron_left_rounded, key: const Key('before'), tip: 'مخکینۍ ټوټه', size: 44, onTap: at > 0 ? () => _to(at - 1) : null),
+        Expanded(
+          child: InkWell(
+            key: const Key('where'),
+            borderRadius: BorderRadius.circular(16),
+            onTap: _list,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+              child: Column(children: [
+                Text(n == null ? 'ټوټه' : 'ټوټه ${digits(n)} له ${digits(of)}', style: l.title),
+                Text(b?.title ?? p.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: l.small),
+              ]),
+            ),
+          ),
+        ),
+        Dot(Icons.chevron_right_rounded, key: const Key('after'), tip: 'بله ټوټه', size: 44, onTap: at + 1 < pieces!.length ? () => _to(at + 1) : null),
+      ]),
+    );
   }
 
   Widget _empty() {

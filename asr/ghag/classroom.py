@@ -678,6 +678,19 @@ class Room:
                     notice=self.book.rule("notice"), trusted=self.believed(me), lines=self.unread(me),
                     waiting_for_me=len(self.book.of(None, "waiting")) if me == OWNER else 0)
 
+    def places(self, some: list[dict]) -> dict:
+        """The number each clip has in its file, and how many that file gave; those left out are counted too."""
+        with self.book.lock:
+            every, who = list(self.book.clips.values()), {c["who"] for c in some}
+        files = {}
+        for c in every:
+            if c["who"] in who and c["kind"] == "file":
+                rows = files.setdefault((c["who"], c["title"]), [])
+                if not rows or abs(c["made"] - rows[-1][0]["made"]) > 90:
+                    rows.append([])
+                rows[-1].append(c)
+        return {c["id"]: (i, len(one)) for rows in files.values() for one in rows for i, c in enumerate(one, 1)}
+
     def view(self, c: dict) -> dict:
         out = {k: c[k] for k in ("id", "who", "state", "seconds", "lang", "draft", "text", "kind", "title", "made", "sent", "note", "db", "change", "order", "doubt") if k in c}
         return out | dict(name=self.name_of(c["who"]))
@@ -705,7 +718,9 @@ class Room:
         elif sort:
             found.sort(key=dict(long=lambda c: -c["seconds"], short=lambda c: c["seconds"], changed=lambda c: -c.get("change", 0),
                                 noisy=lambda c: c["db"]).get(sort, when))
-        return dict(clips=[self.view(c) for c in found[first : first + min(n, 200)]], of=len(found), hours=hours(found))
+        some = found[first : first + min(n, 200)]
+        at = self.places(some)
+        return dict(clips=[self.view(c) | dict(zip(("place", "places"), at.get(c["id"], ()))) for c in some], of=len(found), hours=hours(found))
 
     def clip(self, me: str, key: str) -> dict:
         c = self.book.clips.get(key)

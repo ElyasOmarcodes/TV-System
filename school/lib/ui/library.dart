@@ -172,9 +172,8 @@ class _LibraryBodyState extends State<LibraryBody> with OneByOne {
         RefreshIndicator(
           onRefresh: _load,
           edgeOffset: topOf(context),
-          child: ListenableBuilder(
-            listenable: sound,
-            builder: (context, _) => ListView.builder(
+          child: Builder(
+            builder: (context) => ListView.builder(
               padding: EdgeInsets.fromLTRB(side, topOf(context), side, under(context) + widget.pad + (_chosen.isEmpty ? 0 : 90)),
               itemCount: 1 + (list == null || list.isEmpty ? 1 : list.length + (list.length < _of ? 1 : 0)),
               itemBuilder: (context, i) {
@@ -185,7 +184,10 @@ class _LibraryBodyState extends State<LibraryBody> with OneByOne {
                   WidgetsBinding.instance.addPostFrameCallback((_) => _load(more: true));
                   return const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator()));
                 }
-                return Rise(i > 12 ? 0 : i, key: ValueKey('$_turn-${list[i - 1].id}'), child: _row(context, l, i - 1, list[i - 1]));
+                return Rise(i > 12 ? 0 : i, key: ValueKey('$_turn-${list[i - 1].id}'), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  if (_newFile(i - 1)) _file(l, list[i - 1], first: i == 1),
+                  _on == list[i - 1].id ? ListenableBuilder(listenable: sound, builder: (context, _) => _row(context, l, i - 1, list[i - 1])) : _row(context, l, i - 1, list[i - 1]),
+                ]));
               },
             ),
           ),
@@ -265,6 +267,27 @@ class _LibraryBodyState extends State<LibraryBody> with OneByOne {
         if (trouble != null && pieces != null) Notice(trouble, again: _load),
       ]);
 
+  /// Whether another file begins here; only where the list is by time.
+  bool _newFile(int i) {
+    final p = pieces![i];
+    if (p.kind != 'file' || !const ['', 'new', 'old'].contains(_sort)) return i > 0 && pieces![i - 1].kind == 'file' && const ['', 'new', 'old'].contains(_sort);
+    return i == 0 || pieces![i - 1].kind != 'file' || pieces![i - 1].title != p.title || pieces![i - 1].who != p.who;
+  }
+
+  Widget _file(Look l, Piece p, {required bool first}) {
+    final (icon, tone) = sourceMark(p.kind);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(6, first ? 2 : 18, 6, 10),
+      child: Row(children: [
+        Icon(icon, size: 19, color: tone.word(l)),
+        const SizedBox(width: 8),
+        Flexible(child: Text(p.kind == 'file' ? p.title : p.source, maxLines: 1, overflow: TextOverflow.ellipsis, style: l.label)),
+        const SizedBox(width: 12),
+        Expanded(child: Divider(color: l.line)),
+      ]),
+    );
+  }
+
   Widget _row(BuildContext context, Look l, int i, Piece p) {
     final on = _on == p.id, picked = _chosen.contains(p.id), owner = teacher.me?.isOwner ?? false;
     final (name, icon, tone) = stateMark(p.state);
@@ -290,7 +313,7 @@ class _LibraryBodyState extends State<LibraryBody> with OneByOne {
                   child: Text([if (owner) p.name, '${digits(p.seconds.round())} ث', languages[p.lang], if (p.sent != null) whenWas(p.sent)].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: l.small),
                 ),
               ]),
-              if (on) Padding(padding: const EdgeInsets.only(top: 8), child: Meter(sound.at, tall: 4)),
+              if (on) Padding(padding: const EdgeInsets.only(top: 8), child: ValueListenableBuilder(valueListenable: sound.where, builder: (context, v, _) => Meter(v, tall: 4))),
               if (p.note != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text('مدیر: ${p.note}', style: l.small.copyWith(color: l.no, fontWeight: FontWeight.w500))),
             ]),
           ),

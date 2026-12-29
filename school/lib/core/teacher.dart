@@ -76,6 +76,22 @@ class Teacher extends ChangeNotifier {
   /// Whether the server knows how to do this. One that is older does not.
   bool can(String what) => me?.can.contains(what) ?? false;
 
+  /// The owner sees the work of everybody; this is only their own.
+  String? get myself => me?.isOwner ?? false ? 'owner' : null;
+
+  /// Texts that were begun and not sent, by clip: one may look at another
+  /// clip and come back.
+  final drafts = <String, String>{};
+
+  /// Corrections on their way to the server.
+  final writing = <String, Future<void>>{};
+
+  /// What is still to be corrected, without what is on its way.
+  Future<List<Piece>> toCorrect() async {
+    await Future.wait(writing.values.toList());
+    return [for (final p in await room.open(who: myself)) if (!writing.containsKey(p.id)) p];
+  }
+
   Timer? _looking;
 
   /// Asks now and then whether something new has come.
@@ -95,6 +111,7 @@ class Teacher extends ChangeNotifier {
     _room = null;
     me = null;
     trouble = null;
+    drafts.clear();
     tell();
   }
 

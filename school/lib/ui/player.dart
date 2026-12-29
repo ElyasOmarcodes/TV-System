@@ -106,7 +106,7 @@ class _ListenState extends State<Listen> {
             onHorizontalDragStart: _wave == null ? null : (d) => _touch(d.localPosition.dx, box.maxWidth, down: true),
             onHorizontalDragUpdate: _wave == null ? null : (d) => _touch(d.localPosition.dx, box.maxWidth),
             child: ListenableBuilder(
-              listenable: Listenable.merge([s, widget.cut]),
+              listenable: Listenable.merge([s, s.where, widget.cut]),
               builder: (context, _) => TweenAnimationBuilder<double>(
                 key: ValueKey(_wave.hashCode),
                 tween: Tween(begin: 0, end: _wave == null ? 0 : 1),
