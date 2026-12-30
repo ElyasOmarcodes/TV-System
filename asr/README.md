@@ -116,6 +116,7 @@
 | `notebooks/kaggle_tpu.ipynb` | قوي روزنه، د وړیا TPU لپاره |
 | `notebooks/kaggle_train.ipynb` | همدا روزنه د وړیا GPU لپاره |
 | `notebooks/kaggle_hear.ipynb` | یوازې د راډیو ثبتونه لیکي (GPU)؛ موډل نه روزي |
+| `notebooks/kaggle_compare.ipynb` | همدا پرتله په Kaggle کې، چې پاڼه بندولی شئ |
 | `notebooks/colab_compare.ipynb` | په Google Colab کې سمّاع له نورو موډلونو سره پرتله کوي؛ هېڅ نه روزي |
 | `notebooks/kaggle_space.ipynb` | روزل شوی موډل په یوه تڼۍ Hugging Face ته وړي |
 

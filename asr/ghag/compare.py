@@ -1,6 +1,6 @@
 """Which model writes Pashto best? The same clips for all of them, one model after the other.
 
-    python -u -m ghag.compare        # any machine with one graphics card, such as the free Colab
+    python -u -m ghag.compare        # any machine with one graphics card, such as Kaggle's or the free Colab
 
 It trains nothing and changes no model. The clips are tests that ours was not trained on: sentences read
 aloud (FLEURS) and free speech in three kinds of Pashto (Omnilingual). The table goes to the private
@@ -57,7 +57,7 @@ def main(argv=None):
     if not os.environ.get("HF_TOKEN"):
         raise SystemExit("HF_TOKEN نشته.")
     if "GPU " not in subprocess.run("nvidia-smi -L", shell=True, capture_output=True, text=True).stdout:
-        raise SystemExit("دلته GPU نشته. Runtime → Change runtime type → T4 GPU وټاکئ او بیا یې وچلوئ.")
+        raise SystemExit("دلته GPU نشته. په Kaggle کې Accelerator → GPU T4 x2، په Colab کې Runtime → Change runtime type → T4 GPU وټاکئ او بیا یې وچلوئ.")
     os.environ |= dict(HF_HUB_DISABLE_PROGRESS_BARS="1", TOKENIZERS_PARALLELISM="false", HF_HOME=str(a.work / "hf"))
     from huggingface_hub import HfApi, snapshot_download
 

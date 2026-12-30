@@ -145,6 +145,23 @@ sh(f'{{sys.executable}} -m pip install -q -e . tiktoken sentencepiece protobuf')
 ]
 
 
+COMPARE = [
+    ("md", """# سمّاع — کوم موډل پښتو تر ټولو سمه لیکي؟
+
+دا کتابچه هېڅ موډل **نه روزي** او هېڅ نه بدلوي. سمّاع، درې پښتو Whisper موډلونه او SeamlessM4T پر **هماغو غږونو** ازمويي. په شا کې چلېږي: پاڼه بندولی شئ.
+
+**مخکې له پیله:**
+
+1. `Session options` → `Accelerator` → **GPU T4 x2**، او `Internet` → **On**.
+2. `Add-ons` → `Secrets` → د `HF_TOKEN` مخې ته نښه ولګوئ.
+3. `Save Version` → **Save & Run All (Commit)** → `Save`.
+
+جدول د لاګ په پای کې دی، او ستاسو په شخصي Hugging Face کې هم خوندي کېږي (`ghag-radio`)."""),
+    ("code", START + """sh(f'{sys.executable} -m pip install -q -e . tiktoken sentencepiece protobuf')"""),
+    ("code", """sh(f'{sys.executable} -u -m ghag.compare')"""),
+]
+
+
 def notebook(name: str, parts: list, accelerator: str | None = None):
     cells = []
     for i, (kind, text) in enumerate(parts):
@@ -165,3 +182,4 @@ if __name__ == "__main__":
     notebook("kaggle_space.ipynb", SPACE)
     notebook("kaggle_radio.ipynb", RADIO)
     notebook("colab_compare.ipynb", COLAB, "GPU")
+    notebook("kaggle_compare.ipynb", COMPARE, "GPU")
