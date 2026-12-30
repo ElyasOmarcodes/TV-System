@@ -156,14 +156,16 @@ class _OwnerHomeState extends State<OwnerHome> with Asks<OwnerHome, _Now> {
     Hero2 hero(String say, [String? more, String? action, IconData? icon, Place? to, Widget? side]) =>
         Hero2(above: hello, say: say, more: more, action: action, icon: icon, onTap: to == null ? null : () => widget.go(to), side: side);
     if (v == null) return hero(trouble == null ? 'ستاسو ښوونځی پرانیستل کېږي…' : 'ښوونځي ته ونه رسېدو');
-    final t = v.training, run = t.running, wait = t.waiting;
+    final t = v.training, run = t.running;
+    // What other judges have now is theirs.
+    final wait = _teacher.can('queue') ? me?.toJudge ?? t.waiting : t.waiting;
     final part = t.goal == 0 ? 0.0 : t.fresh.hours / t.goal;
     final ring = _HeroRing(part, '${digits((part * 100).clamp(0, 999).round())}٪', 'د روزنې هدف');
-    if (v.people.every((p) => p.invite == null) && wait == 0 && t.fresh.clips == 0 && run == null) {
+    if (v.people.every((p) => p.isOwner) && wait == 0 && t.fresh.clips == 0 && run == null) {
       return hero('لومړی خپل ملګري ور وبولئ', 'هر یو ته بلنه لېږئ. د هغوی کار بیا همدلته راځي.', 'کس ورزیات کړئ', Icons.person_add_rounded, Place.people);
     }
-    if (run != null && run.state != 'training') {
-      return hero(run.state == 'stopped' ? 'روزنه نیمایي کې ودرېده' : 'روزنه چمتو ده. په کېګل کې یې پیل کړئ.', '${howLong(run.hours)} منل شوی غږ پکې دی.', 'ګامونه وګورئ', Icons.rocket_launch_rounded, Place.training);
+    if (run != null && run.state != 'training' && (wait == 0 || run.state == 'stopped')) {
+      return hero(run.state == 'stopped' ? 'روزنه نیمایي کې ودرېده' : '${packName(run.n)} چمتو ده. په کېګل کې یې پیل کړئ.', '${howLong(run.hours)} منل شوی غږ پکې دی. نوي غږونه د راتلونکې بستې لپاره راټولېږي.', 'ګامونه وګورئ', Icons.rocket_launch_rounded, Place.training);
     }
     if (wait > 0) return hero('${digits(wait)} ټوټې کتنې ته په تمه دي', null, 'کتنه پیل کړئ', Icons.headphones_rounded, Place.review, ring);
     if (run != null) return hero('سمّاع همدا اوس زده کړه کوي', 'پیل: ${whenWas(run.started)}. شاوخوا ۱۱ ساعته وخت نیسي.', 'وګورئ', Icons.school_rounded, Place.training);
@@ -187,7 +189,7 @@ class _OwnerHomeState extends State<OwnerHome> with Asks<OwnerHome, _Now> {
           load: load,
           builder: (context, v) {
             final l = Look.of(context), t = v.training, o = v.all, me = _teacher.me;
-            final others = [for (final p in v.people) if (p.invite != null) p];
+            final others = [for (final p in v.people) if (!p.isOwner) p];
             final hours = o?.yes.hours ?? t.fresh.hours + t.learnt;
             final wide = MediaQuery.sizeOf(context).width >= 1100;
             Widget pair(Widget a, Widget? b, {int fa = 3, int fb = 2}) => b == null
@@ -215,12 +217,12 @@ class _OwnerHomeState extends State<OwnerHome> with Asks<OwnerHome, _Now> {
               ]),
               const Part('څه به کوئ؟'),
               Grid(least: 150, children: [
-                Tile(Icons.headphones_rounded, Tone.coral, 'کتنه', t.waiting == 0 ? 'اوس څه نشته' : 'واورئ، ومنئ یا رد کړئ', key: const Key('open-review'), badge: t.waiting, onTap: () => widget.go(Place.review)),
+                Tile(Icons.headphones_rounded, Tone.coral, 'کتنه', t.waiting == 0 ? 'اوس څه نشته' : 'واورئ، ومنئ یا رد کړئ', key: const Key('open-review'), badge: _teacher.can('queue') ? me?.toJudge ?? t.waiting : t.waiting, onTap: () => widget.go(Place.review)),
                 Tile(Icons.groups_rounded, Tone.sky, 'کسان', others.isEmpty ? 'ملګري ور وبولئ' : 'بلنې، کار او واک', key: const Key('open-people'), onTap: () => widget.go(Place.people)),
-                Tile(Icons.rocket_launch_rounded, Tone.violet, 'روزنه', '${howLong(t.fresh.hours)} له ${digits(t.goal.round())} ساعتو', key: const Key('open-training'), onTap: () => widget.go(Place.training)),
+                Tile(Icons.rocket_launch_rounded, Tone.violet, 'روزنه', 'راتلونکې بسته: ${howLong(t.fresh.hours)}', key: const Key('open-training'), onTap: () => widget.go(Place.training)),
                 Tile(Icons.mic_rounded, Tone.rose, 'زما ښوونه', (me?.open.clips ?? 0) > 0 ? '${digits(me!.open.clips)} ټوټې سمول غواړي' : 'غږ، جملې، فایل، راډیو', key: const Key('open-work'), badge: me?.open.clips ?? 0, onTap: () => widget.go(Place.teach)),
                 Tile(Icons.library_music_rounded, Tone.leaf, 'کتابتون', 'ټول غږونه، په لټون', key: const Key('open-library'), onTap: () => widget.go(Place.library)),
-                Tile(Icons.menu_book_rounded, Tone.amber, 'جملې', o == null || o.lines == 0 ? 'د لوستلو جملې راوړئ' : '${digits(o.lines)} جملې د لوستلو لپاره', key: const Key('open-lines'), onTap: () => widget.go(Place.lines)),
+                if (_teacher.may(Right.lines)) Tile(Icons.menu_book_rounded, Tone.amber, 'جملې', o == null || o.lines == 0 ? 'د لوستلو جملې راوړئ' : '${digits(o.lines)} جملې د لوستلو لپاره', key: const Key('open-lines'), onTap: () => widget.go(Place.lines)),
                 Tile(Icons.auto_awesome_rounded, Tone.orchid, 'سمّاع وازمویئ', 'خبرې وکړئ، دی یې لیکي', key: const Key('open-try'), onTap: () => widget.go(Place.trial)),
                 Tile(Icons.settings_rounded, Tone.slate, 'تنظیمات', 'بڼه، غږ او قواعد', key: const Key('open-settings'), onTap: () => widget.go(Place.settings)),
               ]),
@@ -388,7 +390,7 @@ class _WorkerHomeState extends State<WorkerHome> {
               ]),
             );
             final mine = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Tally(waiting: me.waiting, yes: me.yes, no: me.no, onTap: (state) => _to(LibraryPage('زما کار', start: Search(states: [state])))),
+              Tally(waiting: me.waiting, yes: me.yes, no: me.no, onTap: (state) => _to(LibraryPage('زما کار', start: Search(states: [state], who: _teacher.myself)))),
               if (me.yes.langs.isNotEmpty) ...[
                 const SizedBox(height: 16),
                 Leaf(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Text('منل شوی غږ', style: l.title), const SizedBox(height: 14), Shares.tongues(l, me.yes)])),
@@ -403,18 +405,21 @@ class _WorkerHomeState extends State<WorkerHome> {
                   padding: const EdgeInsets.only(bottom: 16),
                   child: Leaf(
                     pad: EdgeInsets.zero,
-                    child: Row2(icon: Icons.reply_rounded, tone: Tone.rose, title: '${digits(me.no.clips)} ټوټې بېرته راغلې', text: 'دلیل یې وګورئ او سمې یې کړئ', onTap: () => _to(const LibraryPage('بېرته راغلې', start: Search(states: ['no'])))),
+                    child: Row2(icon: Icons.reply_rounded, tone: Tone.rose, title: '${digits(me.no.clips)} ټوټې بېرته راغلې', text: 'دلیل یې وګورئ او سمې یې کړئ', onTap: () => _to(LibraryPage('بېرته راغلې', start: Search(states: const ['no'], who: _teacher.myself)))),
                   ),
                 ),
               Grid(least: 150, children: [
-                if (!me.isOwner && me.judges) Tile(Icons.fact_check_rounded, Tone.coral, 'کتنه', me.toJudge > 0 ? 'د نورو ټوټې واورئ او ومنئ' : 'اوس څه په تمه نه دي', key: const Key('judge'), badge: me.toJudge, onTap: () => _to(const JudgePage())),
+                if (!widget.own && me.may(Right.judge)) Tile(Icons.fact_check_rounded, Tone.coral, 'کتنه', me.toJudge > 0 ? 'د نورو ټوټې واورئ او ومنئ' : 'اوس څه په تمه نه دي', key: const Key('judge'), badge: me.toJudge, onTap: () => _teacher.can('queue') ? widget.go(Place.review) : _to(const JudgePage())),
+                if (!widget.own && me.may(Right.people)) Tile(Icons.groups_rounded, Tone.sky, 'کسان', 'بلنې او د هر چا کار', key: const Key('open-people'), onTap: () => widget.go(Place.people)),
+                if (!widget.own && me.may(Right.train)) Tile(Icons.rocket_launch_rounded, Tone.violet, 'روزنه', 'بستې او پایلې', key: const Key('open-training'), onTap: () => widget.go(Place.training)),
+                if (!widget.own && me.may(Right.lines)) Tile(Icons.library_add_rounded, Tone.amber, 'د جملو لېست', 'د لوستلو جملې راوړئ', key: const Key('open-lines'), onTap: () => widget.go(Place.lines)),
                 if (me.open.clips > 0) Tile(Icons.edit_note_rounded, Tone.violet, 'متن سم کړئ', 'د هر فایل ټوټې، په لېست کې', key: const Key('correct'), badge: me.open.clips, onTap: () => _to(const PiecesPage())),
                 Tile(Icons.mic_rounded, Tone.rose, 'غږ ثبت کړئ', 'خپلې خبرې، په خپله لهجه', key: const Key('record-open'), onTap: () => _to(const RecordPage())),
                 if (_teacher.can('read')) Tile(Icons.menu_book_rounded, Tone.amber, 'جملې ولولئ', me.lines > 0 ? '${digits(me.lines)} نوې جملې' : 'یا خپل متن راوړئ', key: const Key('read-open'), onTap: () => _to(const ReadPage())),
                 Tile(Icons.audio_file_rounded, Tone.sea, 'فایل راوړئ', 'مرکه، بیان، خبر یا ویډیو', key: const Key('files-open'), onTap: () => _to(const FilesPage())),
                 if (me.radio) Tile(Icons.radio_rounded, Tone.sky, 'د راډیو غږونه', 'لنډې ټوټې چې چمتو دي', key: const Key('radio'), onTap: () => bringRadio(context, _teacher)),
-                if (_teacher.can('try') && !me.isOwner) Tile(Icons.auto_awesome_rounded, Tone.orchid, 'سمّاع وازمویئ', 'خبرې وکړئ، دی یې لیکي', key: const Key('open-try'), onTap: () => _to(const TryPage())),
-                if (!me.isOwner) Tile(Icons.library_music_rounded, Tone.leaf, 'زما ټولې ټوټې', 'لټون او اورېدل', key: const Key('open-library'), onTap: () => widget.go(Place.library)),
+                if (_teacher.can('try') && !widget.own) Tile(Icons.auto_awesome_rounded, Tone.orchid, 'سمّاع وازمویئ', 'خبرې وکړئ، دی یې لیکي', key: const Key('open-try'), onTap: () => _to(const TryPage())),
+                if (!widget.own) Tile(Icons.library_music_rounded, Tone.leaf, me.may(Right.people) ? 'کتابتون' : 'زما ټولې ټوټې', 'لټون او اورېدل', key: const Key('open-library'), onTap: () => widget.go(Place.library)),
               ]),
               if (done == 0) const _How() else const Part('زما کار'),
               if (done > 0)

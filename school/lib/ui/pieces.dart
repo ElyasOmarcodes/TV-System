@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,9 +9,11 @@ import '../core/batch.dart';
 import '../core/class_room.dart';
 import '../core/clip_sound.dart';
 import '../core/mixed.dart';
+import '../core/said.dart';
 import '../core/teacher.dart';
 import 'files.dart';
 import 'kit.dart';
+import 'lit.dart';
 import 'look.dart';
 import 'motion.dart';
 import 'player.dart';
@@ -57,13 +60,17 @@ class Marks extends StatelessWidget {
   }
 }
 
-/// A text with the words marked that somebody changed.
+/// A text with the words marked that somebody changed. While it is heard the
+/// word that is said is lit; a word that is touched is heard.
 class Marked extends StatelessWidget {
-  const Marked(this.text, this.draft, {super.key, this.lang = 'ps', this.style});
+  const Marked(this.text, this.draft, {super.key, this.lang = 'ps', this.style, required this.sound, required this.said, required this.seconds});
   final String text;
   final String draft;
   final String lang;
   final TextStyle? style;
+  final ClipSound sound;
+  final ValueListenable<Said?> said;
+  final double seconds;
 
   @override
   Widget build(BuildContext context) {
@@ -75,37 +82,79 @@ class Marked extends StatelessWidget {
     ];
     final mark = changed(draft.split(space), [for (final (w, _) in runs) w]);
     final on = TextStyle(background: Paint()..color = l.marker);
-    return Text.rich(
-      TextSpan(children: [
-        for (final (i, (w, tongue)) in runs.indexed) ...[
-          TextSpan(text: w, style: (mark[i] ? on : const TextStyle()).copyWith(color: tongue == lang ? null : tongueTone(tongue).word(l))),
-          const TextSpan(text: ' '),
-        ],
-      ]),
-      textDirection: way(lang),
-      style: style ?? l.script,
+    final from = <int>[];
+    var long = 0;
+    for (final (w, _) in runs) {
+      from.add(long);
+      long += w.length + 1;
+    }
+    return Lit(
+      sound: sound,
+      said: said,
+      seconds: seconds,
+      text: runs.map((r) => r.$1).join(' '),
+      touch: true,
+      builder: (context, now) => Text.rich(
+        TextSpan(children: [
+          for (final (i, (w, tongue)) in runs.indexed) ...[
+            if (now != null && now.start == from[i])
+              TextSpan(text: w, style: TextStyle(color: l.onKey))
+            else
+              TextSpan(text: w, style: (mark[i] ? on : const TextStyle()).copyWith(color: tongue == lang ? null : tongueTone(tongue).word(l))),
+            const TextSpan(text: ' '),
+          ],
+        ]),
+        textDirection: way(lang),
+        style: style ?? l.script,
+      ),
     );
   }
 }
 
-/// Sounds of clips, fetched before they are needed.
+/// Sounds of clips and the times of their words, fetched before they are
+/// needed.
 class _Sounds {
-  _Sounds(this.room);
-  final ClassRoom room;
+  _Sounds(this.teacher);
+  final Teacher teacher;
+  late final ClassRoom room = teacher.room;
   final _have = <String, Future<Uint8List>>{};
+  final _times = <String, Future<List<int>>>{};
 
   Future<Uint8List> of(Piece p) => _have.putIfAbsent(p.id, () => room.hear(p.id, p.seconds)..ignore());
 
-  void soon(Iterable<Piece> next) => next.forEach(of);
+  /// The times of the words, if the server can tell them.
+  Future<Said?> said(Piece p) async {
+    if (p.at != null || !teacher.can('words')) return Said.of(p.draft, p.at);
+    try {
+      return Said.of(p.draft, await _times.putIfAbsent(p.id, () => room.times(p.id)..ignore()));
+    } on ClassError catch (_) {
+      unawaited(_times.remove(p.id));
+      return null;
+    }
+  }
+
+  void soon(Iterable<Piece> next) {
+    for (final p in next) {
+      of(p);
+      said(p).ignore();
+    }
+  }
+
   bool has(Piece p) => _have.containsKey(p.id);
-  void forget(Piece p) => _have.remove(p.id);
+  void forget(Piece p) {
+    _have.remove(p.id);
+    _times.remove(p.id);
+  }
 }
 
 /// What the pages of clips share: one after another, and its sound.
 mixin OneByOne<T extends StatefulWidget> on State<T> {
   late final Teacher teacher = Scope.of(context).teacher;
   late final sound = ClipSound(enabled: Scope.of(context).sound, speed: teacher.keep.speed.value, loop: teacher.keep.loop.value);
-  late final _sounds = _Sounds(teacher.room);
+  late final _sounds = _Sounds(teacher);
+
+  /// When the words of the clip that is shown are said.
+  final said = ValueNotifier<Said?>(null);
 
   List<Piece>? pieces;
   int at = 0;
@@ -126,7 +175,14 @@ mixin OneByOne<T extends StatefulWidget> on State<T> {
   @override
   void dispose() {
     sound.dispose();
+    said.dispose();
     super.dispose();
+  }
+
+  Future<void> _follow(Piece p, Uint8List flac) async {
+    said.value = Said.of(p.draft, p.at) ?? Said.guess(p.draft, flac, p.seconds);
+    final exact = await _sounds.said(p);
+    if (exact != null && mounted && piece?.id == p.id) said.value = exact;
   }
 
   Future<void> hear({bool? play}) async {
@@ -137,6 +193,7 @@ mixin OneByOne<T extends StatefulWidget> on State<T> {
       trouble = null;
       flac = null;
     });
+    said.value = null;
     unawaited(sound.stop());
     try {
       final got = await _sounds.of(p);
@@ -145,6 +202,7 @@ mixin OneByOne<T extends StatefulWidget> on State<T> {
         hearing = false;
         flac = got;
       });
+      unawaited(_follow(p, got));
       await sound.open(got, play: play ?? teacher.keep.autoplay.value);
       _sounds.soon(pieces!.skip(at + 1).take(3));
     } on ClassError catch (e) {
@@ -197,12 +255,12 @@ class _PieceSheetState extends State<_PieceSheet> with OneByOne {
       if (said == null) return;
       why = said;
     }
-    if (mounted && await attempt(context, () => teacher.room.judge(ids: [widget.p.id], yes: yes, note: why)) && mounted) Navigator.pop(context, true);
+    if (mounted && await judgeNow(context, teacher, ids: [widget.p.id], yes: yes, note: why) && mounted) Navigator.pop(context, true);
   }
 
   Future<void> _edit() async {
     unawaited(sound.stop());
-    final done = await openPage<bool>(context, CorrectPage(only: widget.p));
+    final done = await openPage<bool>(context, CorrectPage(only: widget.p, judging: !(teacher.me?.isOwner ?? false) && !const [null, ''].contains(teacher.me?.id) && teacher.me!.id != widget.p.who));
     if (done == true && mounted) Navigator.pop(context, true);
   }
 
@@ -213,13 +271,18 @@ class _PieceSheetState extends State<_PieceSheet> with OneByOne {
 
   @override
   Widget build(BuildContext context) {
-    final l = Look.of(context), p = widget.p, owner = teacher.me?.isOwner ?? false, mine = owner || p.state != 'yes';
+    final l = Look.of(context), p = widget.p, me = teacher.me, owner = me?.isOwner ?? false;
+    final own = me == null || me.id.isEmpty || p.who == me.id, all = owner || teacher.may(Right.people);
+    // While somebody else judges it, it is theirs.
+    final busy = p.state == 'waiting' && p.busy != null && p.busy!.id != me?.id ? p.busy : null;
+    final judge = busy == null && p.state != 'open' && (owner || (teacher.may(Right.judge) && !own && p.state == 'waiting'));
+    final mine = busy == null && (owner || (own && p.state != 'yes') || judge);
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(20, 10, 20, 18 + MediaQuery.viewPaddingOf(context).bottom),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Center(child: Container(width: 44, height: 5, decoration: ShapeDecoration(color: l.line, shape: const StadiumBorder()))),
         const SizedBox(height: 16),
-        if (owner)
+        if (all)
           Padding(
             padding: const EdgeInsets.only(bottom: 14),
             child: Row(children: [
@@ -232,7 +295,7 @@ class _PieceSheetState extends State<_PieceSheet> with OneByOne {
         listen,
         const SizedBox(height: 10),
         Notice(trouble, again: hear),
-        SelectionArea(child: Marked(p.raw ?? p.draft, p.draft, lang: p.lang)),
+        SelectionArea(child: Marked(p.raw ?? p.draft, p.draft, lang: p.lang, sound: sound, said: said, seconds: p.seconds)),
         if (p.text != null && p.text != p.draft) ...[
           const SizedBox(height: 4),
           Text('سمّاع لیکلي وو: ${p.draft}', textDirection: way(p.lang), style: l.small.copyWith(fontSize: 14.5)),
@@ -240,8 +303,10 @@ class _PieceSheetState extends State<_PieceSheet> with OneByOne {
         const SizedBox(height: 12),
         Marks(p, state: true),
         if (p.note != null) Padding(padding: const EdgeInsets.only(top: 12), child: Notice('مدیر ویلي: ${p.note}', tone: Tone.amber)),
+        if (busy != null)
+          Padding(padding: const EdgeInsets.only(top: 12), child: Notice('همدا اوس یې ${busy.name} ګوري. پرېکړه به هغه وکړي.', tone: Tone.sky, icon: Icons.headphones_rounded)),
         const SizedBox(height: 18),
-        if (owner && p.state != 'open') ...[
+        if (judge) ...[
           Row(children: [
             if (p.state != 'no') Expanded(child: Cta('رد', icon: Icons.close_rounded, kind: Kind.soft, tone: Tone.rose, onTap: () => _judge(false))),
             if (p.state == 'waiting') const SizedBox(width: 10),
@@ -260,11 +325,30 @@ class _PieceSheetState extends State<_PieceSheet> with OneByOne {
               if (context.mounted) Navigator.pop(context, false);
             }),
           ),
-          if (mine) ...[const SizedBox(width: 10), Dot(Icons.delete_outline_rounded, tip: 'پاکه یې کړئ', size: 50, ground: l.sunk, color: l.no, onTap: _drop)],
+          if (mine && (owner || own)) ...[const SizedBox(width: 10), Dot(Icons.delete_outline_rounded, tip: 'پاکه یې کړئ', size: 50, ground: l.sunk, color: l.no, onTap: _drop)],
         ]),
       ]),
     );
   }
+}
+
+/// Why a yes or no came too late.
+String tooLate(Late l) => switch (l.what) {
+      'busy' => 'دا ټوټه همدا اوس ${l.name} ګوري. پرېکړه به هغه وکړي.',
+      'yes' => 'دا ټوټه ${l.name} دمخه منلې وه. څه بدل نه شول.',
+      'no' => 'دا ټوټه ${l.name} دمخه رد کړې وه. څه بدل نه شول.',
+      _ => '${l.name} دا متن بیا سم کړی دی. نوی متن به بیا درشي.',
+    };
+
+/// Judges, and says so when somebody else was faster. False: nothing was done.
+Future<bool> judgeNow(BuildContext context, Teacher teacher, {List<String> ids = const [], String? who, required bool yes, String note = ''}) async {
+  ({int clips, List<Late> late})? got;
+  if (!await attempt(context, () async => got = await teacher.room.judge(ids: ids, who: who, yes: yes, note: note))) return false;
+  final late = got!.late;
+  if (late.isNotEmpty && context.mounted) {
+    toast(context, late.length == 1 && got!.clips == 0 ? tooLate(late.single) : '${digits(got!.clips)} ټوټې وشوې. ${digits(late.length)} نورې بل کتونکی ګوري، نو پر خپل ځای پاتې شوې.', icon: Icons.groups_rounded);
+  }
+  return got!.clips > 0;
 }
 
 /// Why a text is sent back. Null: not at all.
@@ -304,6 +388,16 @@ class Paper extends TextEditingController {
   void mark({Set<String>? doubt, Set<String>? odd}) {
     this.doubt = doubt ?? this.doubt;
     this.odd = odd ?? this.odd;
+    notifyListeners();
+  }
+
+  /// The word that is heard now, and its colour.
+  TextRange? _lit;
+  Color litColor = Colors.white;
+
+  set lit(TextRange? r) {
+    if (r == _lit) return;
+    _lit = r;
     notifyListeners();
   }
 
@@ -374,16 +468,18 @@ class Paper extends TextEditingController {
 
   @override
   TextSpan buildTextSpan({required BuildContext context, TextStyle? style, required bool withComposing}) {
-    if (doubt.isEmpty && odd.isEmpty && !mixed) return super.buildTextSpan(context: context, style: style, withComposing: withComposing);
+    final lit = _lit != null && _lit!.end <= text.length ? _lit : null;
+    if (doubt.isEmpty && odd.isEmpty && !mixed && lit == null) return super.buildTextSpan(context: context, style: style, withComposing: withComposing);
     final spans = <TextSpan>[];
     var from = 0;
     void add(int a, int b, TextStyle? s) {
       while (a < b) {
         var j = a;
-        while (j < b && _of[j] == _of[a]) {
+        bool on(int i) => lit != null && i >= lit.start && i < lit.end;
+        while (j < b && _of[j] == _of[a] && on(j) == on(a)) {
           j++;
         }
-        final tongue = _of[a] == null ? null : paint?.call(_of[a]!);
+        final tongue = on(a) ? TextStyle(color: litColor) : (_of[a] == null ? null : paint?.call(_of[a]!));
         spans.add(TextSpan(text: text.substring(a, j), style: tongue?.merge(s) ?? s));
         a = j;
       }
@@ -466,6 +562,7 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
   List<({String word, String? better})> _odd = const [];
   Timer? _spelling;
   String _spelt = '';
+  String? _typed;
 
   @override
   void initState() {
@@ -571,6 +668,7 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
     if (p != null) _lang = begun?.lang ?? p.lang;
     _odd = const [];
     _spelt = '';
+    _typed = null;
     _cutting = false;
     final words = (p?.draft ?? '').split(' ');
     _text
@@ -582,7 +680,14 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
     if (mounted) setState(() {});
   }
 
+  /// The field also tells of every word that is lit.
   void _changed() {
+    if (_text.text == _typed) return;
+    _typed = _text.text;
+    _spellSoon();
+  }
+
+  void _spellSoon() {
     if (!teacher.can('spell') || _lang == 'en' || _text.text == _spelt) return;
     _spelling?.cancel();
     _spelling = Timer(const Duration(milliseconds: 700), _spell);
@@ -734,6 +839,7 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
     _text
       ..doubtColor = l.dark ? Tone.amber.light : Tone.amber.deep
       ..oddColor = l.no
+      ..litColor = l.onKey
       ..paint = (lang) => TextStyle(color: tongueTone(lang).word(l), backgroundColor: tongueTone(lang).veil(l));
     final settled = p != null && p.state == 'yes' && !widget.judging && !(teacher.me?.isOwner ?? false);
     final keys = MediaQuery.sizeOf(context).width >= 760;
@@ -817,29 +923,37 @@ class _CorrectPageState extends State<CorrectPage> with OneByOne {
           Pick<String>(value: _lang, of: tongues(), tone: Tone.violet, onPick: (v) {
             setState(() => _lang = v);
             _spelt = '';
-            _changed();
+            _spellSoon();
           }),
           if (_brushes.length > 1) _several(l),
           const SizedBox(height: 10),
-          TextField(
-            key: const Key('clip-text'),
-            controller: _text,
-            focusNode: _focus,
-            minLines: 3,
-            maxLines: null,
-            textDirection: way(_lang),
-            style: l.script,
-            autocorrect: false,
-            scrollPadding: const EdgeInsets.fromLTRB(20, 100, 20, 70),
-            decoration: InputDecoration(
-              hintText: 'هر څه چې اورئ، هماغه ولیکئ…',
-              hintStyle: l.script.copyWith(color: l.faint),
-              filled: false,
-              isCollapsed: true,
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              contentPadding: const EdgeInsets.fromLTRB(6, 6, 6, 10),
+          ValueListenableBuilder(
+            valueListenable: _text,
+            builder: (context, v, field) => Lit(sound: sound, said: said, seconds: p.seconds, text: v.text, builder: (context, now) {
+              // After this picture: the field may not change while it is built.
+              if (now != _text._lit) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _text.lit = now : null);
+              return field!;
+            }),
+            child: TextField(
+              key: const Key('clip-text'),
+              controller: _text,
+              focusNode: _focus,
+              minLines: 3,
+              maxLines: null,
+              textDirection: way(_lang),
+              style: l.script,
+              autocorrect: false,
+              scrollPadding: const EdgeInsets.fromLTRB(20, 100, 20, 70),
+              decoration: InputDecoration(
+                hintText: 'هر څه چې اورئ، هماغه ولیکئ…',
+                hintStyle: l.script.copyWith(color: l.faint),
+                filled: false,
+                isCollapsed: true,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                contentPadding: const EdgeInsets.fromLTRB(6, 6, 6, 10),
+              ),
             ),
           ),
           _keys(l, _letters[_lang]!, l.sunk),

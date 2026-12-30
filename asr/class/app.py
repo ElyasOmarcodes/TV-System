@@ -21,6 +21,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from ghag import SAMPLE_RATE
+from ghag.align import follow
 from ghag.classroom import Room, asks_hub, owner_name
 from ghag.door import door
 from ghag.hear import write
@@ -64,7 +65,7 @@ def folder(name: str, default: str) -> str | None:
 HOST = os.getenv("SPACE_HOST", "").split(",")[0]
 OWNER = owner_name()
 room = Room(os.getenv("CLASS_DIR", "/data"), write_down, OWNER, asks_hub(OWNER), radio=folder("RADIO_DIR", "/radio"),
-            runs=folder("RUNS_DIR", "/ghag"), host=HOST)
+            runs=folder("RUNS_DIR", "/ghag"), host=HOST, follow=lambda x, words, lang: follow(small, x, words, lang))
 
 with gr.Blocks(title="د سمّاع ښوونځی") as page:
     gr.Markdown("""# د سمّاع ښوونځی

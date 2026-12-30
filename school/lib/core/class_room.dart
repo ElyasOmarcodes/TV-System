@@ -62,10 +62,22 @@ class Told {
   final double change;
 }
 
+/// What the owner may let somebody do: judge the work of others, be believed
+/// without a judge, look after people, bring sentences, order the training.
+enum Right { judge, trust, people, lines, train }
+
+Set<Right> _rights(Map<String, dynamic> j) => {
+      for (final r in Right.values)
+        // An older server tells two of them, each by its own name.
+        if (((j['rights'] as List?) ?? const []).contains(r.name) || j[r.name] == true) r,
+    };
+
 /// Who asks, and what they have done.
 class Me {
   Me(Map<String, dynamic> j)
       : isOwner = j['role'] == 'owner',
+        id = '${j['id'] ?? (j['role'] == 'owner' ? 'owner' : '')}',
+        rights = {..._rights(j), if (j['trusted'] == true) Right.trust},
         name = '${j['name']}',
         owner = '${j['owner']}',
         open = Told(_m(j['open'])),
@@ -79,11 +91,18 @@ class Me {
         days = _days(j['days']),
         daily = _i(j['daily']) == 0 ? 10 : _i(j['daily']),
         notice = '${j['notice'] ?? ''}',
-        trusted = j['trusted'] == true,
-        judges = j['judge'] == true || j['role'] == 'owner',
         lines = _i(j['lines']);
 
   final bool isOwner;
+
+  /// Empty: a server that does not tell.
+  final String id;
+  final Set<Right> rights;
+
+  bool may(Right r) => isOwner || rights.contains(r);
+
+  /// They run the school beside the owner.
+  bool get leads => may(Right.judge) && may(Right.people) && may(Right.train);
   final String name;
   final String owner;
 
@@ -109,12 +128,6 @@ class Me {
 
   /// A word of the owner to everybody.
   final String notice;
-
-  /// Their work needs nobody's yes.
-  final bool trusted;
-
-  /// They may say yes and no to the work of others.
-  final bool judges;
 
   /// Sentences they have not read aloud yet.
   final int lines;
@@ -152,6 +165,8 @@ class Piece {
         title = '${j['title'] ?? ''}',
         note = j['note'] as String?,
         by = j['by'] as String?,
+        busy = '${j['busy'] ?? ''}' == '' ? null : (id: '${j['busy']}', name: '${j['busy_name'] ?? ''}'),
+        at = (j['at'] as List?)?.map(_i).toList(),
         db = _i(j['db']),
         change = _d(j['change']),
         sent = _t(j['sent']) ?? _t(j['made']),
@@ -189,6 +204,12 @@ class Piece {
   /// Who judged it, if it was not the owner.
   final String? by;
 
+  /// Who judges it now.
+  final ({String id, String name})? busy;
+
+  /// When each word of [draft] is said, see `Said.of`.
+  final List<int>? at;
+
   /// How far the voice stands above the noise.
   final int db;
   final double change;
@@ -220,8 +241,7 @@ class Person {
         on = j['on'] != false,
         last = _t(j['last']),
         invite = j['invite'] as String?,
-        trust = j['trust'] == true,
-        judge = j['judge'] == true,
+        rights = _rights(j),
         judged = _i(j['judged']),
         open = _i(j['open']),
         days = _days(j['days']),
@@ -233,11 +253,11 @@ class Person {
   final String name;
   final bool on;
 
-  /// Their work is accepted without being looked at.
-  final bool trust;
+  final Set<Right> rights;
 
-  /// They may judge the work of others, and have judged so many clips.
-  final bool judge;
+  bool get isOwner => id == 'owner';
+
+  /// So many clips of others they have judged.
   final int judged;
 
   /// Clips they still have to correct.
@@ -256,6 +276,34 @@ class Person {
   /// Of a hundred clips that were judged, so many were accepted; null: none was.
   int? get accepted => yes.clips + no.clips == 0 ? null : (100 * yes.clips / (yes.clips + no.clips)).round();
 }
+
+/// Whose work waits for a judge, and who judges now.
+class Queue {
+  Queue(Map<String, dynamic> j)
+      : people = [for (final p in (j['people'] as List? ?? const []).cast<Map<String, dynamic>>()) Person(p)],
+        busy = [for (final b in (j['busy'] as List? ?? const []).cast<Map<String, dynamic>>()) (id: '${b['id']}', name: '${b['name']}', clips: _i(b['clips']))];
+
+  /// From an older server, which tells it with all the people.
+  Queue.of(List<Person> all)
+      : people = [for (final p in all) if (p.waiting.clips > 0) p],
+        busy = const [];
+
+  final List<Person> people;
+
+  /// Clips that are with other judges now; nobody else is given them.
+  final List<({String id, String name, int clips})> busy;
+
+  int get clips => people.fold(0, (a, p) => a + p.waiting.clips);
+  double get hours => people.fold(0, (a, p) => a + p.waiting.hours);
+}
+
+/// A clip a yes or no came too late for: [name] judges it now (`busy`), has
+/// judged it (`yes`, `no`), or has written its text anew (`anew`).
+typedef Late = ({String id, String what, String name});
+
+/// A package of clips that learn together: one that was sent, or `next`, the
+/// one that is being filled.
+typedef Pack = ({String id, int n, int clips});
 
 /// A sentence to be read aloud.
 class Line {
@@ -334,7 +382,7 @@ class Overview {
 
 /// Which clips are looked for.
 class Search {
-  const Search({this.states = const ['waiting', 'yes', 'no'], this.who, this.words = '', this.lang = '', this.kind = '', this.about = '', this.sort = ''});
+  const Search({this.states = const ['waiting', 'yes', 'no'], this.who, this.words = '', this.lang = '', this.kind = '', this.about = '', this.sort = '', this.by, this.pack = ''});
 
   final List<String> states;
   final String? who;
@@ -348,6 +396,12 @@ class Search {
   /// `new`, `old`, `long`, `short`, `changed` or `noisy`.
   final String sort;
 
+  /// Only what this person judged.
+  final String? by;
+
+  /// Only what is in this package, see [Pack].
+  final String pack;
+
   Map<String, String> get query => {
         'state': states.join(','),
         'who': ?who,
@@ -356,13 +410,17 @@ class Search {
         if (kind.isNotEmpty) 'kind': kind,
         if (about.isNotEmpty) 'about': about,
         if (sort.isNotEmpty) 'sort': sort,
+        'by': ?by,
+        if (pack.isNotEmpty) 'pack': pack,
       };
 }
 
-/// The accepted work of some people, on its way through one training.
+/// The accepted work of some people, on its way through one training: a
+/// package that was sent.
 class Order {
   Order(Map<String, dynamic> j)
       : id = '${j['id']}',
+        n = _i(j['n']),
         state = '${j['state']}',
         made = _t(j['made']) ?? DateTime.now(),
         hours = _d(j['hours']),
@@ -375,6 +433,9 @@ class Order {
         after = _ds(j['after']);
 
   final String id;
+
+  /// Its number, the first one 1; 0 from an older server.
+  final int n;
 
   /// `ready`, `training`, `stopped` or `done`.
   final String state;
@@ -401,6 +462,7 @@ class Training {
           for (final p in (j['people'] as List? ?? const []).cast<Map<String, dynamic>>())
             (id: '${p['id']}', name: '${p['name']}', told: Told(p)),
         ],
+        next = _i(j['next']),
         orders = [for (final o in (j['orders'] as List? ?? const []).cast<Map<String, dynamic>>()) Order(o)],
         busy = j['busy'] == null ? null : '${_m(j['busy'])['machine']}'.toUpperCase();
 
@@ -412,6 +474,9 @@ class Training {
   final double learnt;
   final int waiting;
   final List<({String id, String name, Told told})> people;
+
+  /// The number of the package that is being filled.
+  final int next;
 
   /// Newest first.
   final List<Order> orders;
@@ -533,11 +598,16 @@ class ClassRoom {
     return (clips: [for (final c in (j['clips'] as List).cast<Map<String, dynamic>>()) Piece(c)], of: _i(j['of']));
   }
 
+  Future<Queue> queue() async => Queue(await _json('GET', '/queue'));
+
   /// What waits for a yes. Nobody else is given these meanwhile.
   Future<({List<Piece> clips, int of})> review({String? who, int n = 60}) async {
     final j = await _json('GET', '/review', query: {'who': ?who, 'n': '$n'});
     return (clips: [for (final c in (j['clips'] as List).cast<Map<String, dynamic>>()) Piece(c)], of: _i(j['of']));
   }
+
+  /// Gives back what was not judged: it is for the others now.
+  Future<void> free() => _ask('DELETE', '/review');
 
   /// All that [who] still has to correct, however many.
   Future<List<Piece>> open({String? who}) async {
@@ -549,15 +619,20 @@ class ClassRoom {
     }
   }
 
-  Future<({List<Piece> clips, int of, double hours})> find(Search s, {int first = 0, int n = 40}) async {
+  Future<({List<Piece> clips, int of, double hours, List<Pack> packs})> find(Search s, {int first = 0, int n = 40}) async {
     final j = await _json('GET', '/clips', query: {...s.query, 'first': '$first', 'n': '$n'});
-    return (clips: [for (final c in (j['clips'] as List).cast<Map<String, dynamic>>()) Piece(c)], of: _i(j['of']), hours: _d(j['hours']));
+    return (clips: [for (final c in (j['clips'] as List).cast<Map<String, dynamic>>()) Piece(c)], of: _i(j['of']), hours: _d(j['hours']),
+      packs: [for (final p in (j['packs'] as List? ?? const []).cast<Map<String, dynamic>>()) (id: '${p['id']}', n: _i(p['n']), clips: _i(p['clips']))]);
   }
 
   /// The sound of a clip, as a FLAC file. [seconds]: a clip that was cut is
   /// another sound to the browser too.
   Future<Uint8List> hear(String id, [double? seconds]) async =>
       (await _ask('GET', '/clip/$id/sound', query: {if (seconds != null) 's': '$seconds'})).bodyBytes;
+
+  /// When each word of its draft is said, see `Said.of`.
+  Future<List<int>> times(String id) async =>
+      [for (final t in (await _json('GET', '/clip/$id/words', patience: const Duration(seconds: 90)))['at'] as List? ?? const []) _i(t)];
 
   /// Only the seconds between [from] and [to] stay.
   Future<Piece> cut(String id, double from, double to) async => Piece(await _json('POST', '/clip/$id/cut', body: {'from': from, 'to': to}));
@@ -596,8 +671,15 @@ class ClassRoom {
 
   Future<void> leaveMany(List<String> ids) => _ask('POST', '/leave', body: {'ids': ids});
 
-  Future<int> judge({List<String> ids = const [], String? who, required bool yes, String note = ''}) async =>
-      _i((await _json('POST', '/judge', body: {'ids': ids, 'who': who, 'yes': yes, 'note': note}))['clips']);
+  /// Yes or no to [ids], or to all that waits of [who]. With [seen] only to
+  /// what is still as it was seen there; the others are told.
+  Future<({int clips, List<Late> late})> judge({List<String> ids = const [], String? who, required bool yes, String note = '', List<Piece>? seen}) async {
+    final j = await _json('POST', '/judge', body: {
+      'ids': ids, 'who': who, 'yes': yes, 'note': note,
+      if (seen != null) 'seen': {for (final p in seen) if (p.sent != null) p.id: p.sent!.millisecondsSinceEpoch ~/ 1000},
+    });
+    return (clips: _i(j['clips']), late: [for (final l in (j['late'] as List? ?? const []).cast<Map<String, dynamic>>()) (id: '${l['id']}', what: '${l['what']}', name: '${l['name']}')]);
+  }
 
   Future<List<Person>> people() async =>
       [for (final p in ((await _json('GET', '/people', query: _clock))['people'] as List).cast<Map<String, dynamic>>()) Person(p)];
@@ -607,8 +689,8 @@ class ClassRoom {
     return (id: '${j['id']}', invite: '${j['invite']}');
   }
 
-  Future<String> changePerson(String id, {bool? on, bool newCode = false, String? name, bool? trust, bool? judge}) async =>
-      '${(await _json('POST', '/people/$id', body: {'on': on, 'new_code': newCode, 'name': ?name, 'trust': ?trust, 'judge': ?judge}))['invite']}';
+  Future<String> changePerson(String id, {bool? on, bool newCode = false, String? name, Map<Right, bool> rights = const {}}) async =>
+      '${(await _json('POST', '/people/$id', body: {'on': on, 'new_code': newCode, 'name': ?name, for (final r in rights.entries) r.key.name: r.value}))['invite']}';
 
   Future<void> forgetPerson(String id) => _ask('DELETE', '/people/$id');
 

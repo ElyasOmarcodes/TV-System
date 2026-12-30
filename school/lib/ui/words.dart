@@ -1,3 +1,5 @@
+import '../core/class_room.dart';
+
 const programName = 'د سمّاع ښوونځی';
 
 /// Numbers and times the way people here write them.
@@ -33,6 +35,19 @@ String date(DateTime d) => digits('${d.year}/${d.month}/${d.day}');
 const weekdays = ['دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه', 'شنبه', 'یکشنبه'];
 
 int percent(num n, num of) => of == 0 ? 0 : (100 * n / of).round();
+
+/// What somebody is, in one word, by what they may do.
+String roleOf(bool owner, Set<Right> rights) => owner
+    ? 'مدیر'
+    : rights.length == Right.values.length
+        ? 'مرستیال مدیر'
+        : switch (rights.difference(const {Right.trust})) {
+            final some when some.isEmpty => 'کارکوونکی',
+            final some when some.length == 1 && some.single == Right.judge => 'کتونکی',
+            _ => 'همکار، ځانګړي واکونه لري',
+          };
+
+String packName(int n) => n > 0 ? 'بسته ${digits(n)}' : 'بسته';
 
 /// Which words of [now] are not in [before], in order.
 List<bool> changed(List<String> before, List<String> now) {

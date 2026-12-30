@@ -546,7 +546,8 @@ class Rows extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------- telling and asking
-void toast(BuildContext context, String text, {IconData? icon, String? action, VoidCallback? onAction, Duration stay = const Duration(seconds: 4)}) {
+/// [up]: so high above the bottom, where there are keys one needs meanwhile.
+void toast(BuildContext context, String text, {IconData? icon, String? action, VoidCallback? onAction, Duration stay = const Duration(seconds: 4), double up = 0}) {
   final l = Look.of(context);
   final ground = l.dark ? const Color(0xFFEDE8FB) : const Color(0xFF2B2145), ink = l.dark ? const Color(0xFF211A36) : Colors.white;
   final wide = MediaQuery.sizeOf(context).width;
@@ -556,7 +557,7 @@ void toast(BuildContext context, String text, {IconData? icon, String? action, V
       behavior: SnackBarBehavior.floating,
       backgroundColor: ground,
       elevation: 8,
-      margin: EdgeInsets.symmetric(horizontal: math.max(16, (wide - 520) / 2), vertical: 12),
+      margin: EdgeInsets.symmetric(horizontal: math.max(16, (wide - 520) / 2), vertical: 12) + EdgeInsets.only(bottom: up),
       padding: const EdgeInsetsDirectional.fromSTEB(18, 6, 8, 6),
       shape: Look.round(24),
       duration: stay,

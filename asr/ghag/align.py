@@ -78,6 +78,56 @@ def align(model, x: np.ndarray, text: str) -> list[Word] | None:
     return words_from_ids(path[0].tolist(), scores[0].exp().tolist(), frame, tok, blank)
 
 
+def follow(model, x: np.ndarray, words: list[str], lang: str) -> list[tuple[float, float]]:
+    """When each of ``words`` is said, in seconds: the best way through the scores of the model that writes them all.
+
+    Written in plain NumPy for the Space, which has no torchaudio. A word without letters, a dash or a number, is where
+    the one before it ended.
+    """
+    from .text import clean
+
+    long, blank, tok = len(x) / SAMPLE_RATE, model.model.config.blank_token_id, model.processor.tokenizer
+    logp = model.logits([x])[0][0].log_softmax(-1).cpu().numpy()
+    ids, of = [], []
+    for i, w in enumerate(words):
+        letters = tok(clean(w, lang), add_special_tokens=False)["input_ids"] if clean(w, lang) else []
+        if letters and ids:
+            letters = [*tok(" ", add_special_tokens=False)["input_ids"], *letters]
+        ids += letters
+        of += [i] * len(letters)
+    spans: list = [None] * len(words)
+    n, many = len(logp), len(ids)
+    if many and n >= many + sum(a == b for a, b in zip(ids, ids[1:])):
+        # Between the letters, and before and after them, there may be blanks: state 2k+1 is letter k.
+        state = np.full(2 * many + 1, blank)
+        state[1::2] = ids
+        skip = np.zeros(len(state), bool)  # from one letter to the next without a blank, unless they are the same
+        skip[3::2] = np.array(ids[1:]) != np.array(ids[:-1])
+        best, back = np.full(len(state), -np.inf), np.zeros((n, len(state)), np.int8)
+        best[:2] = logp[0, state[:2]]
+        for t in range(1, n):
+            ways = np.stack([best, np.r_[-np.inf, best[:-1]], np.where(skip, np.r_[-np.inf, -np.inf, best[:-2]], -np.inf)])
+            back[t] = ways.argmax(0)
+            best = ways.max(0) + logp[t, state]
+        s = len(state) - 1 if best[-1] >= best[-2] else len(state) - 2
+        for t in range(n - 1, -1, -1):
+            if s % 2 and tok.convert_ids_to_tokens(int(state[s])).replace("▁", " ").strip():
+                a, b = spans[of[s // 2]] or (t, t)
+                spans[of[s // 2]] = (min(a, t), max(b, t))
+            s -= int(back[t, s])
+    out, at = [], 0.0
+    for i, w in enumerate(spans):
+        if w:
+            a, b = w[0] * long / n, (w[1] + 1) * long / n
+        elif many and any(spans):
+            a = b = at
+        else:  # it cannot be so much text: shared out evenly
+            a, b = i * long / len(words), (i + 1) * long / len(words)
+        out.append((max(a, at), max(b, at)))
+        at = out[-1][1]
+    return out
+
+
 def cut_points(words: list[Word], target: float, longest: float) -> list[tuple[int, int]]:
     """Word ranges [a, b) for pieces up to ``longest`` seconds.
 

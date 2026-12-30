@@ -77,7 +77,13 @@ class Teacher extends ChangeNotifier {
   bool can(String what) => me?.can.contains(what) ?? false;
 
   /// The owner sees the work of everybody; this is only their own.
-  String? get myself => me?.isOwner ?? false ? 'owner' : null;
+  String? get myself => me != null && (me!.isOwner || me!.may(Right.people)) ? (me!.id.isEmpty ? 'owner' : me!.id) : null;
+
+  /// The work of everybody, for whom it may be: the server gives whoever is
+  /// not the owner only their own, unless they ask for all.
+  String? get everybody => me == null || me!.isOwner || !me!.may(Right.people) ? null : 'all';
+
+  bool may(Right r) => me?.may(r) ?? false;
 
   /// Texts that were begun and not sent, by clip: one may look at another
   /// clip and come back.
@@ -184,7 +190,7 @@ class Teacher extends ChangeNotifier {
       final before = me;
       final now = me = await room.me();
       trouble = null;
-      if (before != null && now.judges && now.toJudge > before.toJudge) arrived.value = now.toJudge - before.toJudge;
+      if (before != null && now.may(Right.judge) && now.toJudge > before.toJudge) arrived.value = now.toJudge - before.toJudge;
       unawaited(_leftBehind());
     } on ClassError catch (e) {
       trouble = e.message;

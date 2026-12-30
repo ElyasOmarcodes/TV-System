@@ -75,13 +75,28 @@ class _SettingsBodyState extends State<SettingsBody> {
     if (got != null) set(got);
   }
 
+  /// What was found out about this device.
+  String get _flow => switch (_k.flowBy.value) {
+        'memory' || 'light' => 'دا وسیله یې په اسانۍ چلوي، نو پخپله روښانه شول',
+        'heavy' => 'پر دې وسیله درنېږي، نو پخپله بند شول',
+        'person' => 'تاسو پخپله ټاکلي دي',
+        _ => 'پروګرام لا ګوري چې وسیله یې په اسانۍ چلوي که نه',
+      };
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([_teacher, _k.looks, _k.autoplay, _k.loop, _k.speed, _k.notebook]),
+        listenable: Listenable.merge([_teacher, _k.looks, _k.autoplay, _k.loop, _k.speed, _k.notebook, _k.flowBy]),
         builder: (context, _) {
           final l = Look.of(context), me = _teacher.me, owner = me?.isOwner ?? false, r = _rules;
-          Widget turn(IconData icon, Tone tone, String title, String text, ValueNotifier<bool> v) =>
-              Row2(icon: icon, tone: tone, title: title, text: text, end: Switch(value: v.value, onChanged: (x) => v.value = x), onTap: () => v.value = !v.value);
+          Widget turn(IconData icon, Tone tone, String title, String text, ValueNotifier<bool> v, {VoidCallback? by}) {
+            void set(bool x) {
+              by?.call();
+              v.value = x;
+            }
+
+            return Row2(icon: icon, tone: tone, title: title, text: text, end: Switch(value: v.value, onChanged: set), onTap: () => set(!v.value));
+          }
+
           return LayoutBuilder(builder: (context, box) {
             final side = box.maxWidth > 792 ? (box.maxWidth - 760) / 2 : 16.0;
             return ListView(padding: EdgeInsets.fromLTRB(side, topOf(context), side, under(context)), children: [
@@ -92,10 +107,10 @@ class _SettingsBodyState extends State<SettingsBody> {
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(me?.name ?? '…', style: l.head),
-                      Text(owner ? 'مدیر، ټول واک لرئ' : 'د ${me?.owner ?? ''} په ښوونځي کې کارکوونکی', style: l.body.copyWith(color: l.dim)),
+                      Text(owner ? 'مدیر، ټول واک لرئ' : 'د ${me?.owner ?? ''} په ښوونځي کې ${roleOf(false, me?.rights ?? const {})}', style: l.body.copyWith(color: l.dim)),
                     ]),
                   ),
-                  if (me?.trusted ?? false) Icon(Icons.verified_rounded, color: Tone.sky.word(l), semanticLabel: 'باوري'),
+                  if (!owner && (me?.may(Right.trust) ?? false)) Icon(Icons.verified_rounded, color: Tone.sky.word(l), semanticLabel: 'باوري'),
                 ]),
               ),
               const Part('بڼه'),
@@ -122,7 +137,7 @@ class _SettingsBodyState extends State<SettingsBody> {
                 ]),
               ),
               const SizedBox(height: 14),
-              Rows([turn(Icons.animation_rounded, Tone.violet, 'حرکتونه', 'پاڼې او تڼۍ نرمې خوځېږي', _k.motion), turn(Icons.water_rounded, Tone.orchid, 'بهېدونکي رنګونه', 'ښکلي دي، خو ټلیفون درنوي', _k.flow)]),
+              Rows([turn(Icons.animation_rounded, Tone.violet, 'حرکتونه', 'پاڼې او تڼۍ نرمې خوځېږي', _k.motion), turn(Icons.water_rounded, Tone.orchid, 'بهېدونکي رنګونه', _flow, _k.flow, by: () => _k.flowBy.value = 'person')]),
               const Part('غږ'),
               Rows([
                 turn(Icons.play_circle_rounded, Tone.sea, 'پخپله غږول', 'هره ټوټه چې راځي، سمدستي اورېدل کېږي', _k.autoplay),
@@ -193,7 +208,7 @@ class _SettingsBodyState extends State<SettingsBody> {
                   icon: Icons.info_rounded,
                   tone: Tone.slate,
                   title: programName,
-                  text: 'نسخه ${digits('2.3')} · جوازونه',
+                  text: 'نسخه ${digits('2.4')} · جوازونه',
                   onTap: () => showLicensePage(context: context, applicationName: programName, applicationVersion: '2.3.0'),
                 ),
               ]),

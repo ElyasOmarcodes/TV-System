@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -178,26 +180,32 @@ class Grow extends StatelessWidget {
 // ---------------------------------------------------------------- light and colour
 Future<ui.FragmentProgram>? _silk, _orb;
 
-/// Draws a shader again and again while it is [awake], about thirty times a
+/// Draws a shader again and again while it is [awake], some times a
 /// second. Everything on the page is drawn with it each time, so what rests
 /// must not move.
 abstract class _Flow extends StatefulWidget {
   const _Flow({super.key});
 }
 
-abstract class _FlowState<T extends _Flow> extends State<T> with SingleTickerProviderStateMixin {
+abstract class _FlowState<T extends _Flow> extends State<T> {
   ui.FragmentShader? shader;
   final time = ValueNotifier<double>(0);
-  late final Ticker _ticker = createTicker(_tick);
-  Duration _last = Duration.zero;
-  double _from = 0;
+
+  /// Not a ticker: that would have the whole page drawn anew sixty or more
+  /// times a second, though the silk moves only [_often] times.
+  Timer? _timer;
+  static const _often = 25;
 
   Future<ui.FragmentProgram> get program;
   bool awake(Look l);
 
+  /// It stands still while a finger moves something: all strength is for that.
+  bool get gives => true;
+
   @override
   void initState() {
     super.initState();
+    _Touch.watch();
     program.then((p) {
       if (mounted) setState(() => shader = p.fragmentShader());
     }, onError: (Object e) => debugPrint('no shader: $e')); // the plain colours stay
@@ -216,28 +224,47 @@ abstract class _FlowState<T extends _Flow> extends State<T> with SingleTickerPro
   }
 
   void _turn() {
-    final on = awake(Look.of(context));
-    if (on && !_ticker.isActive) {
-      _from = time.value;
-      _last = Duration.zero;
-      _ticker.start();
+    // Under another page nothing moves.
+    final on = awake(Look.of(context)) && TickerMode.valuesOf(context).enabled;
+    if (on) _timer ??= Timer.periodic(const Duration(milliseconds: 1000 ~/ _often), (_) => _tick());
+    if (!on) {
+      _timer?.cancel();
+      _timer = null;
     }
-    if (!on && _ticker.isActive) _ticker.stop();
   }
 
-  void _tick(Duration t) {
-    if ((t - _last).inMilliseconds < 30) return;
-    _last = t;
-    time.value = _from + t.inMilliseconds / 1000;
+  void _tick() {
+    if (!SchedulerBinding.instance.framesEnabled || (gives && _Touch.lately)) return;
+    time.value += 1 / _often;
   }
 
   @override
   void dispose() {
-    _ticker.dispose();
+    _timer?.cancel();
     time.dispose();
     shader?.dispose();
     super.dispose();
   }
+}
+
+/// When a finger or the wheel last moved something.
+abstract final class _Touch {
+  static final _since = Stopwatch();
+  static bool _on = false;
+
+  static void watch() {
+    if (_on) return;
+    _on = true;
+    GestureBinding.instance.pointerRouter.addGlobalRoute((e) {
+      if (e is PointerHoverEvent) return;
+      _since
+        ..reset()
+        ..start();
+    });
+  }
+
+  /// A list runs on for a while after the finger has left it.
+  static bool get lately => _since.isRunning && _since.elapsedMilliseconds < 900;
 }
 
 /// Flowing silk in the four [colors]; what stands on it is white.
@@ -369,6 +396,9 @@ class _OrbState extends _FlowState<Orb> {
   /// It moves while it listens.
   @override
   bool awake(Look l) => l.motion && (l.flow || widget.level > 0);
+
+  @override
+  bool get gives => widget.level <= 0;
 
   @override
   Widget build(BuildContext context) => SizedBox.square(

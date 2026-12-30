@@ -10,6 +10,7 @@ import 'mark.dart';
 import 'motion.dart';
 import 'scope.dart';
 import 'shell.dart';
+import 'strength.dart';
 import 'words.dart';
 
 /// Inside, or still at the door.
@@ -22,6 +23,14 @@ class Door extends StatefulWidget {
 
 class _DoorState extends State<Door> with WidgetsBindingObserver {
   late final Teacher _teacher = Scope.of(context).teacher;
+  late final _strength = Strength(_teacher.keep);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Where nothing may move there is nothing to judge.
+    if (Look.of(context).motion) _strength.begin(View.of(context));
+  }
 
   @override
   void initState() {
@@ -38,6 +47,7 @@ class _DoorState extends State<Door> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _strength.end();
     super.dispose();
   }
 
@@ -46,11 +56,11 @@ class _DoorState extends State<Door> with WidgetsBindingObserver {
         listenable: _teacher,
         builder: (context, _) {
           // Before the server has answered: whoever has no code is the owner.
-          final owner = _teacher.me?.isOwner ?? _teacher.keep.code.value.isEmpty;
+          final leads = _teacher.me?.leads ?? _teacher.keep.code.value.isEmpty;
           return AnimatedSwitcher(
             duration: Duration(milliseconds: Look.of(context).motion ? 520 : 0),
             switchInCurve: Curves.easeOutCubic,
-            child: !_teacher.linked ? const _Entrance() : Shell(key: ValueKey(owner), owner: owner),
+            child: !_teacher.linked ? const _Entrance() : Shell(key: ValueKey(leads), leads: leads),
           );
         },
       );

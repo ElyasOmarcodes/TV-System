@@ -55,7 +55,7 @@ class _PeopleBodyState extends State<PeopleBody> with Asks<PeopleBody, List<Pers
         trouble: trouble,
         load: load,
         builder: (context, all) {
-          final l = Look.of(context), others = [for (final p in all) if (p.invite != null) p];
+          final l = Look.of(context), others = [for (final p in all) if (!p.isOwner) p];
           final list = [for (final p in all) if (_find.isEmpty || p.name.contains(_find)) p]
             ..sort((a, b) => switch (_sort) {
                   'hours' => b.yes.hours.compareTo(a.yes.hours),
@@ -113,9 +113,9 @@ class _PeopleBodyState extends State<PeopleBody> with Asks<PeopleBody, List<Pers
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                         Row(children: [
-                          Flexible(child: Text(p.invite == null ? '${p.name} (تاسو)' : p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: l.title)),
-                          if (p.judge && p.invite != null) Padding(padding: const EdgeInsetsDirectional.only(start: 6), child: Icon(Icons.fact_check_rounded, size: 18, color: Tone.coral.word(l), semanticLabel: 'کتونکی')),
-                          if (p.trust) Padding(padding: const EdgeInsetsDirectional.only(start: 6), child: Icon(Icons.verified_rounded, size: 18, color: Tone.sky.word(l), semanticLabel: 'باوري')),
+                          Flexible(child: Text(p.id == (_teacher.me?.id ?? 'owner') ? '${p.name} (تاسو)' : p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: l.title)),
+                          if (_mark(p) case (final icon, final tone)?) Padding(padding: const EdgeInsetsDirectional.only(start: 6), child: Icon(icon, size: 18, color: tone.word(l), semanticLabel: roleOf(p.isOwner, p.rights))),
+                          if (!p.isOwner && p.rights.contains(Right.trust)) Padding(padding: const EdgeInsetsDirectional.only(start: 6), child: Icon(Icons.verified_rounded, size: 18, color: Tone.sky.word(l), semanticLabel: 'باوري')),
                         ]),
                         Text(!p.on ? 'بند دی' : [if (p.yes.clips > 0) 'منل شوي ${howLong(p.yes.hours)}', whenWas(p.last)].join(' · '), style: l.small),
                         if (_sort == 'hours' && most > 0) Padding(padding: const EdgeInsets.only(top: 7), child: Meter(p.yes.hours / most, tall: 6, tone: Tone.sky)),
@@ -131,6 +131,30 @@ class _PeopleBodyState extends State<PeopleBody> with Asks<PeopleBody, List<Pers
         },
       );
 }
+
+/// The sign of whoever may more than work.
+(IconData, Tone)? _mark(Person p) {
+  final some = p.rights.difference(const {Right.trust});
+  if (p.isOwner) return (Icons.star_rounded, Tone.amber);
+  if (some.isEmpty) return null;
+  return some.length == 1 && some.single == Right.judge ? (Icons.fact_check_rounded, Tone.coral) : (Icons.shield_rounded, Tone.violet);
+}
+
+/// The three levels: what each may, in short.
+const _levels = [
+  (<Right>{}, Icons.mic_rounded, Tone.sky, 'کارکوونکی', 'غږ راوړي او خپل متن سموي'),
+  ({Right.judge}, Icons.fact_check_rounded, Tone.coral, 'کتونکی', 'د نورو کار هم ګوري، مني یا یې ردوي'),
+  ({Right.judge, Right.trust, Right.people, Right.lines, Right.train}, Icons.shield_rounded, Tone.violet, 'مرستیال مدیر', 'د مدیر په شان ټوله اداره ورسره کوي'),
+];
+
+/// Every right for itself.
+const _single = [
+  (Right.judge, Icons.fact_check_rounded, Tone.coral, 'کتنه', 'د نورو ټوټې منلای او ردولای شي'),
+  (Right.trust, Icons.verified_rounded, Tone.sky, 'باوري کس', 'کار یې بې کتنې منل کېږي'),
+  (Right.people, Icons.groups_rounded, Tone.leaf, 'کسان', 'نوي کسان بولي او د ټولو کار ویني'),
+  (Right.lines, Icons.menu_book_rounded, Tone.amber, 'جملې', 'د لوستلو جملې راوړي او پاکوي'),
+  (Right.train, Icons.rocket_launch_rounded, Tone.violet, 'روزنه', 'بستې چمتو کوي او روزنې ته یې لېږي'),
+];
 
 /// What somebody gets by message, ready to follow.
 String invitation(String name, String code) => 'سلام $name!\n'
@@ -153,8 +177,8 @@ class _PersonPageState extends State<PersonPage> {
   late final Teacher _teacher = Scope.of(context).teacher;
   late Person _p = widget.person;
   late bool _on = _p.on;
-  late bool _trust = _p.trust;
-  late bool _judge = _p.judge;
+  late Set<Right> _rights = {..._p.rights};
+  bool _each = false;
   late String _name = _p.name;
   late String? _invite = _p.invite;
   int _days = 7;
@@ -176,18 +200,42 @@ class _PersonPageState extends State<PersonPage> {
     if (!await attempt(context, () => _teacher.room.changePerson(_p.id, on: on)) && mounted) setState(() => _on = !on);
   }
 
+  /// The rights change together, as one step.
+  Future<void> _let(Set<Right> now) async {
+    final before = _rights, change = {for (final r in Right.values) if (now.contains(r) != before.contains(r)) r: now.contains(r)};
+    if (change.isEmpty) return;
+    setState(() => _rights = now);
+    if (!await attempt(context, () => _teacher.room.changePerson(_p.id, rights: change)) && mounted) setState(() => _rights = before);
+  }
+
   Future<void> _judging(bool on) async {
     if (on && !await sure(context, '$_name دې هم کتنه وکړي؟', '$_name به د نورو ټوټې اورېدلای، سمولای، منلای او ردولای شي. خپلې ټوټې به یې بل څوک ګوري. دا یوازې هغه چا ته ورکړئ چې ژبه او لیکدود یې ښه وي.', 'هو، واک ورکوم', danger: false, icon: Icons.fact_check_rounded)) return;
-    if (!mounted) return;
-    setState(() => _judge = on);
-    if (!await attempt(context, () => _teacher.room.changePerson(_p.id, judge: on)) && mounted) setState(() => _judge = !on);
+    if (mounted) await _let(on ? {..._rights, Right.judge} : _rights.difference(const {Right.judge}));
   }
 
   Future<void> _trusting(bool on) async {
     if (on && !await sure(context, 'پر $_name باور وکړئ؟', 'د $_name کار به بې ستاسو له اورېدو منل کېږي. یوازې د هغه چا لپاره یې روښانه کړئ چې کار یې تل سم وي.', 'هو، باور کوم', danger: false, icon: Icons.verified_rounded)) return;
-    if (!mounted) return;
-    setState(() => _trust = on);
-    if (!await attempt(context, () => _teacher.room.changePerson(_p.id, trust: on)) && mounted) setState(() => _trust = !on);
+    if (mounted) await _let(on ? {..._rights, Right.trust} : _rights.difference(const {Right.trust}));
+  }
+
+  Future<void> _turn(Right r, bool on) => switch (r) {
+        Right.judge => _judging(on),
+        Right.trust => _trusting(on),
+        _ => _let(on ? {..._rights, r} : _rights.difference({r})),
+      };
+
+  Future<void> _level(Set<Right> to) async {
+    if (to.length == Right.values.length) {
+      if (!await sure(context, '$_name مرستیال مدیر کړئ؟', '$_name به ستاسو په شان د ټولو کار ویني، مني یا یې ردوي، نوي کسان بولي، جملې راوړي او روزنه چمتو کوي. د $_name خپل کار به بې کتنې منل کېږي. کسان لرې کول، واک ورکول او قواعد یوازې ستاسو په لاس کې پاتې کېږي.', 'هو، واک ورکوم', danger: false, icon: Icons.shield_rounded)) return;
+      if (mounted) await _let({...to});
+    } else if (to.isNotEmpty) {
+      // Trust is given for itself; it stays as it is, except after a fall from the highest level.
+      if (_rights.contains(Right.judge)) return _let({...to, if (_rights.length < Right.values.length) ..._rights.intersection(const {Right.trust})});
+      if (!await sure(context, '$_name دې هم کتنه وکړي؟', '$_name به د نورو ټوټې اورېدلای، سمولای، منلای او ردولای شي. خپلې ټوټې به یې بل څوک ګوري. دا یوازې هغه چا ته ورکړئ چې ژبه او لیکدود یې ښه وي.', 'هو، واک ورکوم', danger: false, icon: Icons.fact_check_rounded)) return;
+      if (mounted) await _let({...to, ..._rights.intersection(const {Right.trust})});
+    } else {
+      await _let(_rights.length == Right.values.length ? {} : _rights.intersection(const {Right.trust}));
+    }
   }
 
   Future<void> _rename() async {
@@ -215,16 +263,16 @@ class _PersonPageState extends State<PersonPage> {
   @override
   Widget build(BuildContext context) {
     final l = Look.of(context), invite = _invite, sent = _p.waiting.clips + _p.yes.clips + _p.no.clips;
-    final part = _p.accepted;
+    final part = _p.accepted, owner = _teacher.me?.isOwner ?? false;
     return Stage(
       _name,
-      under: _on ? whenWas(_p.last) : 'بند دی',
+      under: _on ? '${roleOf(_p.isOwner, _rights)} · ${whenWas(_p.last)}' : 'بند دی',
       tone: Tone.sky,
-      actions: [if (_teacher.can('trust') && _p.invite != null) Dot(Icons.edit_rounded, tip: 'نوم بدل کړئ', onTap: _rename)],
+      actions: [if (_teacher.can('trust') && invite != null) Dot(Icons.edit_rounded, tip: 'نوم بدل کړئ', onTap: _rename)],
       body: Pages([
         for (final (i, w) in <Widget>[
           if (invite != null && (sent == 0 || invite != _p.invite)) _inviteCard(context, invite),
-          if (_p.waiting.clips > 0)
+          if (_p.waiting.clips > 0 && _teacher.may(Right.judge) && _p.id != _teacher.me?.id)
             Padding(
               padding: const EdgeInsets.only(bottom: 16),
               child: Cta('${digits(_p.waiting.clips)} ټوټې واورئ او پرېکړه وکړئ', icon: Icons.headphones_rounded, tone: Tone.coral, onTap: () => _open(JudgePage(person: _p))),
@@ -259,23 +307,68 @@ class _PersonPageState extends State<PersonPage> {
               ]),
             ),
           ],
-          if (_p.invite != null) ...[
-            const Part('واک او بلنه'),
+          if (_p.judged > 0) ...[
+            const Part('د نورو کتنه'),
             Rows([
-              if (_teacher.can('trust'))
-                Row2(icon: Icons.verified_rounded, tone: Tone.sky, title: 'باوري کس', text: 'کار یې بې کتنې منل کېږي', end: Switch(value: _trust, onChanged: _trusting), onTap: () => _trusting(!_trust)),
-              if (_teacher.can('judge'))
-                Row2(key: const Key('may-judge'), icon: Icons.fact_check_rounded, tone: Tone.coral, title: 'کتونکی', text: _p.judged > 0 ? 'د نورو ${digits(_p.judged)} ټوټې یې کتلې دي' : 'د نورو ټوټې منلای او ردولای شي', end: Switch(value: _judge, onChanged: _judging), onTap: () => _judging(!_judge)),
-              Row2(icon: Icons.door_front_door_rounded, tone: Tone.leaf, title: _on ? 'ننوتلای شي' : 'بند دی', text: 'بند یې کړئ، نو نه راځي؛ کار یې پاتې کېږي', end: Switch(value: _on, onChanged: _switch), onTap: () => _switch(!_on)),
-              if (invite != null) Row2(icon: Icons.mail_rounded, tone: Tone.violet, title: 'بلنه یې بیا ولېږئ', text: 'هماغه پخوانی کوډ', onTap: () => _message(invitation(_name, invite))),
-              Row2(icon: Icons.key_rounded, tone: Tone.amber, title: 'نوې بلنه', text: 'که پخوانۍ د بل چا لاس ته ورغلې وي', onTap: _newCode),
-              Row2(icon: Icons.delete_outline_rounded, color: l.no, title: 'لرې یې کړئ', text: 'له ټولو غږونو او متنونو سره', onTap: _forget),
+              Row2(icon: Icons.fact_check_rounded, tone: Tone.coral, title: 'د نورو ${digits(_p.judged)} ټوټې یې کتلې دي', text: _teacher.can('rights') ? 'وګورئ چې څه یې منلي او څه یې رد کړي' : null,
+                  onTap: _teacher.can('rights') ? () => _open(LibraryPage('د $_name کتنه', start: Search(states: const ['yes', 'no'], by: _p.id))) : null),
             ]),
+          ],
+          if (owner && !_p.isOwner) ..._powers(context),
+          if (invite != null) ...[
+            const Part('بلنه'),
+            Rows([
+              Row2(icon: Icons.door_front_door_rounded, tone: Tone.leaf, title: _on ? 'ننوتلای شي' : 'بند دی', text: 'بند یې کړئ، نو نه راځي؛ کار یې پاتې کېږي', end: Switch(value: _on, onChanged: _switch), onTap: () => _switch(!_on)),
+              Row2(icon: Icons.mail_rounded, tone: Tone.violet, title: 'بلنه یې بیا ولېږئ', text: 'هماغه پخوانی کوډ', onTap: () => _message(invitation(_name, invite))),
+              Row2(icon: Icons.key_rounded, tone: Tone.amber, title: 'نوې بلنه', text: 'که پخوانۍ د بل چا لاس ته ورغلې وي', onTap: _newCode),
+              if (owner) Row2(icon: Icons.delete_outline_rounded, color: l.no, title: 'لرې یې کړئ', text: 'له ټولو غږونو او متنونو سره', onTap: _forget),
+            ]),
+          ] else if (!_p.isOwner && !owner) ...[
+            const SizedBox(height: 18),
+            const Notice('د دې کس بلنه او واک یوازې مدیر بدلولای شي.', tone: Tone.slate, icon: Icons.lock_rounded),
           ],
         ].indexed)
           Rise(i, child: w),
       ]),
     );
+  }
+
+  /// What this person may: a level in one touch, or every right for itself.
+  List<Widget> _powers(BuildContext context) {
+    final l = Look.of(context);
+    Row2 one((Right, IconData, Tone, String, String) r) => Row2(
+        key: Key('may-${r.$1.name}'), icon: r.$2, tone: r.$3, title: r.$4, text: r.$5, end: Switch(value: _rights.contains(r.$1), onChanged: (v) => _turn(r.$1, v)), onTap: () => _turn(r.$1, !_rights.contains(r.$1)));
+    if (!_teacher.can('rights')) {
+      final some = [for (final r in _single) if (_teacher.can(r.$1.name) && (r.$1 == Right.judge || r.$1 == Right.trust)) one(r)];
+      return some.isEmpty ? const [] : [const Part('واک'), Rows(some)];
+    }
+    final apart = _rights.difference(const {Right.trust});
+    final level = _rights.length == Right.values.length ? 2 : (apart.isEmpty ? 0 : (apart.length == 1 && apart.single == Right.judge ? 1 : -1));
+    return [
+      const Part('واک'),
+      Rows([
+        for (final (i, (to, icon, tone, name, text)) in _levels.indexed)
+          Row2(
+            key: Key('level-$i'),
+            icon: icon,
+            tone: tone,
+            title: name,
+            text: text,
+            end: Icon(level == i ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded, size: 27, color: level == i ? tone.word(l) : l.faint, semanticLabel: level == i ? 'ټاکل شوی' : null),
+            onTap: level == i ? null : () => _level(to),
+          ),
+      ]),
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: TextButton.icon(
+          key: const Key('each-right'),
+          onPressed: () => setState(() => _each = !_each),
+          icon: Icon(_each || level < 0 ? Icons.expand_less_rounded : Icons.tune_rounded),
+          label: const Text('هر واک جلا وټاکئ'),
+        ),
+      ),
+      if (_each || level < 0) Rows([for (final r in _single) one(r)]),
+    ];
   }
 
   Widget _inviteCard(BuildContext context, String invite) {

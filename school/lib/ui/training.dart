@@ -8,6 +8,7 @@ import '../core/keep.dart';
 import '../core/teacher.dart';
 import 'charts.dart';
 import 'kit.dart';
+import 'library.dart';
 import 'look.dart';
 import 'motion.dart';
 import 'review.dart';
@@ -34,7 +35,18 @@ Future<void> askNotebook(BuildContext context, Keep keep) async {
   if (v != null) keep.notebook.value = v.trim();
 }
 
-/// From accepted hours to a training on Kaggle, and what came of it.
+/// How far a package that was sent has come.
+(String, IconData, Tone) packMark(Order o) => switch (o.state) {
+      'training' => ('زده کېږي', Icons.school_rounded, Tone.sky),
+      'stopped' => ('ودرېده', Icons.pause_circle_rounded, Tone.rose),
+      'done' when o.better => ('زده شوه', Icons.check_circle_rounded, Tone.leaf),
+      'done' => ('پای ته ورسېده', Icons.history_rounded, Tone.slate),
+      _ => ('نوبت ته په تمه', Icons.schedule_rounded, Tone.amber),
+    };
+
+/// From accepted hours to a training on Kaggle, and what came of it. All that
+/// is accepted is gathered in the next package; one that was sent is closed,
+/// and stands for itself.
 class TrainingBody extends StatefulWidget {
   const TrainingBody({super.key});
 
@@ -99,12 +111,20 @@ class _TrainingBodyState extends State<TrainingBody> with Asks<TrainingBody, Tra
         trouble: trouble,
         load: load,
         builder: (context, v) {
-          final run = v.running, past = [for (final o in v.orders) if (o != run) o];
+          final l = Look.of(context), run = v.running, past = [for (final o in v.orders) if (o != run) o];
           final done = [for (final o in past.reversed) if (o.after[_lang] != null) o];
           return [
-            if (run == null) ..._next(context, v) else if (run.state == 'training') _Learning(run) else _Steps(run, busy: _busy, cancel: _cancel),
+            if (run == null) ..._next(context, v) else ...[
+              if (run.state == 'training') _Learning(run) else _Steps(run, busy: _busy, cancel: _cancel),
+              const Part('نوي غږونه چېرته ځي؟'),
+              _filling(l, v),
+            ],
             if (run == null && v.busy != null)
               Padding(padding: const EdgeInsets.only(top: 14), child: Notice('کېګل اوس موډل روزي (${v.busy}). نوې روزنه یې تر پای وروسته پیل کړئ.', tone: Tone.sky)),
+            if (v.orders.isNotEmpty) ...[
+              const Part('لېږل شوې بستې'),
+              for (final o in v.orders) Padding(padding: const EdgeInsets.only(bottom: 12), child: _Sent(o)),
+            ],
             if (past.isNotEmpty) ...[
               const Part('سمّاع څومره پرمختګ کړی؟'),
               Leaf(
@@ -119,11 +139,34 @@ class _TrainingBodyState extends State<TrainingBody> with Asks<TrainingBody, Tra
                   Text('هر څومره چې کرښه ښکته ځي، سمّاع لږ غلطي کوي.', style: Look.of(context).small),
                 ]),
               ),
-              const Part('پخوانۍ روزنې'),
             ],
-            for (final o in past) Padding(padding: const EdgeInsets.only(bottom: 12), child: _Report(o)),
           ];
         },
+      );
+
+  void _listen(String title, String pack) => unawaited(openPage<void>(context, LibraryPage(title, start: Search(states: const ['yes'], pack: pack))));
+
+  /// The package that is being filled while another is on its way.
+  Widget _filling(Look l, Training v) => Leaf(
+        key: const Key('next-pack'),
+        onTap: v.fresh.clips > 0 && _teacher.can('packs') ? () => _listen('راتلونکې بسته', 'next') : null,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            const Gem(Icons.inbox_rounded, Tone.leaf),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(v.next > 0 ? 'راتلونکې بسته (${digits(v.next)})' : 'راتلونکې بسته', style: l.title),
+                Text('${digits(v.fresh.clips)} ټوټې · ${howLong(v.fresh.hours)}', style: l.small),
+              ]),
+            ),
+            const Tag('ډکېږي', icon: Icons.downloading_rounded, tone: Tone.leaf),
+          ]),
+          const SizedBox(height: 14),
+          Meter(v.goal == 0 ? 0 : (v.fresh.hours / v.goal).clamp(0.0, 1.0), tone: Tone.leaf),
+          const SizedBox(height: 10),
+          Text('هره نوې منل شوې ټوټه دې بستې ته ځي، نه لېږل شوې بستې ته. چې روانه روزنه پای ته ورسېږي، دا به ورپسې ولېږئ.', style: l.body.copyWith(color: l.dim)),
+        ]),
       );
 
   List<Widget> _next(BuildContext context, Training v) {
@@ -135,6 +178,11 @@ class _TrainingBodyState extends State<TrainingBody> with Asks<TrainingBody, Tra
       Leaf(
         pad: const EdgeInsets.fromLTRB(20, 22, 20, 20),
         child: Column(children: [
+          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            Flexible(child: Text(v.next > 0 ? 'راتلونکې بسته (${digits(v.next)})' : 'راتلونکې بسته', style: l.title)),
+            if (hours > 0) const Tag('ډکېږي', icon: Icons.downloading_rounded, tone: Tone.leaf),
+          ]),
+          const SizedBox(height: 14),
           Ring(
             part,
             size: 176,
@@ -153,7 +201,10 @@ class _TrainingBodyState extends State<TrainingBody> with Asks<TrainingBody, Tra
             textAlign: TextAlign.center,
             style: l.body.copyWith(color: l.dim),
           ),
-          if (_teacher.can('class')) TextButton.icon(onPressed: () => _goal(v.goal), icon: const Icon(Icons.tune_rounded), label: const Text('هدف بدل کړئ')),
+          Wrap(alignment: WrapAlignment.center, children: [
+            if (v.fresh.clips > 0 && _teacher.can('packs')) TextButton.icon(onPressed: () => _listen('راتلونکې بسته', 'next'), icon: const Icon(Icons.headphones_rounded), label: Text('${digits(v.fresh.clips)} ټوټې واورئ')),
+            if (_teacher.can('class') && (_teacher.me?.isOwner ?? false)) TextButton.icon(onPressed: () => _goal(v.goal), icon: const Icon(Icons.tune_rounded), label: const Text('هدف بدل کړئ')),
+          ]),
         ]),
       ),
       if (v.people.isNotEmpty) ...[
@@ -186,7 +237,7 @@ class _TrainingBodyState extends State<TrainingBody> with Asks<TrainingBody, Tra
           ]),
         ),
         const SizedBox(height: 20),
-        Cta('روزنه چمتو کړئ', key: const Key('order'), icon: Icons.rocket_launch_rounded, tall: 60, busy: _busy, onTap: who.isEmpty ? null : () => _order(v, hours, [for (final p in who) p.id])),
+        Cta('دا بسته روزنې ته چمتو کړئ', key: const Key('order'), icon: Icons.rocket_launch_rounded, tall: 60, busy: _busy, onTap: who.isEmpty ? null : () => _order(v, hours, [for (final p in who) p.id])),
       ],
     ];
   }
@@ -259,7 +310,7 @@ class _Steps extends StatelessWidget {
       Leaf(
         pad: const EdgeInsets.all(20),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(o.state == 'stopped' ? 'روزنه نیمایي کې ودرېده. بیا یې پیل کړئ.' : 'روزنه چمتو ده. اوس یې پیل کړئ.', style: l.head),
+          Text(o.state == 'stopped' ? 'روزنه نیمایي کې ودرېده. بیا یې پیل کړئ.' : '${packName(o.n)} چمتو ده. په کېګل کې یې پیل کړئ.', style: l.head),
           Text(_what(o), style: l.small.copyWith(fontSize: 14.5)),
           const SizedBox(height: 20),
           ValueListenableBuilder<String>(
@@ -277,12 +328,76 @@ class _Steps extends StatelessWidget {
             ),
           ),
           step(2, Tone.violet, 'Save Version ټک کړئ', 'بیا «Save & Run All» وټاکئ، او Save ټک کړئ.'),
-          step(3, Tone.leaf, 'بس، نور کار نشته', 'منل شوي غږونه پخپله ور ځي، او پایله همدلته ښکاري.', last: true),
+          step(3, Tone.leaf, 'بس، نور کار نشته', 'که په کېګل کې «Queued» ښکاري، نوبت ته په تمه دی: یوازې انتظار وکړئ. غږونه پخپله ور ځي، او پایله همدلته راځي.', last: true),
         ]),
       ),
       const SizedBox(height: 8),
       TextButton(style: TextButton.styleFrom(foregroundColor: l.no), onPressed: busy ? null : cancel, child: const Text('دا روزنه لغوه کړئ')),
     ]);
+  }
+}
+
+/// A package that was sent, in one row.
+class _Sent extends StatelessWidget {
+  const _Sent(this.o);
+  final Order o;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = Look.of(context);
+    final (state, icon, tone) = packMark(o);
+    return Leaf(
+      key: Key('sent-${o.id}'),
+      round: 26,
+      pad: const EdgeInsetsDirectional.fromSTEB(14, 13, 12, 13),
+      onTap: () => openPage<void>(context, PackPage(o)),
+      child: Row(children: [
+        const Gem(Icons.inventory_2_rounded, Tone.violet),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(packName(o.n), style: l.title),
+            Text('${digits(o.clips)} ټوټې · ${howLong(o.hours)} · ${date(o.made)}', style: l.small),
+          ]),
+        ),
+        const SizedBox(width: 8),
+        Tag(state, icon: icon, tone: tone),
+        Icon(Icons.chevron_right_rounded, color: l.faint),
+      ]),
+    );
+  }
+}
+
+/// One package that was sent: what is in it, how far it is, what came of it.
+class PackPage extends StatelessWidget {
+  const PackPage(this.o, {super.key});
+  final Order o;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = Look.of(context), teacher = Scope.of(context).teacher;
+    final (state, icon, tone) = packMark(o);
+    return Stage(
+      packName(o.n),
+      under: 'لېږل شوې: ${date(o.made)}',
+      tone: Tone.violet,
+      icon: Icons.inventory_2_rounded,
+      body: Pages([
+        Leaf(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [Expanded(child: Text('${digits(o.clips)} ټوټې · ${howLong(o.hours)}', style: l.head)), Tag(state, icon: icon, tone: tone)]),
+            const SizedBox(height: 8),
+            Text('د چا کار: ${o.people.join('، ')}', style: l.body.copyWith(color: l.dim)),
+            if (teacher.can('packs')) ...[
+              const SizedBox(height: 16),
+              Cta('د دې بستې غږونه', key: const Key('pack-sounds'), icon: Icons.headphones_rounded, onTap: () => openPage<void>(context, LibraryPage(packName(o.n), start: Search(states: const ['yes'], pack: o.id)))),
+            ],
+          ]),
+        ),
+        const SizedBox(height: 14),
+        if (o.state == 'done') _Report(o) else Notice('دا بسته تړلې ده: نور غږونه نه پکې زیاتېږي. نوي غږونه راتلونکې بستې ته ځي.', tone: Tone.violet, icon: Icons.lock_rounded),
+      ]),
+    );
   }
 }
 
@@ -302,7 +417,7 @@ class _Report extends StatelessWidget {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(o.better ? 'سمّاع ښه شو' : 'سمّاع پر خپل ځای پاتې شو', style: l.title),
-              Text('${date(o.made)} · ${_what(o)}', style: l.small),
+              if (o.ended != null) Text('پای: ${date(o.ended!)}', style: l.small),
             ]),
           ),
         ]),

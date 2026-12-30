@@ -12,15 +12,19 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sammaa_school/core/batch.dart';
 import 'package:sammaa_school/core/class_room.dart';
+import 'package:sammaa_school/core/clip_sound.dart';
 import 'package:sammaa_school/core/flac.dart';
 import 'package:sammaa_school/core/keep.dart';
 import 'package:sammaa_school/core/mixed.dart';
+import 'package:sammaa_school/core/said.dart';
 import 'package:sammaa_school/core/teacher.dart';
 import 'package:sammaa_school/core/voice.dart';
 import 'package:sammaa_school/core/wave.dart';
 import 'package:sammaa_school/main.dart';
+import 'package:sammaa_school/ui/lit.dart';
 import 'package:sammaa_school/ui/look.dart';
 import 'package:sammaa_school/ui/pieces.dart';
+import 'package:sammaa_school/ui/strength.dart';
 import 'package:sammaa_school/ui/words.dart';
 
 const code = 'ABCDE-FGHJK';
@@ -28,7 +32,7 @@ const invite = 'me-sammaa-class.$code';
 
 /// The class of `asr/ghag/classroom.py`, small.
 class FakeClass {
-  FakeClass({this.owner = false, this.can = const ['find', 'leave', 'overview', 'class', 'lines', 'read', 'text', 'try', 'cut', 'spell', 'trust', 'judge']});
+  FakeClass({this.owner = false, this.can = const ['find', 'leave', 'overview', 'class', 'lines', 'read', 'text', 'try', 'cut', 'spell', 'trust', 'judge', 'queue', 'rights', 'packs', 'words']});
   final bool owner;
 
   /// Empty: a server of the first version.
@@ -48,6 +52,10 @@ class FakeClass {
   ];
   final got = BytesBuilder();
   int size = 0;
+
+  /// Who else judges now, and clips another was faster with.
+  final busy = <Map<String, dynamic>>[];
+  final late = <Map<String, dynamic>>[];
 
   /// So many answers get lost first.
   int lost = 0;
@@ -78,14 +86,20 @@ class FakeClass {
         return say({
           'role': owner ? 'owner' : 'worker', 'name': owner ? 'me' : 'احمد', 'owner': 'me', 'today': 0.0, 'radio': true,
           for (final s in ['open', 'waiting', 'yes', 'no']) s: told(s),
-          'judge': person['judge'] == true,
+          'judge': person['judge'] == true, 'id': owner ? 'owner' : 'p1', 'rights': [for (final r in Right.values) if (owner || person[r.name] == true) r.name],
           'waiting_for_me': owner || person['judge'] == true ? told('waiting')['clips'] : 0,
           if (can.isNotEmpty) ...{'can': can, 'days': days, 'daily': rules['daily'], 'notice': rules['notice'], 'lines': lines.length},
         });
       case ('GET', '/clips'):
         final s = search = r.url.queryParameters;
         final of = [for (final c in clips) if (s['state']!.split(',').contains(c['state']) && '${c['text'] ?? c['draft']}'.contains(s['q'] ?? '')) c].skip(int.parse(s['first'] ?? '0')).toList();
-        return say({'clips': of, 'of': of.length, 'hours': of.length * 4 / 3600});
+        final packs = {for (final c in of) if (c['state'] == 'yes') c['order'] ?? 'next'};
+        if (s['pack'] case final k?) of.removeWhere((c) => (c['order'] ?? 'next') != k);
+        return say({'clips': of, 'of': of.length, 'hours': of.length * 4 / 3600, 'packs': [for (final k in packs) {'id': k, 'n': k == 'next' ? 2 : 1, 'clips': 1}]});
+      case ('GET', '/queue'):
+        return say({'of': told('waiting')['clips'], 'busy': busy, 'people': [if (told('waiting')['clips'] != 0) {'id': 'p1', 'name': 'احمد', 'on': true, 'waiting': told('waiting')}]});
+      case ('DELETE', '/review'):
+        return say({});
       case ('GET', '/review'):
         final all = [for (final c in clips) if ((owner || c['who'] != 'p1') && c['state'] == 'waiting') c];
         return say({'clips': all.take(owner ? 200 : 2).toList(), 'of': all.length});
@@ -115,7 +129,7 @@ class FakeClass {
       case ('POST', '/radio'):
         return say({'clips': q['n']});
       case ('POST', '/people/p1'):
-        for (final k in ['name', 'on', 'trust', 'judge']) {
+        for (final k in ['name', 'on', for (final r in Right.values) r.name]) {
           if (q[k] != null) person[k] = q[k];
         }
         return say({'invite': invite});
@@ -138,6 +152,7 @@ class FakeClass {
           if (sounds.last['try'] == true) 'words': [['سلام', 0.1, 0.5, 0.97], ['نړۍ', 0.6, 1.0, 0.4]],
         });
       case ('POST', '/judge'):
+        if (late.any((l) => (q['ids'] as List).contains(l['id']))) return say({'clips': 0, 'hours': 0, 'late': late});
         for (final c in clips) {
           if ((q['ids'] as List).contains(c['id']) || c['who'] == q['who']) {
             c['state'] = q['yes'] == true ? 'yes' : 'no';
@@ -148,7 +163,7 @@ class FakeClass {
       case ('GET', '/people'):
         return say({
           'people': [
-            {'id': 'p1', ...person, 'open': 0, 'days': days, 'last': DateTime.now().millisecondsSinceEpoch ~/ 1000, 'invite': invite, for (final s in ['waiting', 'yes', 'no']) s: told(s)},
+            {'id': 'p1', ...person, 'open': 0, 'judged': 4, 'days': days, 'last': DateTime.now().millisecondsSinceEpoch ~/ 1000, 'invite': invite, for (final s in ['waiting', 'yes', 'no']) s: told(s)},
           ],
         });
       case ('GET', '/training'):
@@ -156,14 +171,16 @@ class FakeClass {
         return say({
           'goal': 5.0, 'fresh': order == null ? n : told('none'), 'learnt': 0.0, 'waiting': told('waiting')['clips'], 'busy': null,
           'people': [if (order == null && n['clips'] != 0) {'id': 'p1', 'name': 'احمد', ...n}],
-          'orders': [?order],
+          'orders': [?order], 'next': order == null ? 1 : 2,
         });
       case ('POST', '/training'):
-        order = {'id': 't1', 'made': 1, 'state': 'ready', 'hours': 0.1, 'fresh': 2, 'people': ['احمد'], 'who': q['who']};
+        order = {'id': 't1', 'n': 1, 'made': 1, 'state': 'ready', 'hours': 0.1, 'fresh': 2, 'people': ['احمد'], 'who': q['who']};
         return say(order!);
       case ('DELETE', '/training'):
         order = null;
         return say({'clips': 2});
+      case ('GET', _) when path.endsWith('/words'):
+        return say({'at': [for (var i = 0; i < '${clip()['draft']}'.split(' ').length; i++) ...[i * 100, i * 100 + 80]]});
       case ('GET', _) when path.endsWith('/sound'):
         return http.Response.bytes(File('test/voice.flac').readAsBytesSync(), 200);
       case ('POST', _) when path.endsWith('/cut'):
@@ -207,9 +224,9 @@ Future<void> settle(WidgetTester t) async {
 }
 
 /// Scrolls to what a list has not even built yet.
-Future<void> reach(WidgetTester t, Finder it, {bool last = false}) async {
-  final list = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down);
-  await t.scrollUntilVisible(it, 150, scrollable: last ? list.last : list.first);
+Future<void> reach(WidgetTester t, Finder it, {bool last = false, bool up = false}) async {
+  final list = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down && !w.excludeFromSemantics);
+  await t.scrollUntilVisible(it, up ? -150 : 150, scrollable: last ? list.last : list.first);
   // In the middle: a head floats over the top, and a bar over the bottom.
   await Scrollable.ensureVisible(t.element(it), alignment: 0.5);
   await settle(t);
@@ -325,6 +342,61 @@ void main() {
     for (var i = 0; i < want.length; i++) {
       expect(got[i], closeTo(want[i] as num, 0.002), reason: 'bar $i');
     }
+  });
+
+  test('every word of another writing has its time', () {
+    final said = Said.of('دا یوه ښه خبره ده', [0, 40, 50, 90, 100, 140, 150, 190, 200, 240])!;
+    expect(said.when(['دا', 'یوه', 'ښه', 'خبره،', 'ده.']), said.spans); // marks are not heard
+    // A new word shares the time of what stood there; what was left out is passed over.
+    final other = said.when('دا یوه ډېره ښه ده'.split(' '));
+    expect(other, hasLength(5));
+    expect((other[0], other[1], other[3], other[4]), (said.spans[0], said.spans[1], said.spans[2], said.spans[4]));
+    expect(other[2].from, 0.9);
+    expect(other[2].to, 1.0);
+    for (final text in ['بل', 'هېڅ یو نه دی ورته متن اوږد']) {
+      final all = said.when(text.split(' '));
+      expect(all.first.from, 0);
+      expect(all.last.to, closeTo(2.4, 1e-9));
+      for (var i = 1; i < all.length; i++) {
+        expect(all[i].from, closeTo(all[i - 1].to, 1e-9));
+      }
+    }
+    expect(Said.of('دا بله ده', [0, 40]), isNull); // of another text
+    expect([-1.0, 0.0, 0.42, 0.45, 1.2, 2.8, 2.9].map((t) => wordAt(said.spans, t)), [null, 0, 0, 1, 2, 4, null]);
+  });
+
+  test('without times the words are laid over the moments one speaks', () {
+    // A second of silence, a loud one, a second of silence, a loud one.
+    final pcm = Int16List(16000 * 4);
+    for (var i = 0; i < pcm.length; i++) {
+      pcm[i] = ((i ~/ 16000).isOdd ? 20000 * math.sin(i / 9) : i * 7919 % 13 - 6).round();
+    }
+    final s = Said.guess('یوه دوه درې پنځه', flacBytes(pcm, sampleRate: 16000), 4)!.spans;
+    expect(s[0].from, closeTo(1, 0.15));
+    expect(s[1].to, lessThan(2.2));
+    expect(s[2].from, greaterThan(1.9));
+    expect(s[3].to, closeTo(4, 0.15));
+    expect(Said.guess('یوه', Uint8List(4), 4), isNull);
+  });
+
+  test('who may what is told in one word', () {
+    expect([roleOf(true, {}), roleOf(false, {}), roleOf(false, {Right.trust}), roleOf(false, {Right.judge, Right.trust}), roleOf(false, {...Right.values}), roleOf(false, {Right.lines})],
+        ['مدیر', 'کارکوونکی', 'کارکوونکی', 'کتونکی', 'مرستیال مدیر', 'همکار، ځانګړي واکونه لري']);
+  });
+
+  test('the flowing colours: a strong phone, a weak one, and one to be tried', () async {
+    const gb = 1000 * 1000 * 1000;
+    expect(Strength.byMemory(15 * gb), isTrue);
+    expect(Strength.byMemory(8 * gb), isNull);
+    expect(Strength.byMemory(null), isNull);
+    expect(Strength.byMemory(15 * gb, weak: true), isFalse);
+    expect(Strength.stumbles([for (var i = 0; i < 100; i++) i < 8 ? 30 : 5], 16.7), isFalse);
+    expect(Strength.stumbles([for (var i = 0; i < 100; i++) i < 20 ? 30 : 5], 16.7), isTrue);
+    // On from before there was a judge: judged anew. Chosen since: it stays.
+    SharedPreferences.setMockInitialValues({'flow': true});
+    expect((await Keep.load()).flow.value, isFalse);
+    SharedPreferences.setMockInitialValues({'flow': true, 'flowBy': 'person'});
+    expect((await Keep.load()).flow.value, isTrue);
   });
 
   test('numbers are written as people here write them', () {
@@ -721,7 +793,7 @@ void main() {
             await t.tap(find.byKey(const Key('person-p1')));
             await settle(t);
             for (var i = 0; i < 4; i++) {
-              await t.drag(find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).last, const Offset(0, -400));
+              await t.drag(find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down && !w.excludeFromSemantics).last, const Offset(0, -400));
               await settle(t);
             }
             await back();
@@ -734,7 +806,7 @@ void main() {
             await settle(t);
           default:
             for (var i = 0; i < 5; i++) {
-              await t.drag(find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).last, const Offset(0, -500));
+              await t.drag(find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down && !w.excludeFromSemantics).last, const Offset(0, -500));
               await settle(t);
             }
         }
@@ -963,6 +1035,178 @@ void main() {
     expect(find.text('me: نن جملې ولولئ'), findsNothing);
   });
 
+  testWidgets('the word that is heard is lit, in the text and in the field', (t) async {
+    final sound = ClipSound(enabled: false);
+    final said = ValueNotifier<Said?>(Said.of('دا ښه ده', [0, 40, 100, 140, 200, 240]));
+    addTearDown(sound.dispose);
+    addTearDown(said.dispose);
+    final lit = <String?>[];
+    Future<void> at(double part) async {
+      sound.playing = true;
+      sound.where.value = 1;
+      sound.where.value = part;
+      await t.pump(const Duration(milliseconds: 200));
+    }
+
+    for (final field in [false, true]) {
+      const text = 'دا ډېره ښه، ده';
+      final c = TextEditingController(text: text);
+      addTearDown(c.dispose);
+      await t.pumpWidget(MaterialApp(
+        theme: Look.theme(await (() async {
+          SharedPreferences.setMockInitialValues({});
+          return Keep.load();
+        })(), dark: false, still: true),
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Scaffold(
+            body: Lit(sound: sound, seconds: 4, said: said, text: text, touch: true, builder: (context, now) {
+              lit.add(now?.textInside(text));
+              return field ? TextField(controller: c) : const Text(text, key: Key('text'));
+            }),
+          ),
+        ),
+      ));
+      for (final (part, word) in [(0.05, 'دا'), (0.15, 'ډېره'), (0.3, 'ښه،'), (0.55, 'ده'), (0.9, null)]) {
+        await at(part);
+        expect(lit.last, word);
+      }
+      sound.playing = false;
+      sound.where.value = 0.05;
+      await t.pump();
+      expect(lit.last, isNull); // only while it is heard
+    }
+    // What was heard is known only later: from then on.
+    said.value = null;
+    await at(0.05);
+    expect(lit.last, isNull);
+    said.value = Said.of('دا', [0, 400]);
+    await t.pump();
+    expect(lit.last, 'دا');
+  });
+
+  testWidgets('another judge is at work: it is told, and who was faster is right', (t) async {
+    final c = FakeClass(owner: true)..busy.add({'id': 'p7', 'name': 'مریم', 'clips': 12});
+    for (final x in c.clips) {
+      x.addAll({'state': 'waiting', 'text': 'متن ${x['id']}', 'sent': 100});
+    }
+    await show(t, await teacher(c, prefs: asOwner));
+    await t.tap(find.byKey(const Key('tab-review')));
+    await settle(t);
+    expect(find.byKey(const Key('busy')), findsOneWidget);
+    expect(find.text('۱۲ ټوټې'), findsOneWidget);
+    await t.tap(find.byKey(const Key('hear-p1')));
+    await settle(t);
+    c.late.add({'id': 'c0', 'what': 'no', 'name': 'مریم'});
+    await t.tap(find.byKey(const Key('judge-yes')));
+    await settle(t);
+    expect(find.text('دا ټوټه مریم دمخه رد کړې وه. څه بدل نه شول.'), findsOneWidget);
+    expect(find.text('ټوټه ۱ له ۲'), findsOneWidget); // it is not one of these any more
+    c.late.clear();
+    await t.tap(find.byKey(const Key('judge-yes')));
+    await settle(t);
+    expect([for (final x in c.clips) x['state']], ['waiting', 'yes', 'waiting']);
+    expect(c.asked, isNot(contains('DELETE /review')));
+    await t.tap(find.byKey(const Key('back')));
+    await settle(t);
+    expect(c.asked, contains('DELETE /review')); // the rest is for the others
+    await t.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('somebody is raised to the side of the owner, or given one right', (t) async {
+    final c = FakeClass(owner: true);
+    c.clips.first.addAll({'state': 'yes', 'text': 'متن'});
+    await show(t, await teacher(c, prefs: asOwner));
+    await t.tap(find.byKey(const Key('tab-people')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('person-p1')));
+    await settle(t);
+    await reach(t, find.byKey(const Key('level-2')), last: true);
+    await t.tap(find.byKey(const Key('level-2')));
+    await settle(t);
+    await t.tap(find.text('هو، واک ورکوم'));
+    await settle(t);
+    expect([for (final r in Right.values) c.person[r.name]], everyElement(isTrue));
+    expect(find.textContaining('مرستیال مدیر · '), findsOneWidget);
+    await reach(t, find.byKey(const Key('each-right')), last: true);
+    await t.tap(find.byKey(const Key('each-right')));
+    await settle(t);
+    await reach(t, find.byKey(const Key('may-train')), last: true);
+    await t.tap(find.byKey(const Key('may-train')));
+    await settle(t);
+    expect((c.person['train'], c.person['people']), (false, true));
+    await reach(t, find.byKey(const Key('level-0')), last: true, up: true);
+    await t.tap(find.byKey(const Key('level-0')));
+    await settle(t);
+    expect([for (final r in Right.values) c.person[r.name]], [false, true, false, false, false]);
+  });
+
+  testWidgets('whoever stands beside the owner has the same rooms; one right gives one door', (t) async {
+    final all = FakeClass();
+    for (final r in Right.values) {
+      all.person[r.name] = true;
+    }
+    all.clips.first.addAll({'state': 'yes', 'text': 'متن'});
+    await show(t, await teacher(all, prefs: joined));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.byKey(const Key('tab-review')), findsOneWidget);
+    await t.tap(find.byKey(const Key('tab-people')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('person-p1')));
+    await settle(t);
+    expect(find.byKey(const Key('level-0'), skipOffstage: false), findsNothing); // only the owner gives rights
+    await t.tap(find.byKey(const Key('back')));
+    await settle(t);
+    await reach(t, find.byKey(const Key('tab-training')));
+    await t.tap(find.byKey(const Key('tab-training')));
+    await settle(t);
+    await t.pumpWidget(const SizedBox());
+
+    final some = FakeClass();
+    some.person['lines'] = true;
+    await show(t, await teacher(some, prefs: joined));
+    expect(find.byKey(const Key('tab-review')), findsNothing);
+    await reach(t, find.byKey(const Key('open-lines')));
+    expect(find.byKey(const Key('open-people')), findsNothing);
+    await t.tap(find.byKey(const Key('open-lines')));
+    await settle(t);
+    expect(find.byKey(const Key('add-lines')), findsOneWidget);
+  });
+
+  testWidgets('what was sent is a package of its own, and the new goes into the next', (t) async {
+    final c = FakeClass(owner: true)..order = {'id': 't1', 'n': 1, 'made': 1800000000, 'state': 'ready', 'hours': 2.4, 'fresh': 1031, 'people': ['احمد']};
+    c.clips[0].addAll({'state': 'yes', 'text': 'زوړ متن', 'order': 't1'});
+    c.clips[1].addAll({'state': 'yes', 'text': 'نوی متن'});
+    await show(t, await teacher(c, prefs: asOwner));
+    await t.tap(find.byKey(const Key('tab-training')));
+    await settle(t);
+    await reach(t, find.byKey(const Key('next-pack')));
+    expect(find.text('راتلونکې بسته (۲)'), findsOneWidget);
+    await reach(t, find.byKey(const Key('sent-t1')));
+    expect(find.text('نوبت ته په تمه'), findsOneWidget);
+    await t.tap(find.byKey(const Key('sent-t1')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('pack-sounds')));
+    await settle(t);
+    expect(find.text('زوړ متن', findRichText: true), findsOneWidget);
+    expect(find.text('نوی متن', findRichText: true), findsNothing);
+    for (var i = 0; i < 2; i++) {
+      await t.tap(find.byKey(const Key('back')).last);
+      await settle(t);
+    }
+    // In the library they stand apart, too.
+    await t.tap(find.byKey(const Key('tab-home')));
+    await settle(t);
+    await reach(t, find.byKey(const Key('open-library')));
+    await t.tap(find.byKey(const Key('open-library')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('pack-2')));
+    await settle(t);
+    expect(c.search['pack'], 'next');
+    expect(find.text('نوی متن', findRichText: true), findsOneWidget);
+    expect(find.text('زوړ متن', findRichText: true), findsNothing);
+  });
+
   testWidgets('a person is renamed and trusted', (t) async {
     final c = FakeClass(owner: true);
     await show(t, await teacher(c, prefs: asOwner));
@@ -977,6 +1221,9 @@ void main() {
     await t.tap(find.byKey(const Key('words-ok')));
     await settle(t);
     expect(c.person['name'], 'احمد شاه');
+    await reach(t, find.byKey(const Key('each-right')), last: true);
+    await t.tap(find.byKey(const Key('each-right')));
+    await settle(t);
     await reach(t, find.text('باوري کس'), last: true);
     await t.tap(find.text('باوري کس'));
     await settle(t);

@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from ghag import SAMPLE_RATE, classroom
-from ghag.align import Word
+from ghag.align import Word, follow
 from ghag.classroom import OWNER, Book, Refused, Room, cut, flac, for_test, noise, told, wrong_with
 
 fastapi = pytest.importorskip("fastapi")
@@ -424,3 +424,141 @@ def test_others_judge_too(web, room):
     assert again["state"] == "waiting" and "by" not in again
     ask(web, TOKEN, "POST", f"/people/{b}", json=dict(judge=False))
     assert ask(web, two, "GET", "/review").status_code == 403 and ask(web, two, "GET", f"/clip/{y}/sound").status_code == 404
+
+
+def waiting(web, room, name, n, kind="file", seed=0):
+    """Somebody with n pieces that wait for a judge."""
+    who, code = person(web, name)
+    room.book.add(who, [(voice(2, seed + i), dict(kind=kind, title="a.mp3", lang="ps", draft="دا ښه خبره ده", text="دا ښه خبره ده", change=0,
+                                                  state="waiting", sent=100 + i)) for i in range(n)])
+    return who, code
+
+
+def test_two_judges_never_meet(web, room, monkeypatch):
+    a, one = waiting(web, room, "احمد", 6)
+    (b, two), (c, three) = person(web, "مریم"), person(web, "وحید")
+    for who in (b, c):
+        ask(web, TOKEN, "POST", f"/people/{who}", json=dict(judge=True))
+    judge = lambda key, **q: ask(web, key, "POST", "/judge", json=q).json()
+    get = lambda who, n=2: [x["id"] for x in ask(web, who, "GET", f"/review?n={n}").json()["clips"]]
+    hers, his = get(two), get(three)
+    owners = get(TOKEN, 60)
+    assert len({*hers, *his, *owners}) == 6 and len(owners) == 2
+    # Everybody sees who is at work, and only what is left for him is counted.
+    now = ask(web, TOKEN, "GET", "/queue").json()
+    assert now["of"] == 2 and {p["name"]: p["clips"] for p in now["busy"]} == {"مریم": 2, "وحید": 2} and now["people"][0]["waiting"]["clips"] == 2
+    assert ask(web, two, "GET", "/me").json()["waiting_for_me"] == 2
+    assert {c["id"]: c.get("busy_name") for c in ask(web, TOKEN, "GET", "/clips?state=waiting").json()["clips"]}[hers[0]] == "مریم"
+    # What is with somebody else is left alone, by the owner too, one by one or all of a person at once.
+    got = judge(TOKEN, ids=[hers[0]], yes=False)
+    assert got["clips"] == 0 and got["late"] == [dict(id=hers[0], what="busy", name="مریم")]
+    assert ask(web, TOKEN, "POST", f"/clip/{hers[0]}", json=dict(text="بل متن دی دا", lang="ps")).status_code == 409
+    got = judge(TOKEN, who=a, yes=True)
+    assert got["clips"] == 2 and len(got["late"]) == 4
+    assert judge(two, ids=[hers[0]], yes=True, seen={hers[0]: room.book.clips[hers[0]]["sent"]})["clips"] == 1
+    # Too late: another has judged it. Only the owner may say otherwise, and only when he knows of it.
+    clip = room.book.clips[hers[0]]
+    assert judge(three, ids=[hers[0]], yes=False)["late"] == [dict(id=hers[0], what="yes", name="مریم")] and clip["state"] == "yes"
+    assert judge(TOKEN, ids=[hers[0]], yes=False, seen={hers[0]: clip["sent"]})["late"][0]["what"] == "yes"
+    assert [c["id"] for c in ask(web, TOKEN, "GET", f"/clips?state=yes,no&by={b}").json()["clips"]] == [hers[0]]
+    assert judge(TOKEN, ids=[hers[0]], yes=False)["clips"] == 1 and clip["state"] == "no" and clip["by"] == OWNER
+    # The text was written anew while she listened: her yes was not to this text.
+    clip = room.book.clips[hers[1]]
+    ask(web, one, "POST", f"/clip/{hers[1]}", json=dict(text="دا بله خبره ده", lang="ps"))
+    assert judge(two, ids=[hers[1]], yes=True, seen={hers[1]: 101})["late"] == [dict(id=hers[1], what="anew", name="احمد")] and clip["state"] == "waiting"
+    # He goes home: his are free at once. She falls asleep: hers after a while.
+    ask(web, three, "DELETE", "/review")
+    assert set(get(two, 60)) == {hers[1], *his} and get(three) == []
+    late = time.time() + classroom.HELD + 1
+    monkeypatch.setattr(classroom.time, "time", lambda: late)
+    assert len(get(three)) == 2
+
+
+def test_what_somebody_may_is_said_by_the_owner(web, room):
+    (a, one), (b, two) = person(web, "احمد"), person(web, "مریم")
+    c, three = waiting(web, room, "وحید", 2)
+    assert ask(web, TOKEN, "POST", f"/people/{b}", json=dict(judge=True, trust=True, people=True, lines=True, train=True)).json()["rights"] == list(classroom.RIGHTS)
+    me = ask(web, two, "GET", "/me").json()
+    assert me["rights"] == list(classroom.RIGHTS) and me["role"] == "worker" and me["id"] == b
+    for path in ("/people", "/overview", "/training", "/queue", "/lines?every=true"):
+        assert ask(web, two, "GET", path).status_code == 200 and ask(web, one, "GET", path).status_code == 403, path
+    # She sees the work of all when she asks for it, and her own when she does not.
+    assert ask(web, two, "GET", "/clips?state=waiting").json()["of"] == 0 and ask(web, two, "GET", "/clips?state=waiting&who=all").json()["of"] == 2
+    assert ask(web, one, "GET", "/clips?state=waiting&who=all").json()["of"] == 0 and ask(web, one, "GET", f"/clips?state=waiting&by={b}").json()["of"] == 0
+    # She invites and looks after people, but gives no rights, and does not touch those who have as many.
+    new = ask(web, two, "POST", "/people", json=dict(name="زرغونه")).json()
+    assert ask(web, two, "POST", f"/people/{new['id']}", json=dict(on=False)).json()["on"] is False
+    for q in (dict(judge=True), dict(people=False)):
+        assert ask(web, two, "POST", f"/people/{new['id']}", json=q).status_code == 403
+    ask(web, TOKEN, "POST", f"/people/{a}", json=dict(people=True))
+    assert ask(web, two, "POST", f"/people/{a}", json=dict(on=False)).status_code == 403
+    invites = {p["id"]: p.get("invite") for p in ask(web, two, "GET", "/people").json()["people"]}
+    assert invites[a] is None and invites[b] is None and invites[c]
+    # Only the owner: forgetting people, the rules, taking away the work of others.
+    for how, path in (("DELETE", f"/people/{c}"), ("POST", "/class"), ("POST", "/leave")):
+        assert ask(web, two, how, path, json={} if how == "POST" else None).status_code == 403
+    clip = ask(web, two, "GET", "/review").json()["clips"][0]["id"]
+    assert ask(web, two, "DELETE", f"/clip/{clip}").status_code == 409
+    assert ask(web, two, "POST", "/judge", json=dict(who=c, yes=True)).json()["clips"] == 2
+    assert ask(web, two, "POST", "/training", json={}).json()["fresh"] == 2
+
+
+def test_every_order_is_a_package(web, room):
+    a, one = waiting(web, room, "احمد", 2)
+    everybody = lambda path: ask(web, TOKEN, "GET", path).json()
+    ask(web, TOKEN, "POST", "/judge", json=dict(who=a, yes=True))
+    assert everybody("/clips?state=yes")["packs"] == [dict(id="next", n=1, clips=2)]
+    first = ask(web, TOKEN, "POST", "/training", json={}).json()["id"]
+    waiting(web, room, "مریم", 3, seed=50)
+    ask(web, TOKEN, "POST", "/judge", json=dict(ids=[c["id"] for c in everybody("/clips?state=waiting")["clips"]], yes=True))
+    # What came later is for the next one, though the first is still on its way.
+    plan = everybody("/training")
+    assert plan["next"] == 2 and plan["fresh"]["clips"] == 3 and [(o["n"], o["state"]) for o in plan["orders"]] == [(1, "ready")]
+    assert everybody("/clips?state=yes")["packs"] == [dict(id="next", n=2, clips=3), dict(id=first, n=1, clips=2)]
+    assert everybody(f"/clips?state=yes&pack={first}")["of"] == 2 and everybody("/clips?state=yes&pack=next")["of"] == 3
+    assert ask(web, one, "GET", "/clips?state=yes").json()["packs"] == [dict(id=first, n=1, clips=2)]  # what became of one's own work
+
+
+def test_every_word_has_its_time(web, room):
+    who, code = person(web)
+    send(web, code, voice(9))
+    one = ask(web, code, "GET", "/clips").json()["clips"][0]
+    assert one["at"][:4] == [0, 40, 50, 90] and len(one["at"]) == 2 * len(one["draft"].split())
+    assert ask(web, code, "POST", f"/clip/{one['id']}/cut", json={"from": 0.5, "to": 2.5}).json()["at"][:6] == [0, 0, 0, 40, 50, 90]
+    # One from before this was kept: its sound is followed, once.
+    assert "words" not in room.can
+    old = room.book.clips[one["id"]]
+    del old["at"]
+    assert ask(web, code, "GET", f"/clip/{one['id']}/words").status_code == 404
+    asked = []
+    room.follow = lambda x, words, lang: asked.append(words) or [(i * 0.3, i * 0.3 + 0.2) for i in range(len(words))]
+    for _ in range(2):
+        assert ask(web, code, "GET", f"/clip/{one['id']}/words").json()["at"][:4] == [0, 20, 30, 50]
+    assert asked == [one["draft"].split()]
+    assert ask(web, person(web, "مریم")[1], "GET", f"/clip/{one['id']}/words").status_code == 404
+
+
+def test_a_known_text_is_followed_through_the_sound():
+    torch = pytest.importorskip("torch")
+    from types import SimpleNamespace
+
+    letters = "_ ابتجد"  # a blank, a space, five letters
+
+    class Tok:
+        def __call__(self, text, add_special_tokens):
+            return dict(input_ids=[letters.index(c) for c in text])
+
+        def convert_ids_to_tokens(self, i):
+            return letters[i]
+
+    path = "__ا_ب__  تت_تج__ _د__"
+    logits = torch.full((1, len(path), len(letters)), -5.0)
+    for i, c in enumerate(path):
+        logits[0, i, letters.index(c)] = 5.0
+    model = SimpleNamespace(logits=lambda clips: (logits, [len(path)]), model=SimpleNamespace(config=SimpleNamespace(blank_token_id=0)),
+                            processor=SimpleNamespace(tokenizer=Tok()))
+    x = np.zeros(len(path) * SAMPLE_RATE, np.float32)  # a frame is a second
+    assert follow(model, x, ["اب", "–", "تتج،", "د"], "ps") == [(2, 5), (5, 5), (9, 14), (18, 19)]
+    # More text than sound: nothing fits, but every word has a place.
+    many = follow(model, x[: 3 * SAMPLE_RATE], ["اببب"] * 9, "ps")
+    assert len(many) == 9 and many[-1][1] == 3

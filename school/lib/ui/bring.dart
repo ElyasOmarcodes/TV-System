@@ -8,10 +8,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/class_room.dart';
 import '../core/clip_sound.dart';
+import '../core/said.dart';
 import '../core/teacher.dart';
 import '../core/voice.dart';
 import 'files.dart';
 import 'kit.dart';
+import 'lit.dart';
 import 'look.dart';
 import 'motion.dart';
 import 'pieces.dart';
@@ -499,6 +501,7 @@ class _ReadPageState extends State<ReadPage> with _Records {
 
   @override
   void dispose() {
+    _said.dispose();
     teacher.removeListener(_look);
     super.dispose();
   }
@@ -542,7 +545,15 @@ class _ReadPageState extends State<ReadPage> with _Records {
     }
   }
 
-  Future<void> _hearOwn() async => player.open(await voice.pack(), play: true);
+  /// When the words of one's own reading are said; only its sound tells it.
+  final _said = ValueNotifier<Said?>(null);
+
+  Future<void> _hearOwn() async {
+    final flac = await voice.pack();
+    if (!mounted || _line == null) return;
+    _said.value = Said.guess(_line!.text, flac, voice.length.inMilliseconds / 1000);
+    await player.open(flac, play: true);
+  }
 
   void _next() {
     unawaited(player.stop());
@@ -632,7 +643,21 @@ class _ReadPageState extends State<ReadPage> with _Records {
                       key: ValueKey('${line.id}${line.text}'),
                       round: 32,
                       pad: const EdgeInsets.fromLTRB(22, 26, 22, 26),
-                      child: Text(line.text, key: const Key('line'), textAlign: TextAlign.center, textDirection: way(line.lang), style: l.script.copyWith(fontSize: 26, height: 1.9, fontWeight: FontWeight.w500)),
+                      child: Lit(
+                        sound: player,
+                        said: _said,
+                        seconds: voice.length.inMilliseconds / 1000,
+                        text: line.text,
+                        builder: (context, now) => Text.rich(
+                          TextSpan(children: [
+                            if (now == null) TextSpan(text: line.text) else ...[
+                              TextSpan(text: now.textBefore(line.text)),
+                              TextSpan(text: now.textInside(line.text), style: TextStyle(color: l.onKey)),
+                              TextSpan(text: now.textAfter(line.text)),
+                            ],
+                          ]),
+                          key: const Key('line'), textAlign: TextAlign.center, textDirection: way(line.lang), style: l.script.copyWith(fontSize: 26, height: 1.9, fontWeight: FontWeight.w500)),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 10),

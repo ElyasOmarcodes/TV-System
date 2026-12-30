@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/class_room.dart';
 import 'kit.dart';
+import 'lit.dart';
 import 'look.dart';
 import 'motion.dart';
 import 'pieces.dart';
@@ -44,9 +45,17 @@ class _LibraryBodyState extends State<LibraryBody> with OneByOne {
   Timer? _typing;
   final _chosen = <String>{};
 
+  /// The packages these clips are in, and the one that is shown.
+  List<Pack> _packs = const [];
+  late String _pack = widget.start.pack;
+
   static const _every = ['waiting', 'yes', 'no'];
 
-  Search get _search => Search(states: _states, who: widget.start.who, words: _words.text, lang: _lang, kind: _kind, about: _cond, sort: _sort);
+  Search get _search => Search(states: _states, who: widget.start.who ?? teacher.everybody, words: _words.text, lang: _lang, kind: _kind, about: _cond, sort: _sort, by: widget.start.by, pack: _pack);
+
+  /// Whose work is shown is told, and many can be judged at once.
+  bool get _all => teacher.may(Right.people);
+  bool get _judges => _all && teacher.may(Right.judge);
   int get _filters => [_lang, _kind, _cond, _sort].where((s) => s.isNotEmpty).length;
 
   @override
@@ -79,6 +88,7 @@ class _LibraryBodyState extends State<LibraryBody> with OneByOne {
         pieces = more ? [...pieces!, ...got.clips] : got.clips;
         _of = got.of;
         _hours = got.hours;
+        if (!more) _packs = got.packs;
       });
     } on ClassError catch (e) {
       if (mounted && turn == _turn) setState(() => trouble = e.message);
@@ -110,7 +120,7 @@ class _LibraryBodyState extends State<LibraryBody> with OneByOne {
   }
 
   void _choose(Piece p) {
-    if (!(teacher.me?.isOwner ?? false)) return;
+    if (!_judges) return;
     setState(() => _chosen.contains(p.id) ? _chosen.remove(p.id) : _chosen.add(p.id));
   }
 
@@ -120,9 +130,11 @@ class _LibraryBodyState extends State<LibraryBody> with OneByOne {
     if (!mounted) return;
     final why = what == 'no' ? await askWhy(context, 'کارکوونکی') : '';
     if (why == null || !mounted) return;
-    final ok = await attempt(context, () async => what == 'drop' ? await teacher.room.leaveMany(ids) : await teacher.room.judge(ids: ids, yes: what == 'yes', note: why));
+    ({int clips, List<Late> late})? got;
+    final ok = await attempt(context, () async => what == 'drop' ? await teacher.room.leaveMany(ids) : got = await teacher.room.judge(ids: ids, yes: what == 'yes', note: why));
     if (!ok || !mounted) return;
-    toast(context, what == 'drop' ? '$n ټوټې پاکې شوې.' : '$n ټوټې ${what == 'yes' ? 'ومنل شوې' : 'رد شوې'}.', icon: Icons.done_all_rounded);
+    final late = got?.late.length ?? 0;
+    toast(context, what == 'drop' ? '$n ټوټې پاکې شوې.' : '${late == 0 ? n : digits(got!.clips)} ټوټې ${what == 'yes' ? 'ومنل شوې' : 'رد شوې'}.${late == 0 ? '' : ' ${digits(late)} نورې بل کتونکی ګوري یا یې کتلې دي؛ هغه پاتې شوې.'}', icon: Icons.done_all_rounded);
     unawaited(teacher.refresh());
     await _load();
   }
@@ -207,7 +219,7 @@ class _LibraryBodyState extends State<LibraryBody> with OneByOne {
                   const SizedBox(width: 8),
                   Dot(Icons.close_rounded, tip: 'رد کړئ', ground: l.no.withValues(alpha: 0.12), color: l.no, onTap: () => _many('no')),
                   const SizedBox(width: 8),
-                  if (teacher.can('leave')) ...[Dot(Icons.delete_outline_rounded, tip: 'پاکې یې کړئ', ground: l.sunk, onTap: () => _many('drop')), const SizedBox(width: 8)],
+                  if (teacher.can('leave') && (teacher.me?.isOwner ?? false)) ...[Dot(Icons.delete_outline_rounded, tip: 'پاکې یې کړئ', ground: l.sunk, onTap: () => _many('drop')), const SizedBox(width: 8)],
                   Dot(Icons.deselect_rounded, tip: 'هېڅ', ground: l.sunk, onTap: () => setState(_chosen.clear)),
                 ]),
               ),
@@ -230,7 +242,7 @@ class _LibraryBodyState extends State<LibraryBody> with OneByOne {
                   style: l.body,
                   textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
-                    hintText: teacher.me?.isOwner ?? false ? 'کلمه، نوم یا سرلیک وپلټئ' : 'کلمه وپلټئ',
+                    hintText: _all ? 'کلمه، نوم یا سرلیک وپلټئ' : 'کلمه وپلټئ',
                     fillColor: Colors.transparent,
                     prefixIcon: Icon(Icons.search_rounded, color: l.dim),
                     suffixIcon: _words.text.isEmpty
@@ -252,14 +264,37 @@ class _LibraryBodyState extends State<LibraryBody> with OneByOne {
           ]),
           const SizedBox(height: 12),
         ],
-        Pick<String>(
-          value: _states.length > 1 ? '' : _states.first,
-          of: const {'': ('ټول', null), 'yes': ('منل شوي', null), 'waiting': ('په تمه', null), 'no': ('رد شوي', null)},
-          onPick: (v) {
-            _states = v.isEmpty ? _every : [v];
-            _load();
-          },
-        ),
+        if (widget.start.pack.isEmpty) ...[
+          Pick<String>(
+            value: _states.length > 1 ? '' : _states.first,
+            of: const {'': ('ټول', null), 'yes': ('منل شوي', null), 'waiting': ('په تمه', null), 'no': ('رد شوي', null)},
+            onPick: (v) {
+              _states = v.isEmpty ? _every : [v];
+              if (!_states.contains('yes')) _pack = '';
+              _load();
+            },
+          ),
+          // What was sent to a training stands apart from what comes next.
+          if (_states.contains('yes') && _packs.any((k) => k.id != 'next'))
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                clipBehavior: Clip.none,
+                child: Row(children: [
+                  for (final k in _packs)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 8),
+                      child: Chip2('${k.id == 'next' ? 'راتلونکې بسته' : packName(k.n)} · ${digits(k.clips)}',
+                          key: Key('pack-${k.n}'), icon: k.id == 'next' ? Icons.inbox_rounded : Icons.inventory_2_rounded, tone: k.id == 'next' ? Tone.leaf : Tone.violet, on: _pack == k.id, onTap: () {
+                        _pack = _pack == k.id ? '' : k.id;
+                        _load();
+                      }),
+                    ),
+                ]),
+              ),
+            ),
+        ],
         Padding(
           padding: const EdgeInsets.fromLTRB(6, 14, 6, 10),
           child: Text(pieces == null ? '…' : '${digits(_of)} ټوټې · ${howLong(_hours)}', style: l.small.copyWith(fontSize: 14.5)),
@@ -288,8 +323,23 @@ class _LibraryBodyState extends State<LibraryBody> with OneByOne {
     );
   }
 
+  /// All of it while it is heard, with the word that is said in its colour.
+  Widget _text(Look l, Piece p, TextRange? now) {
+    final text = p.text ?? p.draft, on = _on == p.id;
+    return Text.rich(
+      now == null || now.end > text.length
+          ? TextSpan(text: text)
+          : TextSpan(children: [TextSpan(text: now.textBefore(text)), TextSpan(text: now.textInside(text), style: TextStyle(color: l.onKey)), TextSpan(text: now.textAfter(text))]),
+      maxLines: on ? null : 3,
+      overflow: on ? null : TextOverflow.ellipsis,
+      textDirection: way(p.lang),
+      style: l.body.copyWith(fontSize: 16, height: 1.75),
+    );
+  }
+
   Widget _row(BuildContext context, Look l, int i, Piece p) {
-    final on = _on == p.id, picked = _chosen.contains(p.id), owner = teacher.me?.isOwner ?? false;
+    final on = _on == p.id, picked = _chosen.contains(p.id), owner = _all;
+    final busy = p.state == 'waiting' && p.busy?.id != teacher.me?.id ? p.busy : null;
     final (name, icon, tone) = stateMark(p.state);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -298,19 +348,22 @@ class _LibraryBodyState extends State<LibraryBody> with OneByOne {
         pad: const EdgeInsets.fromLTRB(14, 12, 12, 12),
         edge: picked ? l.key : (on ? l.key.withValues(alpha: 0.35) : null),
         onTap: () => _open(p),
-        onLongPress: owner ? () => _choose(p) : null,
+        onLongPress: _judges ? () => _choose(p) : null,
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           PlayKey(size: 46, playing: on && sound.playing, loading: on && hearing, tone: on ? null : sourceMark(p.kind).$2, onTap: () => _play(i)),
           const SizedBox(width: 13),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text(p.text ?? p.draft, maxLines: 3, overflow: TextOverflow.ellipsis, textDirection: way(p.lang), style: l.body.copyWith(fontSize: 16, height: 1.75)),
+              if (on)
+                Lit(sound: sound, said: said, seconds: p.seconds, text: p.text ?? p.draft, builder: (context, now) => _text(l, p, now))
+              else
+                _text(l, p, null),
               const SizedBox(height: 4),
               Row(children: [
-                Icon(icon, size: 16, color: tone.word(l), semanticLabel: name),
+                Icon(busy != null ? Icons.headphones_rounded : icon, size: 16, color: tone.word(l), semanticLabel: name),
                 const SizedBox(width: 5),
                 Expanded(
-                  child: Text([if (owner) p.name, '${digits(p.seconds.round())} ث', languages[p.lang], if (p.sent != null) whenWas(p.sent)].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: l.small),
+                  child: Text([if (busy != null) '${busy.name} یې ګوري', if (owner) p.name, '${digits(p.seconds.round())} ث', languages[p.lang], if (p.sent != null) whenWas(p.sent)].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: l.small),
                 ),
               ]),
               if (on) Padding(padding: const EdgeInsets.only(top: 8), child: ValueListenableBuilder(valueListenable: sound.where, builder: (context, v, _) => Meter(v, tall: 4))),

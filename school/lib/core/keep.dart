@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// The little this program remembers. It stays on this device.
 class Keep {
   Keep(this._p) {
-    for (final (key, v) in [('server', server), ('code', code), ('token', token), ('notebook', notebook), ('light', light), ('seen', seen)]) {
+    for (final (key, v) in [('server', server), ('code', code), ('token', token), ('notebook', notebook), ('light', light), ('seen', seen), ('flowBy', flowBy)]) {
       v.value = _p.getString(key) ?? v.value;
       v.addListener(() => _p.setString(key, v.value));
     }
@@ -16,6 +16,7 @@ class Keep {
       v.value = _p.getDouble(key) ?? v.value;
       v.addListener(() => _p.setDouble(key, v.value));
     }
+    if (flowBy.value.isEmpty) flow.value = false; // from before there was a judge
     accent.value = _p.getInt('accent') ?? 0;
     accent.addListener(() => _p.setInt('accent', accent.value));
   }
@@ -46,8 +47,13 @@ class Keep {
   final motion = ValueNotifier<bool>(true);
 
   /// The colours of the silk flow without end. That makes the device work, so
-  /// it is off until somebody wants it.
+  /// it is on only where `Strength` finds the device strong enough, or where
+  /// somebody wants it.
   final flow = ValueNotifier<bool>(false);
+
+  /// Why [flow] is as it is: a `person` chose it, there is much `memory`, it is
+  /// `light` or `heavy` for the device; empty as long as nobody has judged.
+  final flowBy = ValueNotifier<String>('');
 
   /// How large the letters are; 1 as the device has them.
   final letters = ValueNotifier<double>(1);

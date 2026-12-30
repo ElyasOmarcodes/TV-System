@@ -5,7 +5,11 @@ first text, the person corrects it, and the owner accepts it or not. Nothing her
 until the owner makes an *order*, and the next session on Kaggle (``lessons.py``) learns all of them at once.
 
 Who may do what is told by the header ``X-Key``: the owner's own Hugging Face token of the type Read, or the code
-the owner gave to somebody. A code opens only that person's own work.
+the owner gave to somebody. A code opens only that person's own work, and what the owner lets them do beyond it
+(``RIGHTS``): judge the work of others, look after the people, bring sentences, order the training.
+
+Two people never judge the same clip. Whoever judges is given clips of his own for a while (``HELD``), and a yes or no
+that comes too late, to a clip somebody else has judged or its owner has written anew, changes nothing and is told so.
 
     GET    /me                      who I am and what I have done
     POST   /sound                   {name, size, langs, from} -> {id}; then PUT /sound/ID?at=OFFSET with the bytes
@@ -13,18 +17,19 @@ the owner gave to somebody. A code opens only that person's own work.
     GET    /sound/ID                how far our model is with it
     POST   /radio                   {n, lang}: pieces of radio to correct
     GET    /lines                   sentences to read aloud
-    GET    /clips  /clip/ID/sound   the clips, and what they sound like; q, lang, kind, about, sort
+    GET    /clips  /clip/ID/sound   the clips, and what they sound like; q, lang, kind, about, sort, by, pack
+    GET    /clip/ID/words           when each word of its draft is said: [from, to, from, to, ...] in hundredths of a second
     POST   /clip/ID                 {text, lang}: this is what was said, <ar>…</ar> around another language;    DELETE: leave it out
     POST   /clip/ID/cut             {from, to}: only these seconds of it
     POST   /spell                   {text, lang}: which words are written in an unusual way
-    GET    /review                  what waits for a yes, to nobody else at the same time   owner, or who may judge
-    POST   /judge                   {ids | who, yes, note}                 the same; {who} only the owner
-    POST   /leave                   {ids}                                  owner
-    GET    /overview                what goes on, day by day               owner
-    POST   /class                   {goal, daily, notice, radio}           owner
-    POST   /lines  DELETE /lines    {text, lang} | {ids}                   owner
-    GET    /people  POST /people  POST /people/ID  DELETE /people/ID       owner
-    GET    /training  POST /training  DELETE /training                     owner
+    GET    /queue                   whose work waits, and who judges now   judge
+    GET    /review                  clips for this judge, and for nobody else meanwhile;    DELETE: gives them back
+    POST   /judge                   {ids | who, yes, note, seen: {id: sent}} -> {clips, late}   judge
+    GET    /overview                what goes on, day by day               people
+    GET    /people  POST /people  POST /people/ID                          people; what somebody may do only the owner says
+    POST   /lines  DELETE /lines    {text, lang} | {ids}                   lines
+    GET    /training  POST /training  DELETE /training                     train
+    POST   /leave  POST /class  DELETE /people/ID                          owner
 
 Everything is kept in one folder, a private bucket of the owner that is mounted into the Space:
 
@@ -65,7 +70,7 @@ MOST_SECONDS = 90 * 60
 PART = 4_000_000  # bytes in one request
 OPEN_CLIPS = 600  # clips one person may have waiting to be corrected
 LONGEST, SHORTEST = 13.0, 1.0  # seconds of a clip
-HELD = 30 * 60  # so long nobody else is given the clips that one is judging
+HELD = 15 * 60  # so long nobody else is given the clips of one who judges, after the last thing he did with them
 STALE = 45 * 60  # a machine that has not said so for this long does not train any more
 SESSION = 13 * 3600
 OWNER = "owner"
@@ -73,7 +78,10 @@ LONGEST_READ = 20.0  # seconds of a sentence that was read aloud
 MOST_LINES = 5000
 DAILY_MINUTES = 10  # what somebody could do in a day
 # What this server can do beyond the beginning: an app that is newer than the server hides the rest.
-CAN = ("find", "leave", "overview", "class", "lines", "read", "text", "try", "cut", "spell", "trust", "mix", "judge")
+CAN = ("find", "leave", "overview", "class", "lines", "read", "text", "try", "cut", "spell", "trust", "mix", "judge", "queue", "rights", "packs")
+# What the owner may let somebody do: judge the work of others; be believed without a judge; invite and look after
+# people; bring sentences to read; order the training.
+RIGHTS = ("judge", "trust", "people", "lines", "train")
 LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # none that look alike
 
 
@@ -140,6 +148,12 @@ def cut(words: list, long: float) -> list[tuple[float, float, str]]:
         if b - a >= SHORTEST:
             out.append((a, b, " ".join(w.text for w in g)))
     return out
+
+
+def times(words: list, a: float = 0.0, b: float = 1e9) -> list[int]:
+    """When each word is said, from and to in hundredths of a second after ``a``: the app lights the word that is heard."""
+    long = b - a
+    return [round(100 * min(max(t - a, 0.0), long)) for w in words for t in (w.start, w.end)]
 
 
 def doubts(words: list, limit: float = 0.55) -> list[int]:
@@ -552,8 +566,11 @@ class Desk:
             given = shared_out(job["text"], [text for *_, text in found], lang)
         many = []
         for (a, b, text), mine in zip(found, given):
+            here = [w for w in words if a <= (w.start + w.end) / 2 < b]
             about = dict(kind=job["kind"], title=job["name"], lang=tongue(text), draft=text)
-            if unsure := doubts([w for w in words if a <= (w.start + w.end) / 2 < b]):
+            if " ".join(w.text for w in here) == text:
+                about["at"] = times(here, a, b)
+            if unsure := doubts(here):
                 about["doubt"] = unsure
             # A text that says something else there would only teach mistakes.
             if mine and not reject_reason(mine, lang) and disagreement(mine, text, lang) <= 50:
@@ -578,7 +595,8 @@ class Desk:
         far = round(disagreement(text, heard, lang), 1)
         if far > 65:
             raise Refused(409, "سمّاع بله خبره واورېده. هماغه جمله یو ځل بیا ولولئ.")
-        about = dict(kind="read", title="لوستل شوې جمله", lang=lang, draft=heard, text=text, change=far, sent=int(time.time()), state=job["state_after"])
+        about = dict(kind="read", title="لوستل شوې جمله", lang=lang, draft=heard, text=text, change=far, sent=int(time.time()), state=job["state_after"],
+                     at=times(words, a, b))
         if job.get("line"):
             about["line"] = job["line"]
         return len(self.book.add(job["who"], [(x[int(a * SAMPLE_RATE) : int(b * SAMPLE_RATE)], about)]))
@@ -614,8 +632,10 @@ def asks_hub(owner: str):
 class Room:
     """Everything the pages of the app ask for. ``me`` is always who asks: OWNER or the id of a person."""
 
-    def __init__(self, folder, write, owner_name: str, is_owner, radio=None, runs=None, tmp="/tmp/class", host: str = ""):
+    def __init__(self, folder, write, owner_name: str, is_owner, radio=None, runs=None, tmp="/tmp/class", host: str = "", follow=None):
         self.held: dict[str, tuple[str, float]] = {}  # clips that one is judging, and since when
+        self.follow = follow  # (sound, words) -> when each of them is said
+        self.can = [*CAN, *(["words"] if follow else [])]
         self.book = Book(folder)
         self.desk = Desk(self.book, write, tmp)
         self.radio = Radio(radio) if radio else None
@@ -648,27 +668,95 @@ class Room:
     def name_of(self, who: str) -> str:
         return self.owner_name if who == OWNER else self.book.people.get(who, {}).get("name", "؟")
 
+    def may(self, me: str, right: str) -> bool:
+        return me == OWNER or bool(self.book.people.get(me, {}).get(right))
+
+    def need(self, me: str, right: str):
+        if not self.may(me, right):
+            raise Refused(403, "مدیر تاسو ته د دې کار واک نه دی درکړی.")
+
     def believed(self, me: str) -> bool:
         """What the owner writes himself needs nobody's yes; and he may trust others as himself."""
-        return me == OWNER or bool(self.book.people.get(me, {}).get("trust"))
+        return self.may(me, "trust")
 
     def judges(self, me: str) -> bool:
         """The owner may let others say yes and no to the work of everybody but themselves."""
-        return me == OWNER or bool(self.book.people.get(me, {}).get("judge"))
+        return self.may(me, "judge")
 
     def may_change(self, me: str, c: dict) -> bool:
         """What was accepted stays, except for the owner and for whoever accepted it, until it is learnt."""
         return me == OWNER or c["state"] != "yes" or (c.get("by") == me and c["who"] != me and self.judges(me) and "order" not in c)
 
-    def review(self, me: str, who: str | None, n: int) -> dict:
+    # -- judging: a clip is with one judge at a time
+    def with_whom(self, key: str) -> str | None:
+        who, since = self.held.get(key, (None, 0.0))
+        return who if time.time() - since < HELD else None
+
+    def at_work(self, me: str):
+        """Whoever does something with his clips keeps them all."""
         now = time.time()
         with self.book.lock:
-            self.held = {k: (w, t) for k, (w, t) in self.held.items() if now - t < HELD}
-            found = [c for c in self.book.of(who or None, "waiting") if (me == OWNER or c["who"] != me) and self.held.get(c["id"], (me,))[0] == me]
+            self.held = {k: (w, now if w == me else t) for k, (w, t) in self.held.items() if now - t < HELD}
+
+    def free(self, me: str):
+        with self.book.lock:
+            self.held = {k: v for k, v in self.held.items() if v[0] != me}
+
+    def waits_for(self, me: str, who: str | None = None) -> list[dict]:
+        """Nobody judges himself, and nobody what is with another judge."""
+        return [c for c in self.book.of(who or None, "waiting") if (me == OWNER or c["who"] != me) and self.with_whom(c["id"]) in (None, me)]
+
+    def review(self, me: str, who: str | None, n: int) -> dict:
+        with self.book.lock:
+            self.at_work(me)
+            found = self.waits_for(me, who)
             found.sort(key=lambda c: (c.get("sent", 0), c["made"]))
-            some = found[: max(1, min(n, 200))]
+            some, now = found[: max(1, min(n, 200))], time.time()
             self.held |= {c["id"]: (me, now) for c in some}
         return dict(clips=[self.view(c) for c in some], of=len(found), hours=hours(found))
+
+    def queue(self, me: str) -> dict:
+        """Whose work waits for a judge, and what is with the other judges now."""
+        with self.book.lock:
+            waiting = [c for c in self.book.of(None, "waiting") if me == OWNER or c["who"] != me]
+            mine = {c["id"] for c in self.waits_for(me)}
+        by, others = collections.defaultdict(list), collections.Counter()
+        for c in waiting:
+            if c["id"] in mine:
+                by[c["who"]].append(c)
+            else:
+                others[self.with_whom(c["id"])] += 1
+        rows = [dict(id=w, name=self.name_of(w), waiting=told(v), last=max(c.get("sent", 0) for c in v)) for w, v in by.items()]
+        return dict(people=sorted(rows, key=lambda p: -p["waiting"]["clips"]), of=len(mine), hours=hours([c for v in by.values() for c in v]),
+                    busy=[dict(id=w, name=self.name_of(w), clips=n) for w, n in others.most_common() if w])
+
+    def judge(self, ids: list[str], who: str | None, yes: bool, note: str, me: str = OWNER, seen: dict | None = None) -> dict:
+        """Yes or no. ``seen`` tells which text he judged ({id: sent}); of what has changed since then nothing is touched."""
+        if not self.judges(me) or (who and not self.may(me, "people")):
+            raise Refused(403, "دا کار یوازې مدیر کولای شي.")
+        many, late = [], []
+        with self.book.lock:
+            self.at_work(me)
+            for c in self.book.of(who, "waiting") if who else map(self.book.clips.get, ids):
+                if not c or c["state"] not in ("waiting", "yes", "no") or (me != OWNER and c["who"] == me):
+                    continue
+                judged, other = c["state"] != "waiting", self.with_whom(c["id"])
+                if not judged and other not in (None, me):
+                    late.append((c, "busy", other))
+                elif judged and c.get("by") != me and (me != OWNER or seen is not None):
+                    late.append((c, c["state"], c.get("by", OWNER)))
+                elif seen is not None and seen.get(c["id"], c.get("sent")) != c.get("sent"):
+                    late.append((c, "anew", c["who"]))
+                elif self.may_change(me, c):
+                    many.append(c)
+            for c in many:
+                c.update(state="yes" if yes else "no", by=me, judged=int(time.time()))
+                self.held.pop(c["id"], None)
+                c.pop("note", None)
+                if note and not yes:
+                    c["note"] = note[:200]
+        self.book.keep(*(f"book/{w}" for w in {c["who"] for c in many}))
+        return dict(clips=len(many), hours=hours(many), late=[dict(id=c["id"], what=what, name=self.name_of(w)) for c, what, w in late])
 
     # -- one's own work
     def take(self, me: str, q: dict) -> dict:
@@ -692,12 +780,12 @@ class Room:
         mine = self.book.of(me)
         count = {s: dict(clips=len(c), hours=hours(c)) for s in ("open", "waiting", "yes", "no") for c in [[x for x in mine if x["state"] == s]]}
         day = time.time() - 86400
-        return dict(role=OWNER if me == OWNER else "worker", name=self.name_of(me), owner=self.owner_name, langs=list(LANGS), **count,
+        return dict(id=me, role=OWNER if me == OWNER else "worker", rights=[r for r in RIGHTS if self.may(me, r)], name=self.name_of(me), owner=self.owner_name, langs=list(LANGS), **count,
                     today=hours([c for c in mine if c.get("sent", 0) > day and c["state"] != "open"]),
                     radio=bool(self.radio and self.radio.names()) and (me == OWNER or bool(self.book.rule("radio"))),
-                    can=list(CAN), days=days([c for c in mine if c["state"] in ("waiting", "yes", "no")], shift), daily=self.book.rule("daily"),
+                    can=self.can, days=days([c for c in mine if c["state"] in ("waiting", "yes", "no")], shift), daily=self.book.rule("daily"),
                     notice=self.book.rule("notice"), trusted=self.believed(me), lines=self.unread(me), judge=self.judges(me),
-                    waiting_for_me=sum(me == OWNER or c["who"] != me for c in self.book.of(None, "waiting")) if self.judges(me) else 0)
+                    waiting_for_me=len(self.waits_for(me)) if self.judges(me) else 0)
 
     def places(self, some: list[dict]) -> dict:
         """The number each clip has in its file, and how many that file gave; those left out are counted too."""
@@ -713,14 +801,24 @@ class Room:
         return {c["id"]: (i, len(one)) for rows in files.values() for one in rows for i, c in enumerate(one, 1)}
 
     def view(self, c: dict) -> dict:
-        out = {k: c[k] for k in ("id", "who", "state", "seconds", "lang", "draft", "text", "kind", "title", "made", "sent", "note", "db", "change", "order", "doubt") if k in c}
+        out = {k: c[k] for k in ("id", "who", "state", "seconds", "lang", "draft", "text", "kind", "title", "made", "sent", "note", "db", "change", "order", "doubt", "at") if k in c}
+        if (busy := self.with_whom(c["id"])) and c["state"] == "waiting":
+            out["busy"] = busy
+            out["busy_name"] = self.name_of(busy)
         return out | dict(name=self.name_of(c["who"]), **(dict(by=self.name_of(c["by"])) if c.get("by", OWNER) != OWNER else {}))
 
     def clips(self, me: str, who: str | None, states: tuple, first: int, n: int, q: str = "", lang: str = "", kind: str = "", about: str = "",
-              sort: str = "") -> dict:
-        if me != OWNER:
-            who = me
+              sort: str = "", by: str = "", pack: str = "") -> dict:
+        if me != OWNER and not self.may(me, "people"):
+            who, by = me, ""
+        elif me != OWNER:  # who looks after people must say so to see the work of all
+            who = None if who == "all" or by else who or me
         found = self.book.of(who or None, *states)
+        packs = self.packs(found) if not first else None
+        if by:
+            found = [c for c in found if c.get("by") == by]
+        if pack:
+            found = [c for c in found if c["state"] == "yes" and c.get("order", "next") == pack]
         if words := score_form(q, "ps").split() or q.lower().split():
             both = lambda c: f"{score_form(c.get('text') or c.get('draft', ''), 'ps')} {score_form(c.get('title', ''), 'ps')} {score_form(self.name_of(c['who']), 'ps')}"
             found = [c for c in found if all(w in both(c) for w in words)]
@@ -741,19 +839,37 @@ class Room:
                                 noisy=lambda c: c["db"]).get(sort, when))
         some = found[first : first + min(n, 200)]
         at = self.places(some)
-        return dict(clips=[self.view(c) | dict(zip(("place", "places"), at.get(c["id"], ()))) for c in some], of=len(found), hours=hours(found))
+        return dict(clips=[self.view(c) | dict(zip(("place", "places"), at.get(c["id"], ()))) for c in some], of=len(found), hours=hours(found),
+                    **(dict(packs=packs) if packs is not None else {}))
 
-    def clip(self, me: str, key: str) -> dict:
+    def clip(self, me: str, key: str, look: bool = False) -> dict:
+        """``look``: only to hear and see it, as whoever looks after the people may."""
         c = self.book.clips.get(key)
-        if not c or c["state"] == "skip" or (me != OWNER and c["who"] != me and not (self.judges(me) and (c["state"] == "waiting" or c.get("by") == me))):
+        if not c or c["state"] == "skip" or (me != OWNER and c["who"] != me and not (self.judges(me) and (c["state"] == "waiting" or c.get("by") == me))
+                                             and not (look and self.may(me, "people"))):
             raise Refused(404, "دا ټوټه نور نشته.")
         return c
 
     def sound(self, me: str, key: str) -> bytes:
+        c = self.clip(me, key, look=True)
+        if self.with_whom(key) == me:
+            self.at_work(me)
         try:
-            return (self.book.folder / self.book.sound(self.clip(me, key))).read_bytes()
+            return (self.book.folder / self.book.sound(c)).read_bytes()
         except OSError as e:
             raise Refused(404, "د دې ټوټې غږ ونه موندل شو.") from e
+
+    def words(self, me: str, key: str) -> list[int]:
+        """When each word of the draft is said. A clip from before this was kept is followed word by word now."""
+        c = self.clip(me, key, look=True)
+        if "at" not in c:
+            if not self.follow:
+                raise Refused(404, "دا سرور د کلمو وختونه نه پېژني.")
+            x, _ = sf.read(io.BytesIO(self.sound(me, key)), dtype="float32")
+            found = self.follow(x, c["draft"].split(), c["lang"])
+            # Written down with the next change of this person's book: nobody waits for the bucket here.
+            c["at"] = [round(100 * t) for ab in found for t in ab]
+        return c["at"]
 
     def correct(self, me: str, key: str, text: str, lang: str) -> dict:
         c = self.clip(me, key)
@@ -761,6 +877,8 @@ class Room:
             raise Refused(400, "ژبه سمه نه ده.")
         if not self.may_change(me, c):
             raise Refused(409, "دا ټوټه منل شوې ده؛ نور نه بدلېږي.")
+        if c["who"] != me:
+            self.not_with_another(me, c)
         text = " ".join(text.split())[:1000]
         if why := wrong_with(text, lang, c["seconds"]):
             raise Refused(422, why)
@@ -768,12 +886,18 @@ class Room:
             if c["who"] == me:
                 c.update(sent=int(time.time()), state="yes" if self.believed(me) else "waiting")
                 c.pop("by", None)
+                self.held.pop(key, None)  # whoever judged the old text is not shown the new one behind his back
             else:  # whoever judges it has mended it
-                c.update(state="yes", by=me)
+                c.update(state="yes", by=me, judged=int(time.time()))
+                self.held.pop(key, None)
             c.update(text=text, lang=lang, change=round(disagreement(text, c["draft"], lang), 1))
             c.pop("note", None)
         self.book.keep(f"book/{c['who']}")
         return self.view(c)
+
+    def not_with_another(self, me: str, c: dict):
+        if c["state"] == "waiting" and (other := self.with_whom(c["id"])) not in (None, me):
+            raise Refused(409, f"دا ټوټه همدا اوس {self.name_of(other)} ګوري.")
 
     def leave(self, me: str, key: str):
         """The clip goes; only a mark stays, so that it is not offered again."""
@@ -792,6 +916,8 @@ class Room:
         c = self.clip(me, key)
         if not self.may_change(me, c):
             raise Refused(409, "دا ټوټه منل شوې ده؛ نور نه بدلېږي.")
+        if c["who"] != me:
+            self.not_with_another(me, c)
         x, _ = sf.read(io.BytesIO(self.sound(me, key)), dtype="float32")
         a, b = max(0.0, a), min(len(x) / SAMPLE_RATE, b)
         if b - a < SHORTEST:
@@ -801,6 +927,8 @@ class Room:
         with self.book.lock:
             c.update(seconds=round(len(x) / SAMPLE_RATE, 2), db=noise(x))
             c.pop("doubt", None)
+            if "at" in c:
+                c["at"] = [round(min(max(t - 100 * a, 0), 100 * (b - a))) for t in c["at"]]
         self.book.keep(f"book/{c['who']}")
         return self.view(c)
 
@@ -830,23 +958,6 @@ class Room:
         if not found:
             raise Refused(404, "اوس نور چمتو غږونه نشته. لږ وروسته بیا وګورئ.")
         return dict(clips=len(self.book.add(me, found)))
-
-    def judge(self, ids: list[str], who: str | None, yes: bool, note: str, me: str = OWNER) -> dict:
-        if not self.judges(me) or (who and me != OWNER):
-            raise Refused(403, "دا کار یوازې مدیر کولای شي.")
-        with self.book.lock:
-            many = self.book.of(who, "waiting") if who else [c for c in map(self.book.clips.get, ids) if c and c["state"] in ("waiting", "yes", "no")]
-            if me != OWNER:
-                many = [c for c in many if c["who"] != me and (c["state"] == "waiting" or c.get("by") == me) and self.may_change(me, c)]
-            for c in many:
-                c["by"] = me
-                self.held.pop(c["id"], None)
-                c["state"] = "yes" if yes else "no"
-                c.pop("note", None)
-                if note and not yes:
-                    c["note"] = note[:200]
-        self.book.keep(*(f"book/{w}" for w in {c["who"] for c in many}))
-        return dict(clips=len(many), hours=hours(many))
 
     # -- the owner's
     def leave_many(self, ids: list[str]) -> dict:
@@ -922,7 +1033,11 @@ class Room:
         code = f"{p['code'][:5]}-{p['code'][5:]}"
         return f"{self.host.split('.')[0]}.{code}" if self.host else code
 
-    def all_people(self, shift: int = 0) -> dict:
+    def above(self, me: str, p: dict) -> bool:
+        """Whether somebody may do what ``me`` may not, or looks after people too: only the owner touches those."""
+        return me != OWNER and any(p.get(r) and (r == "people" or not self.may(me, r)) for r in RIGHTS)
+
+    def all_people(self, shift: int = 0, me: str = OWNER) -> dict:
         out = []
         with self.book.lock:
             every = list(self.book.clips.values())
@@ -932,10 +1047,10 @@ class Room:
             if p["id"] == OWNER and not sent:
                 continue
             row = dict(id=p["id"], name=p["name"], on=p["on"], made=p["made"], trust=self.believed(p["id"]), judge=self.judges(p["id"]),
-                       judged=sum(c.get("by", OWNER) == p["id"] for c in every) if p["id"] != OWNER else 0, open=sum(c["state"] == "open" for c in mine),
+                       rights=[r for r in RIGHTS if self.may(p["id"], r)], judged=sum(c.get("by", OWNER) == p["id"] for c in every) if p["id"] != OWNER else 0, open=sum(c["state"] == "open" for c in mine),
                        days=days(sent, shift), last=max((c["sent"] for c in sent), default=0),
                        **{s: told([c for c in sent if c["state"] == s]) for s in ("waiting", "yes", "no")})
-            out.append(row | (dict(invite=self.invite(p)) if p["id"] != OWNER else {}))
+            out.append(row | (dict(invite=self.invite(p)) if p["id"] != OWNER and not self.above(me, p) else {}))
         return dict(people=sorted(out, key=lambda p: (-p["waiting"]["clips"], -p["last"], p["name"])))
 
     def add_person(self, name: str) -> dict:
@@ -955,24 +1070,26 @@ class Room:
             raise Refused(404, "دا کس نشته.")
         return p
 
-    def change_person(self, key: str, on: bool | None, new_code: bool, name: str | None = None, trust: bool | None = None,
-                      judge: bool | None = None) -> dict:
+    def change_person(self, key: str, on: bool | None, new_code: bool, name: str | None = None, rights: dict | None = None, me: str = OWNER) -> dict:
         p = self.person(key)
+        rights = {r: bool(v) for r, v in (rights or {}).items() if r in RIGHTS and v is not None}
+        if self.above(me, p) or (rights and me != OWNER):
+            raise Refused(403, "دا کار یوازې مدیر کولای شي.")
         with self.book.lock:
             if name is not None and (name := " ".join(name.split())[:40]):
                 if any(o["name"] == name and o["id"] != key for o in self.book.people.values()):
                     raise Refused(409, f"«{name}» لا دمخه شته. بل نوم ولیکئ.")
                 p["name"] = name
-            if trust is not None:
-                p["trust"] = trust
-            if judge is not None:
-                p["judge"] = judge
+            p.update(rights)
             if on is not None:
                 p["on"] = on
             if new_code:
                 p["code"] = "".join(secrets.choice(LETTERS) for _ in range(10))
+        if not p["on"] or not p.get("judge"):
+            self.free(key)
         self.book.keep("people")
-        return dict(id=key, name=p["name"], on=p["on"], trust=bool(p.get("trust")), judge=bool(p.get("judge")), invite=self.invite(p))
+        return dict(id=key, name=p["name"], on=p["on"], trust=bool(p.get("trust")), judge=bool(p.get("judge")),
+                    rights=[r for r in RIGHTS if p.get(r)], invite=self.invite(p))
 
     def forget_person(self, key: str) -> dict:
         """The person and every sound they sent: a voice belongs to whoever it is of."""
@@ -1009,16 +1126,28 @@ class Room:
         except (TypeError, OSError, ValueError, KeyError):
             return None
 
+    def numbers(self) -> dict[str, int]:
+        """Every order is a package with a number, the first one 1."""
+        return {k: i for i, k in enumerate(sorted(self.book.orders, key=lambda k: self.book.orders[k]["made"]), 1)}
+
+    def packs(self, clips: list[dict]) -> list[dict]:
+        """How many of these clips went into which package, the newest first; ``next`` is the one that is being filled."""
+        n = self.numbers()
+        by = collections.Counter(c.get("order", "next") for c in clips if c["state"] == "yes")
+        rows = [dict(id=k, n=n.get(k, len(n) + 1), clips=v) for k, v in by.items() if k == "next" or k in n]
+        return sorted(rows, key=lambda r: -r["n"])
+
     def training(self) -> dict:
         yes = self.book.of(None, "yes")
         fresh = [c for c in yes if "order" not in c]
         people = [dict(id=w, name=self.name_of(w), **told([c for c in fresh if c["who"] == w])) for w in {c["who"] for c in fresh}]
         orders = []
-        for o in sorted(self.book.orders.values(), key=lambda o: -o["made"])[:10]:
-            seen = {k: v for k, v in o.items() if k != "clips"} | self.result(o)
+        n = self.numbers()
+        for o in sorted(self.book.orders.values(), key=lambda o: -o["made"])[:30]:
+            seen = {k: v for k, v in o.items() if k != "clips"} | self.result(o) | dict(n=n[o["id"]])
             orders.append(seen)
         return dict(goal=self.book.rule("goal"), fresh=told(fresh), learnt=hours([c for c in yes if "order" in c]), waiting=len(self.book.of(None, "waiting")),
-                    people=sorted(people, key=lambda p: -p["hours"]), orders=orders, busy=self.machine())
+                    people=sorted(people, key=lambda p: -p["hours"]), orders=orders, next=len(n) + 1, busy=self.machine())
 
     def order(self, who: list[str] | None) -> dict:
         """Everything accepted of these people goes into the next session, with what earlier sessions had: nothing is unlearnt."""

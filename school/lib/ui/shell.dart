@@ -43,8 +43,10 @@ enum Place {
 /// The frame around the rooms: a floating bar on a phone, a rail with all of
 /// them on a wide screen.
 class Shell extends StatefulWidget {
-  const Shell({super.key, required this.owner});
-  final bool owner;
+  const Shell({super.key, required this.leads});
+
+  /// The owner, or somebody who runs the school beside them.
+  final bool leads;
 
   @override
   State<Shell> createState() => _ShellState();
@@ -55,10 +57,18 @@ class _ShellState extends State<Shell> {
   Place _place = Place.home;
 
   /// Rooms of the phone's bar; the others are opened over it.
-  List<Place> get _tabs => widget.owner ? const [Place.home, Place.review, Place.people, Place.training] : const [Place.home, Place.library, Place.trial, Place.settings];
-  List<Place> get _rail => widget.owner
-      ? const [Place.home, Place.review, Place.teach, Place.library, Place.lines, Place.people, Place.training, Place.trial, Place.settings]
-      : const [Place.home, Place.library, Place.trial, Place.settings];
+  List<Place> get _tabs => widget.leads ? const [Place.home, Place.review, Place.people, Place.training] : const [Place.home, Place.library, Place.trial, Place.settings];
+  List<Place> get _rail => [
+        Place.home,
+        if (_teacher.may(Right.judge) || widget.leads) Place.review,
+        if (widget.leads) Place.teach,
+        Place.library,
+        if (_teacher.may(Right.lines) || _teacher.me == null) Place.lines,
+        if (_teacher.may(Right.people) || widget.leads) Place.people,
+        if (_teacher.may(Right.train) || widget.leads) Place.training,
+        Place.trial,
+        Place.settings,
+      ];
 
   bool get _wide => MediaQuery.sizeOf(context).width >= 900;
 
@@ -80,20 +90,20 @@ class _ShellState extends State<Shell> {
   Widget build(BuildContext context) {
     final wide = _wide;
     // From a wide window back to a small one.
-    final place = wide || _tabs.contains(_place) ? _place : Place.home;
+    final place = (wide ? _rail : _tabs).contains(_place) ? _place : Place.home;
     final room = AnimatedSwitcher(
       duration: Duration(milliseconds: Look.of(context).motion ? 180 : 0),
       reverseDuration: Duration.zero, // the old room is gone at once: one page to draw, not two
       switchInCurve: Curves.easeOutCubic,
       child: KeyedSubtree(key: ValueKey(place), child: _body(place, _go)),
     );
-    final head = _Head(place, owner: widget.owner, wide: wide, settings: () => _go(Place.settings));
+    final head = _Head(place, leads: widget.leads, wide: wide, settings: () => _go(Place.settings));
     if (wide) {
       return Scaffold(
         body: Ground(
           tone: place == Place.home ? null : place.tone,
           child: Row(children: [
-            _Rail(_rail, place, _go, owner: widget.owner),
+            _Rail(_rail, place, _go),
             Expanded(child: Under(tone: place == Place.home ? null : place.tone, head: head, body: room)),
           ]),
         ),
@@ -135,9 +145,9 @@ class _ShellState extends State<Shell> {
 }
 
 Widget _body(Place p, void Function(Place) go) => Builder(builder: (context) {
-      final owner = Scope.of(context).teacher.me?.isOwner ?? Scope.of(context).teacher.keep.code.value.isEmpty;
+      final leads = Scope.of(context).teacher.me?.leads ?? Scope.of(context).teacher.keep.code.value.isEmpty;
       return switch (p) {
-        Place.home => owner ? OwnerHome(go: go) : WorkerHome(go: go),
+        Place.home => leads ? OwnerHome(go: go) : WorkerHome(go: go),
         Place.review => const ReviewBody(),
         Place.correct => const SizedBox(),
         Place.teach => WorkerHome(go: go, own: true),
@@ -161,9 +171,9 @@ class _Room extends StatelessWidget {
 }
 
 class _Head extends StatelessWidget {
-  const _Head(this.place, {required this.owner, required this.wide, required this.settings});
+  const _Head(this.place, {required this.leads, required this.wide, required this.settings});
   final Place place;
-  final bool owner;
+  final bool leads;
   final bool wide;
   final VoidCallback settings;
 
@@ -194,7 +204,7 @@ class _Head extends StatelessWidget {
           valueListenable: teacher.keep.light,
           builder: (context, _, _) => Dot(l.dark ? Icons.light_mode_rounded : Icons.dark_mode_rounded, tip: l.dark ? 'روښانه' : 'تیاره', onTap: () => teacher.keep.light.value = l.dark ? 'light' : 'dark'),
         ),
-        if (owner && !wide) ...[const SizedBox(width: 10), Dot(Icons.settings_rounded, key: const Key('settings'), tip: 'تنظیمات', onTap: settings)],
+        if (leads && !wide) ...[const SizedBox(width: 10), Dot(Icons.settings_rounded, key: const Key('settings'), tip: 'تنظیمات', onTap: settings)],
       ]),
     );
   }
@@ -298,11 +308,10 @@ class _Bar extends StatelessWidget {
 
 /// All rooms beside the page, on a wide screen.
 class _Rail extends StatelessWidget {
-  const _Rail(this.rooms, this.at, this.go, {required this.owner});
+  const _Rail(this.rooms, this.at, this.go);
   final List<Place> rooms;
   final Place at;
   final void Function(Place) go;
-  final bool owner;
 
   static const _tall = 52.0;
 
@@ -372,7 +381,7 @@ class _Rail extends StatelessWidget {
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(teacher.me?.name ?? '…', maxLines: 1, overflow: TextOverflow.ellipsis, style: l.label),
-                  Text(owner ? 'مدیر' : 'کارکوونکی', style: l.small.copyWith(height: 1.3)),
+                  Text(teacher.me == null ? '…' : roleOf(teacher.me!.isOwner, teacher.me!.rights), style: l.small.copyWith(height: 1.3)),
                 ]),
               ),
               IconButton(tooltip: 'وتل', onPressed: () => leaveClass(context, teacher), icon: Icon(Icons.logout_rounded, color: l.dim)),

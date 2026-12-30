@@ -15,7 +15,8 @@ import 'pieces.dart';
 import 'scope.dart';
 import 'words.dart';
 
-/// What waits for the owner's yes: all together, or person by person.
+/// What waits for a yes: all together, or person by person, and who else is
+/// at it now.
 class ReviewBody extends StatefulWidget {
   const ReviewBody({super.key});
 
@@ -23,7 +24,7 @@ class ReviewBody extends StatefulWidget {
   State<ReviewBody> createState() => _ReviewBodyState();
 }
 
-class _ReviewBodyState extends State<ReviewBody> with Asks<ReviewBody, List<Person>> {
+class _ReviewBodyState extends State<ReviewBody> with Asks<ReviewBody, Queue> {
   late final Teacher _teacher = Scope.of(context).teacher;
 
   @override
@@ -39,7 +40,10 @@ class _ReviewBodyState extends State<ReviewBody> with Asks<ReviewBody, List<Pers
   }
 
   @override
-  Future<List<Person>> fetch() => _teacher.room.people();
+  Future<Queue> fetch() async {
+    if (_teacher.me == null) await _teacher.refresh();
+    return _teacher.can('queue') ? await _teacher.room.queue() : Queue.of(await _teacher.room.people());
+  }
 
   Future<void> _hear([Person? p]) async {
     await openPage<void>(context, JudgePage(person: p));
@@ -53,24 +57,27 @@ class _ReviewBodyState extends State<ReviewBody> with Asks<ReviewBody, List<Pers
         ? await sure(context, 'د ${p.name} ټولې $n ټوټې ومنئ؟', 'دا به بې اورېدلو ومنل شي. ښه به وي چې لږ تر لږه څو یې واورئ.', 'ټولې یې ومنئ', danger: false)
         : await sure(context, 'د ${p.name} ټولې $n ټوټې رد کړئ؟', '${p.name} به یې بیا سمولای شي.', 'ټولې رد کړئ');
     if (!ok || !mounted) return;
-    if (await attempt(context, () => _teacher.room.judge(who: p.id, yes: yes))) {
-      unawaited(_teacher.refresh());
-      await load();
-    }
+    await judgeNow(context, _teacher, who: p.id, yes: yes);
+    unawaited(_teacher.refresh());
+    if (mounted) await load();
   }
 
   @override
-  Widget build(BuildContext context) => Loaded<List<Person>>(
+  Widget build(BuildContext context) => Loaded<Queue>(
         value: value,
         trouble: trouble,
         load: load,
-        builder: (context, all) {
-          final l = Look.of(context);
-          final some = [for (final p in all) if (p.waiting.clips > 0) p];
+        builder: (context, q) {
+          final l = Look.of(context), some = q.people, all = _teacher.may(Right.people);
+          final busy = [if (q.busy.isNotEmpty) _Busy(q.busy)];
           if (some.isEmpty) {
-            return const [Nothing(Icons.done_all_rounded, Tone.leaf, 'ټول کار مو کتلی دی', text: 'چې کارکوونکي څه واستوي، دلته به یې واورئ، ومنئ یا رد کړئ.')];
+            return [
+              ...busy,
+              Nothing(Icons.done_all_rounded, Tone.leaf, busy.isEmpty ? 'ټول کار مو کتلی دی' : 'ستاسو لپاره نور څه نشته',
+                  text: busy.isEmpty ? 'چې کارکوونکي څه واستوي، دلته به یې واورئ، ومنئ یا رد کړئ.' : 'پاتې ټوټې نور کتونکي ګوري. که یې پرېږدي، بېرته دلته راځي.'),
+            ];
           }
-          final n = some.fold(0, (a, p) => a + p.waiting.clips), hours = some.fold(0.0, (a, p) => a + p.waiting.hours);
+          final n = q.clips, hours = q.hours;
           return [
             Press(
               key: const Key('hear-all'),
@@ -99,6 +106,8 @@ class _ReviewBodyState extends State<ReviewBody> with Asks<ReviewBody, List<Pers
                 ),
               ),
             ),
+            if (busy.isNotEmpty) const SizedBox(height: 14),
+            ...busy,
             const Part('د هر کس کار'),
             for (final p in some)
               Padding(
@@ -114,7 +123,7 @@ class _ReviewBodyState extends State<ReviewBody> with Asks<ReviewBody, List<Pers
                           Text('${digits(p.waiting.clips)} ټوټې · ${howLong(p.waiting.hours)} · ${whenWas(p.last)}', style: l.small),
                         ]),
                       ),
-                      PopupMenuButton<bool>(
+                      if (all) PopupMenuButton<bool>(
                         tooltip: 'نور',
                         icon: Icon(Icons.more_horiz_rounded, color: l.dim),
                         onSelected: (yes) => _all(p, yes),
@@ -136,6 +145,40 @@ class _ReviewBodyState extends State<ReviewBody> with Asks<ReviewBody, List<Pers
       );
 }
 
+/// Who else judges now. Their clips are given to nobody else.
+class _Busy extends StatelessWidget {
+  const _Busy(this.busy);
+  final List<({String id, String name, int clips})> busy;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = Look.of(context);
+    return Leaf(
+      key: const Key('busy'),
+      round: 24,
+      pad: const EdgeInsets.fromLTRB(16, 13, 16, 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Icon(Icons.groups_rounded, color: Tone.sky.word(l)),
+          const SizedBox(width: 10),
+          Expanded(child: Text('همدا اوس نور هم کتنه کوي', style: l.title)),
+        ]),
+        Text('د دوی ټوټې بل چا ته نه ورکول کېږي.', style: l.small),
+        for (final b in busy)
+          Padding(
+            padding: const EdgeInsets.only(top: 9),
+            child: Row(children: [
+              Face(b.name, size: 34, fresh: true),
+              const SizedBox(width: 11),
+              Expanded(child: Text(b.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: l.label)),
+              Tag('${digits(b.clips)} ټوټې', icon: Icons.headphones_rounded, tone: Tone.sky),
+            ]),
+          ),
+      ]),
+    );
+  }
+}
+
 /// In what condition some sounds are, in a few words.
 class Conditions extends StatelessWidget {
   const Conditions(this.t, {super.key});
@@ -152,8 +195,9 @@ class Conditions extends StatelessWidget {
       ]);
 }
 
-/// The owner hears clip after clip and says yes or no: a card is thrown to the
-/// right, or to the left.
+/// Somebody hears clip after clip and says yes or no: a card is thrown to the
+/// right, or to the left. The server gives a few at a time, each to one judge
+/// only; more come before the last one is heard.
 class JudgePage extends StatefulWidget {
   const JudgePage({super.key, this.person});
 
@@ -175,14 +219,52 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
     _load();
   }
 
+  @override
+  void dispose() {
+    // What was not judged is for the others at once.
+    if (teacher.can('queue')) Future.wait(_going.toList()).then((_) => teacher.room.free()).ignore();
+    super.dispose();
+  }
+
+  /// So many at a time: the others get other ones.
+  static const _some = 20;
+
+  /// These, and those that still come.
+  int get _all => pieces!.length + (teacher.can('queue') ? _more : 0);
+
+  /// Answers on their way to the server.
+  final _going = <Future<void>>{};
+  bool _asking = false;
+
+  /// A few more, before the last one is heard.
+  Future<void> _refill() async {
+    final all = pieces;
+    if (all == null || _more == 0 || _asking || !teacher.can('queue') || all.where((p) => !_said.containsKey(p.id)).length > 5) return;
+    _asking = true;
+    try {
+      final got = await teacher.room.review(who: widget.person?.id, n: _some);
+      if (!mounted || pieces != all) return;
+      final have = {for (final p in all) p.id};
+      setState(() {
+        final done = at >= all.length;
+        all.addAll([for (final p in got.clips) if (!have.contains(p.id)) p]);
+        _more = math.max(0, got.of - all.where((p) => !_said.containsKey(p.id)).length);
+        if (done && at < all.length) unawaited(hear());
+      });
+    } on ClassError catch (_) {
+      // The next answer asks again.
+    } finally {
+      _asking = false;
+    }
+  }
+
   Future<void> _load() async {
     setState(() {
       pieces = null;
       trouble = null;
     });
     try {
-      // Not more than one hears in a while: the others get other ones.
-      final got = teacher.can('judge') ? await teacher.room.review(who: widget.person?.id) : await teacher.room.clips(const ['waiting'], who: widget.person?.id, n: 200);
+      final got = teacher.can('judge') ? await teacher.room.review(who: widget.person?.id, n: teacher.can('queue') ? _some : 60) : await teacher.room.clips(const ['waiting'], who: widget.person?.id, n: 200);
       if (!mounted) return;
       setState(() {
         pieces = got.clips;
@@ -231,15 +313,35 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
     if (p == null) return;
     HapticFeedback.lightImpact();
     _said[p.id] = yes;
-    unawaited(teacher.room.judge(ids: [p.id], yes: yes, note: yes ? '' : _why).then((_) {}, onError: (Object e) {
+    late final Future<void> going;
+    going = teacher.room.judge(ids: [p.id], yes: yes, note: yes ? '' : _why, seen: [p]).then((got) {
+      if (!mounted) return;
+      if (got.late.isNotEmpty) {
+        // Somebody was faster: their word stands, and this clip is not ours.
+        _takeOut(p);
+        toast(context, tooLate(got.late.first), up: 84, icon: Icons.groups_rounded);
+      }
+      unawaited(_refill());
+    }, onError: (Object e) {
       if (!mounted) return;
       setState(() {
         _said.remove(p.id);
         pieces!.add(p); // it comes again at the end
       });
-      toast(context, '$e', icon: Icons.error_outline_rounded);
-    }));
+      toast(context, '$e', up: 84, icon: Icons.error_outline_rounded);
+    }).whenComplete(() => _going.remove(going));
+    _going.add(going);
     _go(_after);
+  }
+
+  void _takeOut(Piece p) {
+    final i = pieces!.indexWhere((o) => o.id == p.id);
+    if (i < 0) return;
+    setState(() {
+      _said.remove(p.id);
+      pieces!.removeAt(i);
+      if (i < at) at--;
+    });
   }
 
   Future<void> _mend() async {
@@ -251,6 +353,7 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
       if (teacher.mended case final now? when now.id == p.id) pieces![at] = p.now(now);
       _said[p.id] = true;
       _go(_after);
+      unawaited(_refill());
     }
   }
 
@@ -261,11 +364,12 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
         ? await sure(context, 'ټولې پاتې $n ټوټې ومنئ؟', 'دا به بې اورېدلو ومنل شي.', 'ټولې یې ومنئ', danger: false)
         : await sure(context, 'ټولې پاتې $n ټوټې رد کړئ؟', 'کارکوونکی یې بیا سمولای شي.', 'ټولې رد کړئ');
     if (!ok || !mounted) return;
-    if (await attempt(context, () => teacher.room.judge(ids: rest, yes: yes)) && mounted) {
+    if (await judgeNow(context, teacher, ids: rest, yes: yes) && mounted) {
       for (final id in rest) {
         _said[id] = yes;
       }
       _go(pieces!.length);
+      unawaited(_refill());
     }
   }
 
@@ -325,9 +429,9 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
                       const SizedBox(width: 14),
                       Expanded(
                         child: Column(children: [
-                          Text('ټوټه ${digits(at + 1)} له ${digits(pieces!.length)}', style: l.label),
+                          Text('ټوټه ${digits(at + 1)} له ${digits(_all)}', style: l.label),
                           const SizedBox(height: 5),
-                          Meter(_said.length / pieces!.length, tall: 6, tone: Tone.coral),
+                          Meter(_said.length / _all, tall: 6, tone: Tone.coral),
                         ]),
                       ),
                       const SizedBox(width: 14),
@@ -368,7 +472,7 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
         listen,
         Notice(trouble, again: hear),
         const SizedBox(height: 14),
-        Marked(p.raw ?? p.draft, p.draft, lang: p.lang),
+        Marked(p.raw ?? p.draft, p.draft, lang: p.lang, sound: sound, said: said, seconds: p.seconds),
         const SizedBox(height: 6),
         if (p.change == 0)
           Text('کارکوونکي د سمّاع متن نه دی بدل کړی.', style: l.small)
@@ -386,6 +490,7 @@ class _JudgePageState extends State<JudgePage> with OneByOne {
     if (trouble != null) return Alone(Notice(trouble, again: _load));
     if (pieces == null) return const Alone(Waiting(rows: 2));
     final yes = _said.values.where((v) => v).length;
+    if (_asking) return const Alone(Waiting(rows: 2));
     return Alone(
       Nothing(
         Icons.celebration_rounded,
