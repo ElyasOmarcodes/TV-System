@@ -106,7 +106,35 @@ class WhisperModel:
         return out
 
 
-KINDS = {"ctc": CtcModel, "whisper": WhisperModel}
+class SeamlessModel:
+    """Meta's SeamlessM4T, only to be compared with: its licence does not allow use in trade."""
+
+    LANG = {"ps": "pbt", "fa": "pes", "ar": "arb", "en": "eng"}
+
+    def __init__(self, path: str, device=None):
+        import torch
+        from transformers import AutoFeatureExtractor, AutoTokenizer, SeamlessM4Tv2ForSpeechToText
+
+        self.torch, self.device = torch, pick_device(device)
+        self.hear, self.tokenizer = AutoFeatureExtractor.from_pretrained(path), AutoTokenizer.from_pretrained(path)
+        dtype = torch.float16 if self.device.startswith("cuda") else torch.float32
+        self.model = SeamlessM4Tv2ForSpeechToText.from_pretrained(path, dtype=dtype).to(self.device).eval()
+
+    def transcribe(self, clips, langs=None):
+        langs = langs or ["ps"] * len(clips)
+        out = [""] * len(clips)
+        for lang in set(langs):
+            idx = [i for i, l in enumerate(langs) if l == lang]
+            x = self.hear([clips[i] for i in idx], sampling_rate=SAMPLE_RATE, return_tensors="pt")
+            with self.torch.inference_mode():
+                ids = self.model.generate(x["input_features"].to(self.device, self.model.dtype),
+                                          attention_mask=x["attention_mask"].to(self.device), tgt_lang=self.LANG[lang], max_new_tokens=220)
+            for i, t in zip(idx, self.tokenizer.batch_decode(ids, skip_special_tokens=True)):
+                out[i] = t
+        return out
+
+
+KINDS = {"ctc": CtcModel, "whisper": WhisperModel, "seamless": SeamlessModel}
 
 
 def load(spec: str, device=None, langs=LANGS):
@@ -114,4 +142,4 @@ def load(spec: str, device=None, langs=LANGS):
     kind, sep, path = spec.partition(":")
     if not sep or kind not in KINDS:
         kind, path = "ctc", spec
-    return CtcModel(path, device, langs) if kind == "ctc" else WhisperModel(path, device)
+    return CtcModel(path, device, langs) if kind == "ctc" else KINDS[kind](path, device)

@@ -113,6 +113,38 @@ sh(f'{sys.executable} -m pip install -q "huggingface_hub>=2.8,<3"')"""),
 ]
 
 
+COLAB = [
+    ("md", """# سمّاع — په Google Colab کې ازموینه
+
+دا کتابچه هېڅ موډل **نه روزي** او هېڅ نه بدلوي. یوازې سمّاع، درې پښتو Whisper موډلونه او SeamlessM4T پر **هماغو غږونو** ازمويي، چې وګورو کوم یې پښتو تر ټولو سمه لیکي. د Kaggle له ساعتونو څخه څه نه لګوي.
+
+**مخکې له پیله:**
+
+1. `Runtime` → `Change runtime type` → **T4 GPU** → `Save`.
+2. کیڼ لور ته د کیلي نښه 🔑 → `Add new secret` → نوم: `HF_TOKEN`، ارزښت: ستاسو د Hugging Face د Write کیلي → `Notebook access` چالان کړئ.
+3. `Runtime` → `Run all`.
+
+پاڼه تر پایه **خلاصه وساتئ**. په پای کې یو جدول ښکاره کېږي؛ د هغه انځور راولېږئ."""),
+    ("code", f"""import os, subprocess, sys
+from google.colab import userdata
+
+os.environ['HF_TOKEN'] = userdata.get('HF_TOKEN').strip()
+
+def sh(cmd):
+    print('$', cmd, flush=True)
+    with subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace') as p:
+        for line in p.stdout:   # Colab یوازې هغه څه ښيي چې همدا کتابچه یې چاپ کړي
+            print(line, end='', flush=True)
+    assert p.returncode == 0, 'ودرېد. دا لاګ راولېږئ.'
+
+os.chdir('/content')
+sh('rm -rf ghag && git clone -q --depth 1 -b {BRANCH} {REPO} ghag')
+os.chdir('/content/ghag/asr')
+sh(f'{{sys.executable}} -m pip install -q -e . tiktoken sentencepiece protobuf')"""),
+    ("code", """sh(f'{sys.executable} -u -m ghag.compare')"""),
+]
+
+
 def notebook(name: str, parts: list, accelerator: str | None = None):
     cells = []
     for i, (kind, text) in enumerate(parts):
@@ -132,3 +164,4 @@ if __name__ == "__main__":
     notebook("kaggle_hear.ipynb", HEAR, "GPU")
     notebook("kaggle_space.ipynb", SPACE)
     notebook("kaggle_radio.ipynb", RADIO)
+    notebook("colab_compare.ipynb", COLAB, "GPU")
