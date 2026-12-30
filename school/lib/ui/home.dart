@@ -24,6 +24,13 @@ String _hello(String? name) {
   return name == null ? part : '$part، $name';
 }
 
+/// What the owner says to all, until it is put away.
+Widget? _word(Teacher teacher) {
+  final me = teacher.me, seen = teacher.keep.seen;
+  if (me == null || me.isOwner || me.notice.isEmpty || seen.value == me.notice) return null;
+  return Padding(padding: const EdgeInsets.only(bottom: 16), child: Notice('${me.owner}: ${me.notice}', tone: Tone.coral, icon: Icons.campaign_rounded, onClose: () => seen.value = me.notice));
+}
+
 /// The silk with the one thing that comes next.
 class Hero2 extends StatelessWidget {
   const Hero2({super.key, required this.above, required this.say, this.more, this.action, this.icon, this.onTap, this.side});
@@ -180,7 +187,7 @@ class _OwnerHomeState extends State<OwnerHome> with Asks<OwnerHome, _Now> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: _teacher,
+        listenable: Listenable.merge([_teacher, _teacher.keep.seen]),
         builder: (context, _) => Loaded<_Now>(
           wide: 1080,
           above: [_hero(value, _teacher.me), const SizedBox(height: 18)],
@@ -205,6 +212,7 @@ class _OwnerHomeState extends State<OwnerHome> with Asks<OwnerHome, _Now> {
                   ]),
                 );
             return [
+              ?_word(_teacher),
               for (final s in _teacher.sending) Padding(padding: const EdgeInsets.only(bottom: 12), child: OnItsWay(s)),
               Grid(least: 145, gap: 12, children: [
                 Stat(Icons.check_circle_rounded, Tone.leaf, 'منل شوی غږ', Count(hours, write: howLong, style: l.huge.copyWith(fontSize: 22)),
@@ -375,7 +383,7 @@ class _WorkerHomeState extends State<WorkerHome> {
           trouble: _teacher.trouble,
           load: _teacher.refresh,
           builder: (context, me) {
-            final l = Look.of(context), wide = MediaQuery.sizeOf(context).width >= 1100, seen = _teacher.keep.seen;
+            final l = Look.of(context), wide = MediaQuery.sizeOf(context).width >= 1100;
             final done = me.waiting.clips + me.yes.clips + me.no.clips;
             final days = Leaf(
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -397,8 +405,7 @@ class _WorkerHomeState extends State<WorkerHome> {
               ],
             ]);
             return [
-              if (!me.isOwner && me.notice.isNotEmpty && seen.value != me.notice)
-                Padding(padding: const EdgeInsets.only(bottom: 16), child: Notice('${me.owner}: ${me.notice}', tone: Tone.coral, icon: Icons.campaign_rounded, onClose: () => seen.value = me.notice)),
+              ?_word(_teacher),
               for (final s in _teacher.sending) Padding(padding: const EdgeInsets.only(bottom: 12), child: OnItsWay(s)),
               if (me.no.clips > 0 && !me.isOwner)
                 Padding(

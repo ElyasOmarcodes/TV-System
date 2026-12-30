@@ -1147,8 +1147,10 @@ void main() {
       all.person[r.name] = true;
     }
     all.clips.first.addAll({'state': 'yes', 'text': 'متن'});
+    all.rules['notice'] = 'نن ډېر کار وکړئ.';
     await show(t, await teacher(all, prefs: joined));
     await t.pump(const Duration(seconds: 1));
+    expect(find.text('me: نن ډېر کار وکړئ.'), findsOneWidget);
     expect(find.byKey(const Key('tab-review')), findsOneWidget);
     await t.tap(find.byKey(const Key('tab-people')));
     await settle(t);
