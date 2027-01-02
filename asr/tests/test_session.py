@@ -337,4 +337,4 @@ def test_writing_down_radio_leaves_the_training_alone(session, monkeypatch):
     monkeypatch.setenv("HF_TOKEN", "x")
     S.main(["hear"])
     assert set(asked) == {"radio1", "radio2"} and asked["radio2"][1] == dict(CUDA_VISIBLE_DEVICES="1")
-    assert asked["radio1"][0].model == "ours" and asked["radio1"][0].into == "drafts" and 200 < asked["radio1"][0].minutes < 225  # with what comes after, under five hours
+    assert asked["radio1"][0].model == "ours" and asked["radio1"][0].into == "heard" and 450 < asked["radio1"][0].minutes < 485  # 350 hours of radio take 400 minutes

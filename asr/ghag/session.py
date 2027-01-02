@@ -481,7 +481,7 @@ def gpu(s: Session):
             f.write(own.read_text(encoding="utf-8"))
     if air:
         write_radio(s, air, base, cards, RADIO_MINUTES)
-        wait([s.program("radio", f"{PY} -m ghag.radio pack --repo {air} --out {s.data}/radio --packs {s.data}/radio-packs {held}", tries=2)], minutes=30)
+        wait([s.program("radio", f"{PY} -m ghag.radio pack --repo {air} --out {s.data}/radio --packs {s.data}/radio-packs {held}", tries=2)], minutes=45)
 
     def command(attempt, again):
         dev = f"{s.data}/dev-cut.jsonl"
@@ -506,16 +506,16 @@ def gpu(s: Session):
         (s.out / "report.json").write_text(json.dumps(joined_report(s.out)), encoding="utf-8")
 
 
-def write_radio(s: Session, air: str, base: str, cards: int, minutes: int, into: str = "heard") -> bool:
+def write_radio(s: Session, air: str, base: str, cards: int, minutes: int) -> bool:
     """Two models write down what the stations said; only where they agree is it trained on."""
     second = " ".join(f"--second {x}" for x in SECONDS)
     return wait([s.program(f"radio{k + 1}", f"{PY} -u -m ghag.radio hear --repo {air} --model {base} --first {BASE} {second} --out {s.data}/radio --part {k + 1}/{cards} "
-                                            f"--minutes {minutes} --into {into}", tries=2, env=dict(CUDA_VISIBLE_DEVICES=str(k))) for k in range(cards)],
+                                            f"--minutes {minutes}", tries=2, env=dict(CUDA_VISIBLE_DEVICES=str(k))) for k in range(cards)],
                 minutes=minutes + 25)
 
 
 def hear(s: Session):
-    """Only the writing down, by our model and Whisper, as drafts to be corrected before anything learns from them.
+    """Only the writing down, by our model and Whisper, of everything the stations said that nobody has written down yet.
 
     It changes no model, so it asks nobody whether one is being trained."""
     cards = subprocess.run("nvidia-smi -L", shell=True, capture_output=True, text=True).stdout.count("GPU ")
@@ -527,7 +527,7 @@ def hear(s: Session):
     base, ours = s.model(BASE)
     if not ours:
         raise SystemExit("ستاسو روزل شوی موډل ونه موندل شو.")
-    good = write_radio(s, air, base, cards, max(10, int(s.left() * 60) - 30), "drafts")
+    good = write_radio(s, air, base, cards, max(10, int(s.left() * 60) - 30))
     say("پای. د راډیو متنونه خوندي شول." if good else "پای، خو یوه برخه پاتې شوه. دا لاګ راولېږئ.")
 
 
@@ -573,7 +573,7 @@ def main(argv=None):
     from huggingface_hub import HfApi
 
     if a.kind == "hear":
-        hear(Session("gpu", a.hours or 4.2, HfApi(), work))
+        hear(Session("gpu", a.hours or 8.5, HfApi(), work))
         return
     s = Session(a.kind, a.hours or (8.6 if a.kind == "tpu" else 11.3), HfApi(), work, a.big and a.kind == "tpu")
     s.claim()

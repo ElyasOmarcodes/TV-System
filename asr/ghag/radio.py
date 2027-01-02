@@ -35,7 +35,7 @@ from .text import clean, score_form
 LONGEST, SHORTEST = 14.0, 4.0  # seconds of a clip
 MIN_PROB = 0.6  # below this it is music, noise, or not understood at all
 MAX_CER = {"ps": 10.0, "fa": 16.0, "ar": 8.0, "en": 8.0}  # how far the two texts may be apart, in letters; Whisper spells Dari badly
-DRAFTS = "drafts/"  # texts that somebody corrects first; ``pack`` never reads them
+DRAFTS = "drafts/"  # texts written down first of all to be corrected; ``pack`` reads them as well, and keeps only what two models agree on
 SMALLEST = 500_000  # bytes: a recording of ten minutes that is smaller is silence
 
 
@@ -263,10 +263,11 @@ def pack_all(store, out: Path, packs: Path, station_hours=20.0, lang_share=None,
 
     names = store.names()
     mine = {"heard/" + str(p.relative_to(f)): p for f in (here or out).glob("fresh-*") for p in f.rglob("*.jsonl")}
-    todo = [n for n in recordings(names) if not held(n) and (heard_name(n) in names or heard_name(n) in mine)]
+    draft = lambda n: heard_name(n).replace("heard/", DRAFTS, 1)
+    todo = [n for n in recordings(names) if not held(n) and (heard_name(n) in names or heard_name(n) in mine or draft(n) in names)]
 
     def texts(name):
-        path = mine.get(heard_name(name)) or store.get(heard_name(name))
+        path = mine.get(heard_name(name)) or store.get(heard_name(name) if heard_name(name) in names else draft(name))
         return [dict(json.loads(l), air=name, station=name.split("/")[1]) for l in path.read_text(encoding="utf-8").splitlines()]
 
     with ThreadPoolExecutor(8) as pool:
@@ -309,7 +310,7 @@ def main(argv=None):
     h.add_argument("--second", action="append", required=True, help="LANG=kind:path; LANG may be others")
     h.add_argument("--first", help="the model ours began as")
     h.add_argument("--part", default="1/1")
-    h.add_argument("--into", choices=("heard", "drafts"), default="heard", help="drafts: not to be trained on before somebody has corrected them")
+    h.add_argument("--into", choices=("heard", "drafts"), default="heard", help="drafts: another folder, for texts that are to be corrected")
     h.add_argument("--minutes", type=float, default=1e9)
     k.add_argument("--packs", type=Path, required=True)
     k.add_argument("--station-hours", type=float, default=20.0)

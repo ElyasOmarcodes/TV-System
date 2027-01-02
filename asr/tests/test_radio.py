@@ -135,7 +135,6 @@ def test_from_recordings_to_packs(pashto, tmp_path, monkeypatch, capsys):
     assert R.hear_all(shop, FakeCtc(), second, {}, tmp_path / "again") == 0  # only the broken one is left
     shop.files["drafts/s0/2.jsonl"] = shop.files.pop("heard/s0/2.jsonl")
     assert R.hear_all(shop, FakeCtc(), second, {}, tmp_path / "third") == 0  # a draft is not written again
-    shop.files["heard/s0/2.jsonl"] = shop.files.pop("drafts/s0/2.jsonl")
 
     got = R.pack_all(shop, tmp_path, tmp_path / "packs")
     rows = [json.loads(l) for p in sorted((tmp_path / "packs").glob("radio-*.jsonl")) for l in p.read_text(encoding="utf-8").splitlines()]
